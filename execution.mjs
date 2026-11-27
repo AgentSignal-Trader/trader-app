@@ -80,7 +80,7 @@ async function getVaultSigner() {
   const vultFilePath = process.env.VULT_FILE_PATH?.trim();
   if (!vultFilePath) throw new Error("VAULT_ACTIVE=true but VULT_FILE_PATH is not set — create/import a vault from the dashboard");
   const { loadVultisigAccount } = await import("./vultisig-account.mjs");
-  _vaultSigner = await loadVultisigAccount({ vultPath: vultFilePath, password: process.env.VULTISIG_PASS });
+  _vaultSigner = await loadVultisigAccount({ vultPath: vultFilePath, password: (await import("./key-migration.mjs")).vaultPassword() });
   console.log(`[trader] 🔐 Vultisig MPC vault active — signing as ${_vaultSigner.address}`);
   return _vaultSigner;
 }

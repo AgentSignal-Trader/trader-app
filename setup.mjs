@@ -80,14 +80,22 @@ const positionSize = await ask(
 
 // ── Write .env ────────────────────────────────────────────────────────────────
 
+// On a Mac the key goes to the Keychain (as the "Default" wallet), not into .env.
+const { maybeCreateDefaultWallet, keysGoToKeychain, listWallets } = await import("./db.mjs");
+const keyInKeychain = keysGoToKeychain();
 const envContent = [
-  `AGENT_PRIVATE_KEY=${privateKey}`,
+  ...(keyInKeychain ? [] : [`AGENT_PRIVATE_KEY=${privateKey}`]),
   `AGENT_SIGNAL_URL=${signalUrl}`,
   `HL_POSITION_SIZE_USD=${positionSize}`,
 ].join("\n") + "\n";
 
 writeFileSync(envPath, envContent, "utf8");
 console.log("\n✅ .env saved");
+if (keyInKeychain && privateKey) {
+  const had = listWallets().length;
+  maybeCreateDefaultWallet(privateKey);
+  console.log(had ? "ℹ️  Wallets already exist, so the key was not added. Add or change wallets in the dashboard: Settings → Wallets." : "✅ Wallet key stored in the macOS Keychain");
+}
 
 // ── Test connections ──────────────────────────────────────────────────────────
 

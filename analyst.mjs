@@ -96,6 +96,11 @@ export function runClaude(prompt, { model = "sonnet", timeoutMs = TIMEOUT_MS, sy
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
+  // Claude is given facts in the prompt and nothing else: no wallet key, exchange
+  // key or password from this app's environment travels to the child process.
+  for (const name of Object.keys(env)) {
+    if (/KEY|SECRET|PASS|TOKEN|PRIVATE/i.test(name) && !/^CLAUDE_/.test(name)) delete env[name];
+  }
 
   const args = [
     "-p",

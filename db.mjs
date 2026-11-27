@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "fs";
 import { resolve } from "path";
 import { DATA_DIR } from "./paths.mjs";
+import { getSecret, setSecret, deleteSecret, walletSecret, secretStoreKind } from "./secrets.mjs";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -496,18 +497,61 @@ export function removeVaultToken(id) {
   db.prepare("DELETE FROM vault_watchlist WHERE id = ?").run(id);
 }
 
+// ── Where a wallet's key lives ───────────────────────────────────────────────
+//
+// On a Mac the key is in the Keychain (secrets.mjs) and the `key` column holds
+// only the marker below. Every function here that returns a wallet row fills in
+// `key` from the Keychain, so callers read `wallet.key` as they always have and
+// never see the marker. A row written before 2026-11-27 still has the key in
+// the column until the owner runs the move in Settings (key-migration.mjs).
+//
+// On a computer with no Keychain the key stays in the column, as before.
+export const KEY_IN_KEYCHAIN = "keychain";
+
+/** True when new keys go to the Keychain rather than into this file. */
+export const keysGoToKeychain = () => secretStoreKind() !== "none";
+
+function withKey(row) {
+  if (!row) return null;
+  if (row.key !== KEY_IN_KEYCHAIN) return row;
+  const key = getSecret(walletSecret(row.id));
+  // A marker with nothing behind it: say so, rather than hand callers the word "keychain" as a key.
+  return key ? { ...row, key } : { ...row, key: null, key_missing: true };
+}
+
+/** A key for a new or existing row: stored in the Keychain when there is one. Returns what to put in the column. */
+function storeKey(id, key) {
+  if (!keysGoToKeychain()) return key;
+  const name = walletSecret(id);
+  const there = getSecret(name);
+  // Two installs on one Mac share the Keychain. Never overwrite a different key under the same name.
+  if (there && there !== key) throw new Error(`The Keychain already holds a different key for wallet "${id}". Nothing was changed.`);
+  if (!there) setSecret(name, key);
+  return KEY_IN_KEYCHAIN;
+}
+
+/** Wallet rows as stored, without reading the Keychain. For the move in Settings and its status. */
+export function listWalletRowsRaw() {
+  return db.prepare("SELECT * FROM wallets ORDER BY created_at ASC").all();
+}
+
+/** Mark a row as held in the Keychain. The caller has already stored and checked the key there. */
+export function markWalletKeyInKeychain(id) {
+  db.prepare("UPDATE wallets SET key = ? WHERE id = ?").run(KEY_IN_KEYCHAIN, id);
+}
+
 export function maybeCreateDefaultWallet(key) {
   const count = db.prepare("SELECT COUNT(*) as c FROM wallets").get().c;
   if (count === 0 && key) {
     db.prepare(`
       INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap)
       VALUES ('wallet-default', 'Default', ?, 1, 1, 1)
-    `).run(key);
+    `).run(storeKey("wallet-default", key));
   }
 }
 
 export function listWallets() {
-  return db.prepare("SELECT * FROM wallets ORDER BY created_at ASC").all();
+  return listWalletRowsRaw().map(withKey);
 }
 
 // A wallet whose key is a Hyperliquid trading-only key (API wallet): `hl_account`
@@ -521,7 +565,7 @@ export function insertWallet({ id, name, key, hl_account = null }) {
   db.prepare(`
     INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, hl_account)
     VALUES (?, ?, ?, 0, ?, ?, ?)
-  `).run(id, name, key, shown, shown, hl_account ? String(hl_account).toLowerCase() : null);
+  `).run(id, name, storeKey(id, key), shown, shown, hl_account ? String(hl_account).toLowerCase() : null);
 }
 
 /** Rewrite the database file so deleted rows (a removed key) do not linger in it or its journal. */
@@ -532,11 +576,12 @@ export function compactDatabase() {
 }
 
 export function getWallet(id) {
-  return db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null;
+  return withKey(db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null);
 }
 
 export function deleteWallet(id) {
   db.prepare("DELETE FROM wallets WHERE id = ?").run(id);
+  try { deleteSecret(walletSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for wallet ${id}: ${e.message}`); }
 }
 
 export function updateWalletFlags(id, flags) {
@@ -559,7 +604,7 @@ export function setTradingWallet(id) {
 // which key signs trades / funds Hyperliquid. When the Vultisig vault is the
 // active signer (VAULT_ACTIVE=true) all rows are cleared, so this returns null.
 export function getTradingWallet() {
-  return db.prepare("SELECT * FROM wallets WHERE use_for_trading = 1 LIMIT 1").get() ?? null;
+  return withKey(db.prepare("SELECT * FROM wallets WHERE use_for_trading = 1 LIMIT 1").get() ?? null);
 }
 
 // Clear the trading flag on every wallet — used when the Vultisig vault becomes

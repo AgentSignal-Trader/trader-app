@@ -213,3 +213,15 @@ Rules for this feature (do not regress):
   - Not built: loss limits / auto-pause, a scorecard across changes, live paper fills (the watch is a simulation on closes).
 - New top-level modules must be added to `scripts/stage-app.mjs` or they are missing from the built app; `test/stage.test.mjs` checks this.
 - Reviews read fills only from Hyperliquid so far (`exchange.getFills`). Other exchanges get a review without positions.
+
+## Where keys are kept (built 2026-11-27, branch `keys-to-keychain`)
+- On a Mac, wallet keys and the Vultisig vault password are in the macOS Keychain (`secrets.mjs`, service "AgentSignal Trader", names `wallet:<id>` and `vultisig-pass`). `wallets.key` holds the marker `keychain`; `.env` has no `AGENT_PRIVATE_KEY` or `VULTISIG_PASS` line.
+- Callers still read `wallet.key`: `listWallets()`, `getWallet()` and `getTradingWallet()` in `db.mjs` fill it in from the Keychain. Do not query the `wallets` table directly for a key. `listWalletRowsRaw()` is for the move and its status only.
+- `key-migration.mjs`: `moveKeysToKeychain()` (copy, read back from the Keychain, compare addresses, only then remove from the database and `.env`, then VACUUM and search the app's files), `migrationStatus()`, `vaultPassword()`, `saveVaultPassword()`. The move is a button in Settings → Wallets (`POST /api/keys/move`, confirm "MOVE"); it is never run automatically or by an assistant on the owner's real data.
+- Until an install has been moved, keys still in files are read from there (`execution.mjs` falls back to `AGENT_PRIVATE_KEY`). Nothing new is written to a file on a Mac: `writeEnvValues` drops those two names, and no key is copied into `process.env`.
+- The Claude child process (`analyst.mjs`) is started without any variable whose name looks like a key, secret, password or token.
+- No Keychain (Linux): keys stay in the database column as before.
+- Tests use `TRADER_SECRET_STORE=memory`. A scratch copy that must use the real Keychain needs its own `TRADER_KEYCHAIN_SERVICE`, or it shares item names with the real install.
+- Not covered: exchange API keys (Kraken, Coinbase, Alpaca, Schwab) and `AGENT_API_KEY` are still in `.env`.
+- Limit: any program running as this user can ask the Keychain. This closes leaks through files and backups only.
+

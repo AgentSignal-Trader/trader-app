@@ -112,6 +112,11 @@ export function getSecret(name) {
   return value ?? null;
 }
 
+/** Ask the store itself, past the in-memory copy. Used to check a key really is there before its file copy is removed. */
+export function readSecretFresh(name) {
+  return store.get(name) ?? null;
+}
+
 export function hasSecret(name) {
   return getSecret(name) != null;
 }

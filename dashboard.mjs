@@ -82,6 +82,7 @@ function parseSchedules() {
 const SCHEDULES = parseSchedules();
 
 import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
+import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
   getStrategies, getStrategy, upsertStrategy, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
   deleteStrategy, getSignalHistory, getAllRecentTrades, getLatestSignal,
@@ -89,23 +90,24 @@ import {
   getSnapshots, insertSnapshot, hasSnapshots, backfillSnapshotsFromTrades, insertTrade,
   insertLiquidationTrade, getTradeHistory,
   maybeCreateDefaultWallet, listWallets, insertWallet, deleteWallet, updateWalletFlags, setTradingWallet,
-  getTradingWallet, clearTradingWallet,
+  getTradingWallet, clearTradingWallet, keysGoToKeychain,
   listStakingContracts, insertStakingContract, deleteStakingContract,
   getVaultWatchlist, addVaultToken, removeVaultToken,
   getOpenAlerts, resolveAlertById, resolveAlert, clearTpState, setStrategyAdaptiveSl,
 } from "./db.mjs";
 
-if (PRIVATE_KEY) maybeCreateDefaultWallet(PRIVATE_KEY);
+try { if (PRIVATE_KEY) maybeCreateDefaultWallet(PRIVATE_KEY); } catch (e) { console.error("[dashboard] could not store the first wallet:", e.message); }
 
 // db trading wallet is the source of truth — reconcile env/binding to it at boot
 // so the dashboard signs as whatever wallet is flagged use_for_trading, even if
 // .env drifted. (Vault active = no db wallet flagged, so this is skipped.)
-{
+try {
   const _tw = getTradingWallet();
-  if (_tw?.key && _tw.key !== PRIVATE_KEY) {
-    PRIVATE_KEY = _tw.key;
-    process.env.AGENT_PRIVATE_KEY = _tw.key;
-  }
+  if (_tw?.key && _tw.key !== PRIVATE_KEY) PRIVATE_KEY = _tw.key;
+} catch (e) {
+  // The Keychain could not be read just now (locked, for one). Start anyway:
+  // the key is asked for again when it is next needed.
+  console.error("[dashboard] could not read the trading wallet's key at start:", e.message);
 }
 
 import { getV3Positions, getV4Positions, getPnl, collectAndSwap, getV3PositionsForChain } from "./uniswap-api.mjs";
@@ -998,7 +1000,7 @@ async function loadTradingHlSigner() {
   const t = await resolveTradingSigner();
   if (t.isVault) {
     const { loadVultisigAccount } = await import("./vultisig-account.mjs");
-    return await loadVultisigAccount({ vultPath: getEnvValue("VULT_FILE_PATH"), password: getEnvValue("VULTISIG_PASS") });
+    return await loadVultisigAccount({ vultPath: getEnvValue("VULT_FILE_PATH"), password: vaultPassword() });
   }
   if (!t.key) throw new Error("No trading wallet set — pick one in Settings");
   if (t.isAgent) return (await import("./hyperliquid.mjs")).agentSigner(t.key, t.address);
@@ -1014,6 +1016,7 @@ function writeEnvValues(updates) {
   let src = readEnv();
   for (const [key, val] of Object.entries(updates)) {
     if (!val && val !== "false") continue; // skip blanks (don't clear existing)
+    if (SECRET_ENV_NAMES.includes(key) && keysGoToKeychain()) { delete updates[key]; continue; }   // keys and the vault password live in the Keychain
     const line = `${key}=${val}`;
     if (new RegExp(`^${key}=`, "m").test(src)) {
       src = src.replace(new RegExp(`^${key}=.*$`, "m"), line);
@@ -2900,11 +2903,36 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     }).join("");
   })();
 
+  // Where the wallet keys and the vault password are held (key-migration.mjs)
+  const keysCard = (() => {
+    let st;
+    try { st = migrationStatus(); } catch (e) {
+      return `<div style="margin-bottom:1.1rem;padding:0.8rem 1rem;border:1px solid rgba(248,113,113,0.35);border-radius:9px;font-size:0.78rem;color:#f87171">Could not read where the keys are held: ${escHtml(e.message)}</div>`;
+    }
+    const box = (colour, inner) => `<div style="margin-bottom:1.1rem;padding:0.8rem 1rem;border:1px solid ${colour};border-radius:9px;font-size:0.78rem;line-height:1.5;color:rgba(255,255,255,0.75)">${inner}</div>`;
+    if (st.missing.length) {
+      return box("rgba(248,113,113,0.45)", `<strong style="color:#f87171">A key is missing from the Keychain.</strong> The app expects to find it there and cannot: ${st.missing.map(escHtml).join(", ")}. That wallet cannot sign until its key is added again (delete the wallet below and add it with its key).`);
+    }
+    if (!st.can_move) {
+      return box("rgba(255,255,255,0.12)", `Wallet keys are stored in this app's files. This computer has no Keychain to hold them.`);
+    }
+    if (st.clean) {
+      return box("rgba(74,222,128,0.3)", `<strong style="color:#4ade80">Keys are in the macOS Keychain.</strong> This app's files hold no wallet key and no vault password. Copies of these files made before the move (Time Machine, other backups) still contain the old keys.`);
+    }
+    const parts = [];
+    const n = st.wallets.filter(w => w.where === "file").length;
+    if (n) parts.push(`${n} wallet key${n === 1 ? "" : "s"} in the database file`);
+    if (st.env_key) parts.push("a wallet key in the .env file");
+    if (st.env_password) parts.push("the vault password in the .env file");
+    return box("rgba(251,191,36,0.45)", `<strong style="color:#fbbf24">Keys are stored in plain files:</strong> ${parts.join(", ")}. Anything that can read or copy those files has them.
+      <div style="margin-top:0.6rem"><button type="button" class="btn btn-cyan" onclick="keysMovePreview()">Move keys to the Keychain…</button></div>`);
+  })();
+
   // Vultisig MPC vault status
   const vstatus = await (async () => {
     try {
       const { vaultStatus } = await import("./vultisig-vault.mjs");
-      return await vaultStatus(val("VULTISIG_PASS"));
+      return await vaultStatus(vaultPassword());
     } catch (e) { return { exists: false, error: e.message }; }
   })();
 
@@ -3025,6 +3053,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     `,
     hl: `
       <p style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-bottom:1.25rem">Used for Hyperliquid, Uniswap, and x402 signal payments.</p>
+      ${keysCard}
       <p class="section-label" style="margin-bottom:0.75rem">Wallets</p>
       ${vaultWalletRow}
       ${walletRows}
@@ -3075,7 +3104,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         <div>
           <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Vault password</label>
           <input id="vvPass" type="password" placeholder="••••••••" style="width:100%;font-family:monospace" />
-          <div style="font-size:0.66rem;color:rgba(255,255,255,0.3);margin-top:0.2rem">Encrypts the share on disk and authorizes server co-signing. Saved to .env as VULTISIG_PASS so the trader can sign unattended.</div>
+          <div style="font-size:0.66rem;color:rgba(255,255,255,0.3);margin-top:0.2rem">Encrypts the share on disk and authorizes server co-signing. Kept in the macOS Keychain so the trader can sign unattended.</div>
         </div>
         <button type="button" onclick="vaultCreate(this)" style="align-self:flex-start;background:#A8F1F7;color:#000;border:none;border-radius:7px;padding:0.45rem 1rem;font-size:0.78rem;font-weight:600;cursor:pointer">Create Vault →</button>
 
@@ -3360,6 +3389,48 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       else { btn.disabled = false; showToast(d.error || 'Failed', 'err'); }
     }
 
+    // ── Keys out of files ──
+    async function keysMovePreview() {
+      hlModal('<p>Checking…</p>');
+      const d = await fetch('/api/keys/status').then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!d.ok) return hlModal('<p style="color:#f87171">' + hlEsc(d.error) + '</p>' + hlBtns(''));
+      const st = d.status;
+      const rows = st.wallets.filter(w => w.where === 'file').map(w =>
+        '<li><strong>' + hlEsc(w.name) + '</strong> ' + (w.address ? hlShort(w.address) : '(address unknown)') + (w.trading_only_for ? ' — trading-only key' : '') + '</li>').join('');
+      let extra = '';
+      if (st.env_key) extra += '<li>The key in the .env file' + (st.env_key_copy_of ? ' (a copy of <strong>' + hlEsc(st.env_key_copy_of) + '</strong>)' : ' — <strong>not one of your wallets</strong>' + (st.env_key_address ? ', address ' + hlShort(st.env_key_address) : '') + '. It will be kept as a new wallet named "From .env file".') + '</li>';
+      if (st.env_password) extra += '<li>The Vultisig vault password in the .env file</li>';
+      hlModal('<h3 style="margin:0 0 0.8rem;font-size:1rem">Move keys to the macOS Keychain</h3>'
+        + '<p>These will be moved:</p><ul style="margin:0.4rem 0 0.9rem 1.2rem">' + rows + extra + '</ul>'
+        + '<p><strong>What happens, in order:</strong></p><ol style="margin:0.4rem 0 0.9rem 1.2rem">'
+        + '<li>Each one is copied into the Keychain.</li>'
+        + '<li>Each copy is read back from the Keychain and checked: it must give the same wallet address.</li>'
+        + '<li>Only if every check passes, the keys are removed from the database file and the .env file.</li></ol>'
+        + '<p>If any check fails, nothing is removed.</p>'
+        + '<p style="color:#fbbf24"><strong>Before you continue:</strong> after this, the Keychain on this Mac is the only place this app keeps these keys. Make sure each wallet is also saved somewhere of your own (your wallet app, or its recovery phrase).</p>'
+        + '<p style="color:rgba(255,255,255,0.55)">This protects against copies of the app&#39;s files. It does not stop a program running under your Mac login from asking the Keychain.</p>'
+        + '<p style="margin-top:0.9rem">Type <strong>MOVE</strong> to confirm: <input id="keysMoveConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
+        + hlBtns('<button class="btn btn-cyan" onclick="keysMoveRun(this)">Move keys</button>'));
+    }
+    async function keysMoveRun(btn) {
+      const confirmText = document.getElementById('keysMoveConfirm').value.trim();
+      btn.disabled = true; btn.textContent = 'Moving…';
+      const d = await fetch('/api/keys/move', { method: 'POST', body: JSON.stringify({ confirm: confirmText }) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!d.ok) { btn.disabled = false; btn.textContent = 'Move keys'; return showToast(d.error || 'Failed', 'err'); }
+      const moved = d.moved.map(w => '<li><strong>' + hlEsc(w.name) + '</strong> ' + hlShort(w.address) + ' — checked</li>').join('');
+      const left = d.leftover_files.length
+        ? '<p style="color:#fbbf24"><strong>Other files in the app folder still contain one of these keys:</strong></p><ul style="margin:0.4rem 0 0.9rem 1.2rem">' + d.leftover_files.map(f => '<li>' + hlEsc(f) + '</li>').join('') + '</ul><p>The app does not use them. Delete them if you do not need them.</p>'
+        : '<p style="color:#4ade80">Looked through the app folder and its data folder: none of the old keys were found in any file.</p>';
+      hlModal('<h3 style="margin:0 0 0.8rem;font-size:1rem">Keys moved</h3>'
+        + (moved ? '<ul style="margin:0.4rem 0 0.9rem 1.2rem">' + moved + '</ul>' : '')
+        + (d.adopted ? '<p>The key from the .env file was kept as the wallet "From .env file" (' + hlShort(d.adopted.address) + ').</p>' : '')
+        + (d.password_moved ? '<p>Vault password moved.</p>' : '')
+        + (d.env_lines_removed.length ? '<p>Removed from .env: ' + hlEsc(d.env_lines_removed.join(', ')) + '</p>' : '')
+        + left
+        + '<p style="color:rgba(255,255,255,0.55)">Backups made before now (Time Machine and others) still hold the old files.</p>'
+        + '<div style="display:flex;justify-content:flex-end;margin-top:1.2rem"><button class="btn btn-cyan" onclick="location.reload()">Done</button></div>');
+    }
+
     async function setWalletFlag(id, flag, value) {
       const res = await fetch('/api/wallets/' + id, { method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ [flag]: value }) });
       const d = await res.json();
@@ -3631,7 +3702,7 @@ async function handleHlDeposit(body) {
 
   // Vault path — sign the serialized tx digest via MPC, broadcast raw.
   const { loadVultisigAccount } = await import("./vultisig-account.mjs");
-  const acct = await loadVultisigAccount({ vultPath: getEnvValue("VULT_FILE_PATH"), password: getEnvValue("VULTISIG_PASS") });
+  const acct = await loadVultisigAccount({ vultPath: getEnvValue("VULT_FILE_PATH"), password: vaultPassword() });
   const pub = createPublicClient({ chain: arbitrum, transport: http(arbRpc()) });
   const data = encodeFunctionData({ abi: ERC20_TRANSFER_ABI, functionName: "transfer", args: [HL_BRIDGE, units] });
   const [nonce, fees, gas] = await Promise.all([
@@ -5239,7 +5310,7 @@ const server = createServer(async (req, res) => {
       const body = await readBody();
       const params = new URLSearchParams(body);
       const updates = {};
-      for (const key of ["AGENT_PRIVATE_KEY","HL_POSITION_SIZE_USD",
+      for (const key of ["HL_POSITION_SIZE_USD",
                           "KRAKEN_API_KEY","KRAKEN_API_SECRET",
                           "ALPACA_API_KEY","ALPACA_API_SECRET",
                           "COINBASE_API_KEY","COINBASE_API_SECRET","COINBASE_API_PASSPHRASE",
@@ -5354,7 +5425,7 @@ const server = createServer(async (req, res) => {
         const { verifyVaultFinish, VAULT_PATH } = await import("./vultisig-vault.mjs");
         const r = await verifyVaultFinish({ code });
         // Persist so the trader (separate PM2 process) can load + sign unattended.
-        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, VULTISIG_PASS: password, VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}) });
+        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, ...(saveVaultPassword(password) === "env" ? { VULTISIG_PASS: password } : {}), VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}) });
         return json({ ok: true, ...r });
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
@@ -5364,14 +5435,14 @@ const server = createServer(async (req, res) => {
         const { content, password } = JSON.parse(body);
         const { importVaultFile, VAULT_PATH } = await import("./vultisig-vault.mjs");
         const r = await importVaultFile({ content, password });
-        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, VULTISIG_PASS: password, VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}) });
+        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, ...(saveVaultPassword(password) === "env" ? { VULTISIG_PASS: password } : {}), VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}) });
         return json({ ok: true, ...r });
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
     if (url === "/api/vault/activate" && method === "POST") {
       try {
         const { vaultStatus } = await import("./vultisig-vault.mjs");
-        const st = await vaultStatus(getEnvValue("VULTISIG_PASS"));
+        const st = await vaultStatus(vaultPassword());
         if (!st.exists) return json({ ok: false, error: "no vault on disk — create or import one first" });
         if (st.error) return json({ ok: false, error: "vault failed to load: " + st.error });
         if (!st.isDeviceShare) return json({ ok: false, error: "this is a server share — cannot co-sign" });
@@ -5590,7 +5661,7 @@ const server = createServer(async (req, res) => {
 
     if (url === "/api/wallets" && method === "GET") {
       const { privateKeyToAccount } = await import("viem/accounts");
-      const activeKey = process.env.AGENT_PRIVATE_KEY;
+      const activeKey = getTradingWallet()?.key ?? null;
       const wallets = listWallets().map(w => {
         let address = null;
         try { address = privateKeyToAccount(w.key).address; } catch {}
@@ -5639,8 +5710,8 @@ const server = createServer(async (req, res) => {
         // The trading key changed: keep the env copy and the live binding in step,
         // as choosing a trading wallet does. A raw-key signer turns the vault off.
         const tw = getTradingWallet();
-        writeEnvValues({ AGENT_PRIVATE_KEY: tw.key, VAULT_ACTIVE: "false" });
-        process.env.AGENT_PRIVATE_KEY = tw.key;
+        writeEnvValues({ VAULT_ACTIVE: "false" });
+        removeEnvLines(["AGENT_PRIVATE_KEY"]);      // the copy in .env named the old signer; no key is written there any more
         PRIVATE_KEY = tw.key;
         return json({ ok: true, agent_address: out.agent_address, account: out.account });
       } catch (e) { return json({ ok: false, error: e.message }); }
@@ -5653,14 +5724,24 @@ const server = createServer(async (req, res) => {
         const removedKey = listWallets().find(w => w.id === String(wallet_id))?.key ?? null;
         const out = await removeMainKey(String(wallet_id));
         // No copy may be left in the env file either.
-        if (removedKey && getEnvValue("AGENT_PRIVATE_KEY") === removedKey) {
-          const tw = getTradingWallet();
-          writeEnvValues({ AGENT_PRIVATE_KEY: tw.key });
-          process.env.AGENT_PRIVATE_KEY = tw.key;
-          PRIVATE_KEY = tw.key;
-        }
+        if (removedKey && getEnvValue("AGENT_PRIVATE_KEY") === removedKey) removeEnvLines(["AGENT_PRIVATE_KEY"]);
+        PRIVATE_KEY = getTradingWallet()?.key ?? PRIVATE_KEY;
         const { compactDatabase } = await import("./db.mjs");
         compactDatabase();          // so the deleted key does not linger in the database file
+        return json({ ok: true, ...out });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    // ── Keys out of files (key-migration.mjs) ──
+    if (url === "/api/keys/status" && method === "GET") {
+      try { return json({ ok: true, status: migrationStatus() }); }
+      catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    if (url === "/api/keys/move" && method === "POST") {
+      try {
+        const { confirm } = JSON.parse(await readBody());
+        if (confirm !== "MOVE") return json({ ok: false, error: "Type MOVE to confirm" });
+        const out = moveKeysToKeychain();
+        PRIVATE_KEY = getTradingWallet()?.key ?? PRIVATE_KEY;
         return json({ ok: true, ...out });
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
@@ -5679,8 +5760,8 @@ const server = createServer(async (req, res) => {
       if (updates.use_for_trading) {
         setTradingWallet(id);
         // Selecting a raw-key wallet turns off the Vultisig signer.
-        writeEnvValues({ AGENT_PRIVATE_KEY: wallet.key, VAULT_ACTIVE: "false" });
-        process.env.AGENT_PRIVATE_KEY = wallet.key;
+        writeEnvValues({ VAULT_ACTIVE: "false" });
+        removeEnvLines(["AGENT_PRIVATE_KEY"]);      // was a copy of the previous trading wallet's key
         PRIVATE_KEY = wallet.key; // keep the live binding in sync
       } else {
         updateWalletFlags(id, updates);

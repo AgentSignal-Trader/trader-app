@@ -1106,6 +1106,7 @@ function renderEquityCurve(snapshots, positionValue, spotUsdc = 0) {
 async function portfolioPage() {
   let hlData = null, spotData = null, coinbaseAccounts = [], coinbaseUsdValues = {}, krakenBalances = {}, krakenUsdValues = {}, openOrders = [];
   let hlAddress = null;
+  let krakenError = null;      // shown on the Kraken tab: a failed request is not "no balances"
 
   try {
     // Prefer the Vultisig vault address when it's the active signer or toggled on.
@@ -1125,13 +1126,23 @@ async function portfolioPage() {
           body: JSON.stringify({ type: "spotClearinghouseState", user: hlAddress }),
         }).then(r => r.json()).catch(() => null),
       ]);
-      // HL open orders
-      try {
-        const { getOpenOrders: hlGetOO } = await import("./hyperliquid.mjs");
-        const hlOrders = await hlGetOO(hlAddress);
-        openOrders.push(...hlOrders.map(o => ({ ...o, exchange: "Hyperliquid" })));
-      } catch (e) { console.error("[dashboard] HL open orders:", e.message); }
     }
+    // Hyperliquid open orders: for the account that TRADES as well as the one
+    // displayed above. With the vault shown on this page, only the vault's orders
+    // were listed, so an order placed from the Strategies page could not be seen
+    // or cancelled here.
+    try {
+      const { getOpenOrders: hlGetOO } = await import("./hyperliquid.mjs");
+      const accounts = [...new Set([await tradingHlAddress(), hlAddress].filter(Boolean).map(a => a.toLowerCase()))];
+      const seen = new Set();
+      for (const account of accounts) {
+        for (const o of await hlGetOO(account)) {
+          if (seen.has(String(o.id))) continue;
+          seen.add(String(o.id));
+          openOrders.push({ ...o, exchange: "Hyperliquid" });
+        }
+      }
+    } catch (e) { console.error("[dashboard] HL open orders:", e.message); }
   } catch {}
 
   // Fetch Kraken balances + USD values
@@ -1148,7 +1159,7 @@ async function portfolioPage() {
       await Promise.all(Object.entries(krakenBalances).map(async ([key, val]) => {
         const display = krakenKeyToDisplay(key);
         const amount = parseFloat(val);
-        if (display === "USD" || display === "USDC" || display === "USDT") {
+        if (display === "USD" || display === "USDC" || display === "USDT" || display === "USDG") {
           krakenUsdValues[key] = amount;
         } else {
           try {
@@ -1163,6 +1174,7 @@ async function portfolioPage() {
       } catch (e) { console.error("[dashboard] Kraken open orders:", e.message); }
     } catch (e) {
       console.error("[dashboard] Kraken balance fetch error:", e.message);
+      krakenError = e.message;
     }
   }
 
@@ -1485,7 +1497,9 @@ async function portfolioPage() {
             <td>${sellBtn}</td>
           </tr>`;
         }).join("")}</tbody>
-      </table></div>` : `<p class="hint">No Kraken balances found.</p>`}
+      </table></div>` : krakenError
+        ? `<p class="hint" style="color:#f87171">Kraken could not be read: ${escHtml(krakenError)}. The balances here are missing from Total Value until this is fixed.</p>`
+        : `<p class="hint">No Kraken balances found.</p>`}
     </div>
 
     <div id="ppane-schwab" style="display:none">

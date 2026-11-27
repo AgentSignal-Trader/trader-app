@@ -36,8 +36,21 @@ function getSignature(path, data, secret) {
     .digest("base64");
 }
 
+// Kraken accepts a request only if its nonce is higher than the last one used
+// with that API key, whoever sent it. This used the time in milliseconds; a key
+// that any other program has used with microseconds (the common choice) then
+// refuses every request with "EAPI:Invalid nonce", and the Portfolio page showed
+// that as "No Kraken balances found". Microseconds work for both kinds of key.
+// Never goes backwards or repeats within this process.
+let _lastNonce = 0n;
+export function nextKrakenNonce(nowMs = Date.now()) {
+  const candidate = BigInt(nowMs) * 1000n;
+  _lastNonce = candidate > _lastNonce ? candidate : _lastNonce + 1n;
+  return _lastNonce.toString();
+}
+
 async function krakenRequest(apiKey, apiSecret, path, params = {}) {
-  const data = { ...params, nonce: Date.now().toString() };
+  const data = { ...params, nonce: nextKrakenNonce() };
   const sig = getSignature(path, data, apiSecret);
   const res = await fetch(BASE + path, {
     method: "POST",

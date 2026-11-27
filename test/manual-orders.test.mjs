@@ -128,3 +128,14 @@ test("opening at market by hand: the stop asked for is placed, or the gap is ann
   assert.equal(await protectManualEntry({ strategy: s, exchange: ex, side: "buy", size: 10, price: 3, leverage: 3, stopPct: null }), "no stop");
   assert.ok(alertsOf(s.id).some(a => a.code === "manual_no_stop"));
 });
+
+test("Kraken nonces are in microseconds and never repeat or go backwards", async () => {
+  const { nextKrakenNonce } = await import("../exchanges/kraken.mjs");
+  const t = 1795800000000;
+  const a = BigInt(nextKrakenNonce(t));
+  assert.equal(a, BigInt(t) * 1000n);                              // microseconds: accepted by keys other programs have used
+  const b = BigInt(nextKrakenNonce(t));                            // two requests in the same millisecond
+  const c = BigInt(nextKrakenNonce(t - 5000));                     // the clock stepped back
+  assert.ok(b > a && c > b);
+  assert.ok(BigInt(nextKrakenNonce(t + 1)) > c);
+});

@@ -1,0 +1,281 @@
+/**
+ * wallet-book.mjs — one list of every wallet, what kind each is, and what the
+ * app may do with it.
+ *
+ * Two separate things about each entry:
+ *
+ *   kind — how it signs. Fixed by what the wallet is.
+ *     eoa         a private key the app holds (in the Keychain)
+ *     hl_agent    a Hyperliquid trading-only key: trades, cannot withdraw
+ *     fast_vault  the Vultisig vault: VultiServer co-signs with the password
+ *     scw         a smart contract wallet, controlled by another address
+ *     address     an address only: nothing here can sign for it
+ *     exchange    an exchange account, through its API key
+ *
+ *   role — what the app may do with it. The owner's choice, within limits.
+ *     watch       shown in the Portfolio; no key in the app
+ *     manual      the app prepares a transaction and the owner approves it
+ *     automated   strategies may use it unattended
+ *
+ * Rules kept here, not in the pages:
+ *   - An entry with no key is always `watch`.
+ *   - A wallet with a key is `manual` unless the owner says `automated`.
+ *   - Only an `automated` wallet can be chosen as the trading wallet.
+ *   - The trading wallet cannot be turned back to `manual` while it is trading.
+ *
+ * W1 of the wallet plan: the list, the roles and watch-only addresses. Asking
+ * for a signature per transaction (vaults) is W2. EVM addresses only for now.
+ */
+
+import { privateKeyToAccount } from "viem/accounts";
+import {
+  listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, deleteWallet,
+  getTradingWallet, setTradingWallet,
+} from "./db.mjs";
+
+export const KIND_LABEL = {
+  eoa: "Wallet key", hl_agent: "Hyperliquid trading-only key", fast_vault: "Vultisig Fast Vault",
+  scw: "Smart contract wallet", address: "Address only", exchange: "Exchange account",
+};
+export const ROLE_LABEL = { watch: "Watch", manual: "Manual", automated: "Automated" };
+
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+export const isEvmAddress = a => typeof a === "string" && EVM_ADDRESS.test(a);
+const lower = a => String(a ?? "").toLowerCase();
+export const shortAddress = a => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "—");
+
+/** Every 0x address in a pasted blob, lowercase, de-duplicated, in order. */
+export function parseAddresses(text) {
+  const seen = new Set(), out = [];
+  for (const raw of String(text ?? "").match(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g) ?? []) {
+    const a = raw.toLowerCase();
+    if (!seen.has(a)) { seen.add(a); out.push(a); }
+  }
+  return out;
+}
+
+/** The roles an entry may take. */
+export function rolesFor(entry) {
+  if (!entry.can_sign) return ["watch"];
+  if (entry.kind === "hl_agent" || entry.kind === "exchange") return ["automated"];
+  return ["manual", "automated"];
+}
+
+/**
+ * The whole list. Wallets the app holds a key for get their address, kind and
+ * role filled in and saved the first time (the address comes from the key, so
+ * later listings need no key).
+ */
+export function walletBook({ env = process.env } = {}) {
+  const keyed = new Map(listWallets().map(w => [w.id, w]));
+  const entries = [];
+  for (const r of listWalletBookRows()) {
+    const w = keyed.get(r.id);
+    let { kind, role, address } = r;
+    const fix = {};
+    if (r.has_key) {
+      if (!address && w?.key) { try { address = privateKeyToAccount(w.key).address.toLowerCase(); fix.address = address; } catch {} }
+      const rightKind = r.hl_account ? "hl_agent" : "eoa";
+      if (kind !== rightKind) { kind = rightKind; fix.kind = kind; }
+      // Before roles existed, the wallet chosen for trading was the automated one.
+      const allowed = kind === "hl_agent" ? ["automated"] : ["manual", "automated"];
+      if (!allowed.includes(role)) { role = kind === "hl_agent" || r.use_for_trading ? "automated" : "manual"; fix.role = role; }
+    } else {
+      if (kind !== "scw" && kind !== "address") { kind = "address"; fix.kind = kind; }
+      if (role !== "watch") { role = "watch"; fix.role = role; }
+    }
+    if (Object.keys(fix).length) setWalletMeta(r.id, fix);
+    const entry = {
+      id: r.id, name: r.name, kind, role, address: address ?? null,
+      controller: r.controller ?? null,
+      trades_for: r.hl_account ?? null,                       // hl_agent: the account it trades for
+      can_sign: !!r.has_key, key_missing: !!w?.key_missing,
+      is_trading: !!r.use_for_trading && env.VAULT_ACTIVE !== "true",
+      show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
+      source: "wallets",
+    };
+    entry.roles = rolesFor(entry);
+    entries.push(entry);
+  }
+  // Controller names, for "controlled by …"
+  const byAddr = new Map(entries.filter(e => e.address).map(e => [e.address, e]));
+  for (const e of entries) if (e.controller) e.controller_name = byAddr.get(e.controller)?.name ?? null;
+
+  // The Vultisig vault and the exchange accounts are set up elsewhere in Settings; listed here so the list is whole.
+  if (env.VAULT_ADDRESS) {
+    const active = env.VAULT_ACTIVE === "true";
+    entries.push({
+      id: "vultisig", name: "Vultisig vault", kind: "fast_vault", role: active ? "automated" : "manual",
+      address: lower(env.VAULT_ADDRESS), controller: null, trades_for: null, can_sign: true, key_missing: false,
+      is_trading: active, show_on_portfolio: env.VAULT_SHOW_ON_PORTFOLIO === "true", show_on_uniswap: env.VAULT_SHOW_ON_UNISWAP === "true",
+      roles: [active ? "automated" : "manual"], source: "vault",
+    });
+  }
+  const exchanges = [
+    ["Kraken", env.KRAKEN_API_KEY && env.KRAKEN_API_SECRET], ["Coinbase", env.COINBASE_API_KEY && env.COINBASE_API_SECRET],
+    ["Alpaca", env.ALPACA_API_KEY && env.ALPACA_API_SECRET], ["Schwab", env.SCHWAB_API_KEY && env.SCHWAB_APP_SECRET],
+  ];
+  for (const [name, set] of exchanges) {
+    if (!set) continue;
+    entries.push({
+      id: "exchange-" + name.toLowerCase(), name, kind: "exchange", role: "automated", address: null, controller: null,
+      trades_for: null, can_sign: true, key_missing: false, is_trading: false, show_on_portfolio: true, show_on_uniswap: false,
+      roles: ["automated"], source: "exchange",
+    });
+  }
+  return entries;
+}
+
+const findEntry = (id, env) => {
+  const e = walletBook({ env }).find(x => x.id === id);
+  if (!e) throw new Error("Wallet not found");
+  return e;
+};
+
+/** Change what the app may do with a wallet. */
+export function setRole(id, role, { env = process.env } = {}) {
+  const e = findEntry(id, env);
+  if (e.source !== "wallets") throw new Error(`${e.name} is set up in its own section of Settings.`);
+  if (!ROLE_LABEL[role]) throw new Error("Unknown role");
+  if (!e.roles.includes(role)) {
+    throw new Error(!e.can_sign
+      ? "This address has no key in the app, so it can only be watched."
+      : `${KIND_LABEL[e.kind]} can only be ${e.roles.map(r => ROLE_LABEL[r]).join(" or ")}.`);
+  }
+  if (role === "manual" && e.is_trading) {
+    throw new Error(`${e.name} is the trading wallet, which strategies use unattended. Choose another trading wallet first.`);
+  }
+  setWalletMeta(id, { role });
+  return { id, role };
+}
+
+/** Make a wallet the one strategies trade with. Only an Automated wallet qualifies. */
+export function chooseTradingWallet(id, { env = process.env } = {}) {
+  const e = findEntry(id, env);
+  if (e.source !== "wallets" || !e.can_sign) throw new Error("That entry has no key in the app, so it cannot trade.");
+  if (e.role !== "automated") {
+    throw new Error(`${e.name} is set to Manual: strategies may not use it unattended. Set it to Automated first if that is what you want.`);
+  }
+  setTradingWallet(id);
+  return { id };
+}
+
+/**
+ * Add addresses to watch. `links(address)` says whether an address is a smart
+ * contract wallet and who controls it (evm/smart-wallets.mjs); a failed lookup
+ * still adds the address, as a plain one.
+ */
+export async function addWatchAddresses(text, { label = "", links = null, env = process.env } = {}) {
+  const addresses = parseAddresses(text);
+  if (!addresses.length) throw new Error("No address found. Paste one or more 0x addresses.");
+  const known = new Map(walletBook({ env }).filter(e => e.address).map(e => [e.address, e]));
+  const added = [], skipped = [];
+  for (const [i, address] of addresses.entries()) {
+    const there = known.get(address);
+    if (there) { skipped.push({ address, reason: `already listed as ${there.name}` }); continue; }
+    let kind = "address", controller = null;
+    if (links) {
+      try {
+        const l = await links(address);
+        if (l?.isContract) { kind = "scw"; controller = l.owners?.[0] ? lower(l.owners[0]) : null; }
+      } catch {}
+    }
+    const base = String(label).trim().slice(0, 40);
+    const name = base ? (addresses.length > 1 ? `${base} ${i + 1}` : base) : (kind === "scw" ? "Smart wallet " : "Watched ") + shortAddress(address);
+    const id = "watch-" + address.slice(2, 14);
+    insertWatchWallet({ id, name, address, kind, controller });
+    known.set(address, { name });
+    added.push({ id, name, address, kind, controller });
+  }
+  return { added, skipped };
+}
+
+/**
+ * For every wallet the app knows that is not itself a contract, look for the
+ * smart wallet it controls and add any that are deployed. Started by the owner.
+ */
+export async function findSmartWallets({ links, env = process.env } = {}) {
+  const book = walletBook({ env });
+  const known = new Set(book.filter(e => e.address).map(e => e.address));
+  const added = [], failed = [];
+  for (const e of book) {
+    if (!e.address || !["eoa", "address", "fast_vault"].includes(e.kind)) continue;
+    let l;
+    try { l = await links(e.address); } catch (err) { failed.push({ name: e.name, error: String(err.message).slice(0, 120) }); continue; }
+    for (const sw of l?.smartWallets ?? []) {
+      const address = lower(sw.address);
+      if (known.has(address)) continue;
+      const id = "watch-" + address.slice(2, 14);
+      const name = `${e.name} smart wallet`;
+      insertWatchWallet({ id, name, address, kind: "scw", controller: e.address });
+      known.add(address);
+      added.push({ id, name, address, controlled_by: e.name, wallet_type: sw.kind, chain_ids: sw.chainIds });
+    }
+  }
+  return { added, failed };
+}
+
+/** Stop watching an address. Refuses anything the app holds a key for: that has its own, guarded, removal. */
+export function removeWatched(id, { env = process.env } = {}) {
+  const e = findEntry(id, env);
+  if (e.source !== "wallets" || e.can_sign) throw new Error("Only a watched address can be removed here.");
+  deleteWallet(id);
+  return { removed: id };
+}
+
+// ── What each wallet holds ───────────────────────────────────────────────────
+
+const LP_KINDS = new Set(["lp-v2", "lp-v3", "lp-v4"]);
+
+/**
+ * Pure. The dollars in one wallet's holdings that the Portfolio total does not
+ * already count somewhere else. Liquidity positions of a wallet shown on the
+ * Uniswap tab are counted there, so they are left out here.
+ */
+export function countedUsd(portfolio, { lpCountedElsewhere = false } = {}) {
+  let usd = 0;
+  for (const c of portfolio?.chains ?? []) {
+    for (const h of c.holdings ?? []) {
+      if (lpCountedElsewhere && LP_KINDS.has(h.kind)) continue;
+      if (h.usdValue > 0) usd += h.usdValue;
+    }
+  }
+  return usd;
+}
+
+const FRESH_MS = 3 * 60_000;         // served as is
+const STALE_MS = 45 * 60_000;        // served while a new read runs behind it
+const cache = new Map();             // address → { at, data, pending }
+
+/**
+ * Holdings for many addresses at once, from `fetcher(address)` (evm/portfolio.mjs).
+ * A recent answer is reused; an older one is shown while it is refreshed; an
+ * address read for the first time is waited for, up to `maxWaitMs`.
+ * Returns address → { data, at, loading, error }.
+ */
+export async function holdingsFor(addresses, { fetcher, maxWaitMs = 20_000, now = Date.now } = {}) {
+  const out = new Map();
+  const waits = [];
+  for (const address of [...new Set(addresses.map(lower))]) {
+    let c = cache.get(address);
+    if (!c) { c = { at: 0, data: null, pending: null, error: null }; cache.set(address, c); }
+    const age = now() - c.at;
+    if ((!c.data || age > FRESH_MS) && !c.pending) {
+      c.pending = Promise.resolve().then(() => fetcher(address))
+        .then(data => { c.data = data; c.at = now(); c.error = null; })
+        .catch(err => { c.error = String(err?.message ?? err).slice(0, 200); })
+        .finally(() => { c.pending = null; });
+    }
+    if (c.pending && (!c.data || age > STALE_MS)) waits.push(c.pending);
+    out.set(address, c);
+  }
+  if (waits.length) {
+    let timer;
+    await Promise.race([Promise.all(waits), new Promise(r => { timer = setTimeout(r, maxWaitMs); })]);
+    clearTimeout(timer);
+  }
+  return new Map([...out].map(([a, c]) => [a, { data: c.data, at: c.at, loading: !!c.pending, error: c.data ? null : c.error }]));
+}
+
+/** Tests only. */
+export function _clearHoldingsCache() { cache.clear(); }

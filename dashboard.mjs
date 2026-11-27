@@ -437,6 +437,45 @@ input:focus, select:focus { border-color: rgba(168,241,247,0.4); }
 #toast.toast-err { border-color:rgba(248,113,113,0.35); color:#f87171; }
 `;
 
+// One wallet on the Portfolio's Wallets tab: what it holds, chain by chain.
+const WALLET_CHAIN_NAMES = { 1: "Ethereum", 8453: "Base", 4663: "Robinhood Chain" };
+const HOLDING_KIND_LABEL = { native: "", token: "", vault: "vault", staked: "staked", bonded: "bonded", "lp-v2": "liquidity", "lp-v3": "liquidity", "lp-v4": "liquidity" };
+const ROLE_BADGE = { watch: ["Watch", "rgba(255,255,255,0.45)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
+function walletCardHtml({ e, h, lpElsewhere, counted }) {
+  const usd = v => "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const amt = v => v == null ? "" : Number(v) >= 1000 ? Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(+Number(v).toPrecision(5));
+  const [roleText, roleColour] = ROLE_BADGE[e.role] ?? [e.role, "#fff"];
+  const kindText = e.kind === "scw" ? "Smart contract wallet" + (e.controller ? `, controlled by ${escHtml(e.controller_name ?? e.controller.slice(0, 6) + "…" + e.controller.slice(-4))}` : "") : e.kind === "address" ? "Address only" : "Wallet key";
+  const head = `<div style="display:flex;align-items:baseline;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.6rem">
+      <strong style="font-size:0.9rem">${escHtml(e.name)}</strong>
+      <span style="font-family:monospace;font-size:0.72rem;color:rgba(255,255,255,0.4)">${e.address.slice(0, 6)}…${e.address.slice(-4)}</span>
+      <span style="font-size:0.68rem;border:1px solid ${roleColour};color:${roleColour};border-radius:4px;padding:0.05rem 0.4rem">${roleText}</span>
+      <span style="font-size:0.72rem;color:rgba(255,255,255,0.4)">${kindText}</span>
+      <span style="margin-left:auto;font-weight:600">${h?.data ? usd(h.data.totalUsd) : "—"}</span>
+    </div>`;
+  if (!h?.data) {
+    return `<div class="card" style="margin-bottom:0.75rem">${head}<p class="hint" style="${h?.error ? "color:#f87171" : ""}">${h?.error ? "Could not be read: " + escHtml(h.error) : "Still loading. Reload the page in a moment."}</p></div>`;
+  }
+  const chains = h.data.chains.filter(c => c.holdings.length || c.error).map(c => {
+    const rows = c.holdings.map(x => {
+      const label = HOLDING_KIND_LABEL[x.kind] ?? x.kind;
+      const elsewhere = lpElsewhere && label === "liquidity";
+      return `<tr>
+        <td>${escHtml(x.symbol)}${label ? ` <span style="font-size:0.7rem;color:rgba(255,255,255,0.35)">${label}</span>` : ""}</td>
+        <td style="color:rgba(255,255,255,0.6)">${x.amount != null ? amt(x.amount) : (x.parts ?? []).map(p => amt(p.amount) + " " + escHtml(p.symbol)).join(" + ")}</td>
+        <td>${x.usdValue != null ? usd(x.usdValue) : `<span style="color:rgba(255,255,255,0.35)">no price</span>`}${elsewhere ? ` <span style="font-size:0.68rem;color:rgba(255,255,255,0.35)">(on the Uniswap tab)</span>` : ""}</td>
+      </tr>`;
+    }).join("");
+    const left = [c.dustHidden ? `${c.dustHidden} under $0.25` : "", c.unpricedHidden ? `${c.unpricedHidden} with no price` : ""].filter(Boolean).join(", ");
+    return `<div style="font-size:0.72rem;color:rgba(255,255,255,0.45);margin:0.5rem 0 0.25rem">${WALLET_CHAIN_NAMES[c.chainId] ?? "Chain " + c.chainId} · ${usd(c.totalUsd)}${left ? ` · left out: ${left}` : ""}</div>
+      ${c.error ? `<p class="hint" style="color:#f87171">This chain could not be read: ${escHtml(c.error)}</p>` : ""}
+      ${rows ? `<table><tbody>${rows}</tbody></table>` : ""}
+      ${(c.warnings ?? []).length ? `<p class="hint" style="color:#fbbf24">${c.warnings.map(escHtml).join(" · ")}</p>` : ""}`;
+  }).join("");
+  const note = lpElsewhere && counted < h.data.totalUsd - 0.01 ? `<p class="hint">${usd(counted)} of this is added to Total Value here; its liquidity positions are counted on the Uniswap tab.</p>` : "";
+  return `<div class="card" style="margin-bottom:0.75rem">${head}${chains || `<p class="hint">Nothing worth $0.25 or more found.</p>`}${note}${h.loading ? `<p class="hint">Showing figures from ${Math.max(1, Math.round((Date.now() - h.at) / 60000))} min ago; newer ones are loading.</p>` : ""}</div>`;
+}
+
 function escHtml(v) {
   return String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 }
@@ -1317,10 +1356,35 @@ async function portfolioPage() {
   const uniswapLiqUsd  = uniOpen.reduce((s, p) => s + (p.totalLiquidityUsd ?? 0), 0);
   const uniswapFeesUsd = uniOpen.reduce((s, p) => s + (p.totalFeesUsd ?? 0), 0);
 
+  // ── Every wallet in the list, on chain (wallet-book.mjs, evm/) ───────────────
+  // Before 2026-11-27 only the one address shown above was read, so tokens and
+  // liquidity in the other wallets were missing from Total Value. Watched
+  // addresses (no key in the app) are read the same way.
+  let walletCards = [], walletsUsd = 0, walletsError = null;
+  try {
+    const { walletBook, holdingsFor, countedUsd } = await import("./wallet-book.mjs");
+    const shown = walletBook().filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
+    if (shown.length && !process.env.ALCHEMY_API_KEY) throw new Error("An Alchemy API key is needed to read wallets on chain (Settings)");
+    if (shown.length) {
+      const { fetchWalletPortfolio } = await import("./evm/portfolio.mjs");
+      const got = await holdingsFor(shown.map(e => e.address), { fetcher: a => fetchWalletPortfolio(a, []) });
+      walletCards = shown.map(e => {
+        const h = got.get(e.address);
+        // Liquidity of the address shown on the Uniswap tab is already in the total.
+        const lpElsewhere = !!hlAddress && e.address === hlAddress.toLowerCase();
+        return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
+      });
+      walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
+    }
+  } catch (e) {
+    console.error("[dashboard] wallets on chain:", e.message);
+    walletsError = e.message;
+  }
+
   // ── Summary calculations ────────────────────────────────────────────────────
   const cbTotalUsd = Object.values(coinbaseUsdValues).reduce((s, v) => s + (v ?? 0), 0);
   const krTotalUsd = Object.values(krakenUsdValues).reduce((s, v) => s + (v ?? 0), 0);
-  const totalValue = accountValue + usdcSpot + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + vaultTotalUsd;
+  const totalValue = accountValue + usdcSpot + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + vaultTotalUsd + walletsUsd;
 
   // Liquid USDC/USD across all exchanges
   const cbUsdcTotal = coinbaseAccounts
@@ -1403,6 +1467,11 @@ async function portfolioPage() {
         <div class="value" style="color:#a78bfa">$${uniswapLiqUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
         ${uniswapFeesUsd > 0.001 ? `<div style="font-size:0.7rem;color:rgba(167,139,250,0.6);margin-top:0.15rem">+$${uniswapFeesUsd.toFixed(2)} fees</div>` : ""}
       </div>` : ""}
+      ${walletsUsd > 0.01 ? `<div class="stat">
+        <div class="label">Wallets on chain</div>
+        <div class="value" style="color:#A8F1F7">$${walletsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem">${walletCards.length} wallet${walletCards.length === 1 ? "" : "s"}</div>
+      </div>` : ""}
       ${schwabTotalUsd > 0.01 ? `<div class="stat">
         <div class="label">Schwab</div>
         <div class="value" style="color:#fbbf24">$${schwabTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
@@ -1415,6 +1484,7 @@ async function portfolioPage() {
       ${schwab ? `<button id="ptab-schwab" onclick="switchPTab('schwab')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Schwab</button>` : ""}
       ${uniOpen.length > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Uniswap (${uniOpen.length})</button>` : ""}
       ${vaultDisplayAddr ? `<button id="ptab-vult" onclick="switchPTab('vult')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">🔐 Vultisig${vaultTotalUsd > 0.01 ? " $" + vaultTotalUsd.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : ""}</button>` : ""}
+      ${walletCards.length || walletsError ? `<button id="ptab-wal" onclick="switchPTab('wal')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Wallets (${walletCards.length})</button>` : ""}
       <button id="ptab-orders" onclick="switchPTab('orders')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Orders${openOrders.length > 0 ? ` (${openOrders.length})` : ""}</button>
     </div>
 
@@ -1627,6 +1697,12 @@ async function portfolioPage() {
       </div>
     </div>` : ""}
 
+    <div id="ppane-wal" style="display:none">
+      ${walletsError ? `<p class="hint" style="color:#f87171">Wallets could not be read: ${escHtml(walletsError)}. Their holdings are missing from Total Value until this is fixed.</p>` : ""}
+      ${walletCards.map(c => walletCardHtml(c)).join("")}
+      ${walletCards.length ? `<p class="hint" style="margin-top:0.75rem">Read on Ethereum, Base and Robinhood Chain. Holdings worth under $0.25 and tokens no price source knows are left out. Add or remove wallets in Settings → Wallets.</p>` : ""}
+    </div>
+
     <div id="ppane-orders" style="display:none">
       ${openOrders.length > 0 ? `<div class="card"><table>
         <thead><tr><th>Exchange</th><th>Asset</th><th>Side</th><th>Size</th><th>Limit Price</th><th></th></tr></thead>
@@ -1655,7 +1731,7 @@ async function portfolioPage() {
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
-        ['hl','cb','kr','schwab','uni','vult','orders'].forEach(t => {
+        ['hl','cb','kr','schwab','uni','vult','wal','orders'].forEach(t => {
           const pane = document.getElementById('ppane-' + t);
           const btn  = document.getElementById('ptab-' + t);
           if (pane) pane.style.display = t === tab ? '' : 'none';
@@ -2856,6 +2932,38 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
   const currentLabel = X402_NETWORKS[current]?.label ?? current;
 
   // Build wallet manager HTML
+  // The whole wallet list with kinds and roles (wallet-book.mjs)
+  const { walletBook } = await import("./wallet-book.mjs");
+  let book = [];
+  try { book = walletBook(); } catch (e) { console.error("[dashboard] wallet list:", e.message); }
+  const bookById = new Map(book.map(b => [b.id, b]));
+  const watchedRows = book.filter(b => b.source === "wallets" && !b.can_sign).map(b => `
+    <div style="display:flex;align-items:center;gap:0.75rem;padding:0.55rem 0.85rem;border:1px solid rgba(255,255,255,0.07);border-radius:8px;background:rgba(255,255,255,0.02);margin-bottom:0.4rem">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:0.8rem;font-weight:600;color:#fafafa">${escHtml(b.name)}</div>
+        <div style="font-size:0.72rem;font-family:monospace;color:rgba(255,255,255,0.35);margin-top:0.1rem">${escHtml(b.address)}</div>
+        <div style="font-size:0.7rem;color:rgba(255,255,255,0.45);margin-top:0.15rem">${b.kind === "scw"
+          ? "Smart contract wallet" + (b.controller ? `, controlled by ${escHtml(b.controller_name ?? b.controller.slice(0, 6) + "…" + b.controller.slice(-4))}` : ", controller not found")
+          : "Address only"}. Watched: the app holds no key for it and cannot sign.</div>
+      </div>
+      <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;font-size:0.75rem;color:rgba(255,255,255,0.45)">
+        <input type="checkbox" ${b.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${escHtml(b.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />
+        Portfolio
+      </label>
+      <button type="button" data-wallet="${escHtml(b.id)}" onclick="removeWatched(this)" style="background:none;border:1px solid rgba(248,113,113,0.3);color:#f87171;border-radius:6px;padding:0.2rem 0.55rem;font-size:0.72rem;cursor:pointer">Remove</button>
+    </div>`).join("");
+  const watchedSection = `
+    <p class="section-label" style="margin:1.4rem 0 0.4rem">Watched addresses</p>
+    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see in the Portfolio without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain.</p>
+    ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
+    <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
+      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more 0x addresses" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
+      <input id="watchLabel" placeholder="Name (optional)" maxlength="40" style="flex:1;min-width:9rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-size:0.78rem;padding:0.45rem 0.6rem" />
+      <button type="button" class="btn btn-cyan" onclick="addWatched(this)">Watch</button>
+    </div>
+    <div style="margin-top:0.6rem"><button type="button" onclick="findSmartWallets(this)" style="background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.35rem 0.8rem;font-size:0.75rem;cursor:pointer">Find smart wallets my wallets control</button>
+      <span style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-left:0.5rem">Looks for the Alchemy smart account of each wallet above and adds any that exist.</span></div>`;
+
   const walletRows = await (async () => {
     const { privateKeyToAccount } = await import("viem/accounts");
     const wallets = listWallets();
@@ -2877,7 +2985,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
                <a href="#" onclick="hlAgentRemoveMain('${w.id}');return false" style="color:#fbbf24">Remove this key from the app…</a></div>`
           : addr !== "—"
             ? `<div style="font-size:0.72rem;margin-top:0.2rem"><a href="#" onclick="hlAgentPreview('${w.id}');return false" style="color:#A8F1F7">Use a trading-only key for Hyperliquid…</a>
-                 <span style="color:rgba(255,255,255,0.35)">so this key no longer has to be in the app</span></div>`
+                 <span style="color:rgba(255,255,255,0.35)">so trades there are signed by a key that cannot withdraw</span></div>`
             : "";
       return `
         <div style="display:flex;align-items:center;gap:0.75rem;padding:0.7rem 0.85rem;border:1px solid rgba(255,255,255,${isTrading ? "0.15" : "0.07"});border-radius:8px;background:rgba(255,255,255,${isTrading ? "0.04" : "0.02"});margin-bottom:0.5rem">
@@ -2890,7 +2998,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
             ${agentLine}
           </div>
           <div style="display:flex;align-items:center;gap:1rem;font-size:0.75rem;color:rgba(255,255,255,0.45)">
-            <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
+            ${(() => {
+              // What the app may do with this wallet (wallet-book.mjs)
+              const b = bookById.get(w.id);
+              if (!b) return "";
+              if (b.roles.length < 2) return `<span title="A trading-only key is always used unattended" style="color:#4ade80">${escHtml(ROLE_BADGE[b.role]?.[0] ?? b.role)}</span>`;
+              return `<select data-wallet="${escHtml(w.id)}" data-was="${b.role}" onchange="setWalletRole(this)" title="Manual: you approve each action. Automated: strategies may use it unattended." style="background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:${b.role === "automated" ? "#4ade80" : "#fbbf24"};font-size:0.72rem;padding:0.2rem 0.35rem">
+                ${b.roles.map(r => `<option value="${r}" ${r === b.role ? "selected" : ""}>${ROLE_BADGE[r][0]}</option>`).join("")}
+              </select>`;
+            })()}
+            <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer" title="${bookById.get(w.id)?.role === "automated" ? "" : "Set this wallet to Automated before choosing it for trading"}">
               <input type="radio" name="tradingWallet" value="${w.id}" ${isTrading ? "checked" : ""} onchange="setTradingWallet('${w.id}')" style="accent-color:#A8F1F7" />
               Trading
             </label>
@@ -3060,8 +3177,10 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       <p style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-bottom:1.25rem">Used for Hyperliquid, Uniswap, and x402 signal payments.</p>
       ${keysCard}
       <p class="section-label" style="margin-bottom:0.75rem">Wallets</p>
+      <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#fbbf24">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be the trading wallet.</p>
       ${vaultWalletRow}
       ${walletRows}
+      ${watchedSection}
       <button type="button" onclick="toggleAddWallet()" style="margin-top:0.5rem;background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.4rem 0.9rem;font-size:0.78rem;cursor:pointer">+ Add Wallet</button>
       <div id="addWalletForm" style="display:none;margin-top:1rem;padding:1rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;display:flex;flex-direction:column;gap:0.65rem">
         <div>
@@ -3326,7 +3445,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       const res = await fetch(url, opts);
       const d = await res.json();
       if (d.ok) { showToast(id === 'vultisig' ? 'Vultisig vault is now the trading wallet' : 'Trading wallet updated', 'ok'); setTimeout(() => location.reload(), 800); }
-      else showToast(d.error || 'Failed', 'err');
+      else { showToast(d.error || 'Failed', 'err'); setTimeout(() => location.reload(), 3500); }   // put the selection back where it really is
     }
     // ── Hyperliquid trading-only key ──
     function hlModal(html) {
@@ -3392,6 +3511,40 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       const d = await fetch('/api/hl-agent/remove-main', { method: 'POST', body: JSON.stringify({ wallet_id: walletId, confirm: confirmText }) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
       if (d.ok) { showToast('Wallet key removed from the app', 'ok'); setTimeout(() => location.reload(), 900); }
       else { btn.disabled = false; showToast(d.error || 'Failed', 'err'); }
+    }
+
+    // ── Wallet roles and watched addresses (wallet-book.mjs) ──
+    const wbPost = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+    async function setWalletRole(sel) {
+      const role = sel.value;
+      if (role === 'automated' && !confirm('Automated means strategies may sign with this wallet unattended, with no approval from you. Keep only working funds in it. Continue?')) { sel.value = sel.dataset.was; return; }
+      const d = await wbPost('/api/wallet-book/role', { id: sel.dataset.wallet, role });
+      if (d.ok) { showToast('Saved', 'ok'); setTimeout(() => location.reload(), 600); }
+      else { sel.value = sel.dataset.was; showToast(d.error || 'Failed', 'err'); }
+    }
+    async function addWatched(btn) {
+      const text = document.getElementById('watchAddrs').value, label = document.getElementById('watchLabel').value;
+      btn.disabled = true; btn.textContent = 'Checking…';
+      const d = await wbPost('/api/wallet-book/watch', { text, label });
+      btn.disabled = false; btn.textContent = 'Watch';
+      if (!d.ok) return showToast(d.error || 'Failed', 'err');
+      const skipped = d.skipped.length ? ' ' + d.skipped.length + ' skipped (' + d.skipped[0].reason + ')' : '';
+      showToast(d.added.length + ' added.' + skipped, d.added.length ? 'ok' : 'err');
+      if (d.added.length) setTimeout(() => location.reload(), 900);
+    }
+    async function findSmartWallets(btn) {
+      btn.disabled = true; const was = btn.textContent; btn.textContent = 'Looking…';
+      const d = await wbPost('/api/wallet-book/find-smart', {});
+      btn.disabled = false; btn.textContent = was;
+      if (!d.ok) return showToast(d.error || 'Failed', 'err');
+      const failed = d.failed.length ? ' Could not check: ' + d.failed.map(f => f.name).join(', ') + '.' : '';
+      showToast((d.added.length ? 'Found ' + d.added.length + ': ' + d.added.map(a => a.name).join(', ') + '.' : 'No new smart wallets found.') + failed, d.failed.length ? 'err' : 'ok');
+      if (d.added.length) setTimeout(() => location.reload(), 1200);
+    }
+    async function removeWatched(btn) {
+      const d = await wbPost('/api/wallet-book/remove', { id: btn.dataset.wallet });
+      if (d.ok) { showToast('No longer watched', 'ok'); setTimeout(() => location.reload(), 600); }
+      else showToast(d.error || 'Failed', 'err');
     }
 
     // ── Keys out of files ──
@@ -5738,6 +5891,24 @@ const server = createServer(async (req, res) => {
         return json({ ok: true, ...out });
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
+    // ── Wallet list: kinds, roles, watched addresses (wallet-book.mjs) ──
+    if (url.startsWith("/api/wallet-book") && (method === "GET" || method === "POST")) {
+      try {
+        const wb = await import("./wallet-book.mjs");
+        if (url === "/api/wallet-book" && method === "GET") return json({ ok: true, wallets: wb.walletBook() });
+        const body = method === "POST" ? JSON.parse((await readBody()) || "{}") : {};
+        if (url === "/api/wallet-book/role") return json({ ok: true, ...wb.setRole(String(body.id), String(body.role)) });
+        if (url === "/api/wallet-book/remove") return json({ ok: true, ...wb.removeWatched(String(body.id)) });
+        if (url === "/api/wallet-book/watch" || url === "/api/wallet-book/find-smart") {
+          if (!process.env.ALCHEMY_API_KEY) return json({ ok: false, error: "An Alchemy API key is needed to read wallets on chain. Add it in Settings first." });
+          const { fetchSmartWalletLinks } = await import("./evm/smart-wallets.mjs");
+          if (url === "/api/wallet-book/watch") return json({ ok: true, ...(await wb.addWatchAddresses(String(body.text ?? ""), { label: String(body.label ?? ""), links: fetchSmartWalletLinks })) });
+          return json({ ok: true, ...(await wb.findSmartWallets({ links: fetchSmartWalletLinks })) });
+        }
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
     // ── Keys out of files (key-migration.mjs) ──
     if (url === "/api/keys/status" && method === "GET") {
       try { return json({ ok: true, status: migrationStatus() }); }
@@ -5763,9 +5934,17 @@ const server = createServer(async (req, res) => {
       const id = decodeURIComponent(url.replace("/api/wallets/", ""));
       const updates = JSON.parse(await readBody());
       const wallet = listWallets().find(w => w.id === id);
-      if (!wallet) return json({ ok: false, error: "Wallet not found" }, 404);
+      if (!wallet) {
+        // A watched address: it has no key, so only its display flags can change.
+        const watched = (await import("./db.mjs")).listWalletBookRows().find(r => r.id === id && !r.has_key);
+        if (!watched || updates.use_for_trading) return json({ ok: false, error: watched ? "A watched address has no key, so it cannot trade." : "Wallet not found" }, watched ? 400 : 404);
+        updateWalletFlags(id, updates);
+        return json({ ok: true });
+      }
       if (updates.use_for_trading) {
-        setTradingWallet(id);
+        // Only a wallet the owner has marked Automated may trade unattended.
+        try { (await import("./wallet-book.mjs")).chooseTradingWallet(id); }
+        catch (e) { return json({ ok: false, error: e.message }); }
         // Selecting a raw-key wallet turns off the Vultisig signer.
         writeEnvValues({ VAULT_ACTIVE: "false" });
         removeEnvLines(["AGENT_PRIVATE_KEY"]);      // was a copy of the previous trading wallet's key

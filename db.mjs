@@ -530,9 +530,50 @@ function storeKey(id, key) {
   return KEY_IN_KEYCHAIN;
 }
 
-/** Wallet rows as stored, without reading the Keychain. For the move in Settings and its status. */
+// ── Kinds and roles (wallet-book.mjs) ────────────────────────────────────────
+//
+// A wallet row is either one the app holds a key for, or an address it only
+// watches. A watched row has KEY_NONE in the `key` column and can never sign.
+//   kind        how it signs: eoa | hl_agent | scw | address
+//   role        what the app may do: watch | manual | automated
+//   address     the wallet's address (filled in for key rows the first time the list is built)
+//   controller  for a smart contract wallet: the address that controls it
+// Everything that returns wallets for SIGNING (listWallets, getTradingWallet)
+// leaves watched rows out, so no caller is ever handed a row without a key.
+export const KEY_NONE = "none";
+for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT"]) {
+  try { db.exec(`ALTER TABLE wallets ADD COLUMN ${col}`); } catch {}
+}
+
+/** Rows the app holds a key for, as stored, without reading the Keychain. For the move in Settings and its status. */
 export function listWalletRowsRaw() {
-  return db.prepare("SELECT * FROM wallets ORDER BY created_at ASC").all();
+  return db.prepare("SELECT * FROM wallets WHERE key != ? ORDER BY created_at ASC").all(KEY_NONE);
+}
+
+/** Every row, watched ones included, with the key column left out. For the wallet list. */
+export function listWalletBookRows() {
+  return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at,
+                            (key != ?) AS has_key FROM wallets ORDER BY created_at ASC`).all(KEY_NONE);
+}
+
+/** An address the app only watches. No key is stored for it. */
+export function insertWatchWallet({ id, name, address, kind = "address", controller = null }) {
+  db.prepare(`
+    INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address, controller)
+    VALUES (?, ?, ?, 0, 1, 1, ?, 'watch', ?, ?)
+  `).run(id, name, KEY_NONE, kind, String(address).toLowerCase(), controller ? String(controller).toLowerCase() : null);
+}
+
+/** Record what the wallet list worked out or the owner chose. Only the given fields change. */
+export function setWalletMeta(id, meta) {
+  const fields = [], values = [];
+  for (const k of ["kind", "role", "address", "controller", "name"]) {
+    if (meta[k] === undefined) continue;
+    fields.push(`${k} = ?`);
+    values.push(meta[k] == null ? null : (k === "address" || k === "controller") ? String(meta[k]).toLowerCase() : meta[k]);
+  }
+  if (!fields.length) return;
+  db.prepare(`UPDATE wallets SET ${fields.join(", ")} WHERE id = ?`).run(...values, id);
 }
 
 /** Mark a row as held in the Keychain. The caller has already stored and checked the key there. */
@@ -541,7 +582,7 @@ export function markWalletKeyInKeychain(id) {
 }
 
 export function maybeCreateDefaultWallet(key) {
-  const count = db.prepare("SELECT COUNT(*) as c FROM wallets").get().c;
+  const count = db.prepare("SELECT COUNT(*) as c FROM wallets WHERE key != ?").get(KEY_NONE).c;
   if (count === 0 && key) {
     db.prepare(`
       INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap)
@@ -576,7 +617,9 @@ export function compactDatabase() {
 }
 
 export function getWallet(id) {
-  return withKey(db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null);
+  const row = db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null;
+  if (row?.key === KEY_NONE) return { ...row, key: null, watch_only: true };
+  return withKey(row);
 }
 
 export function deleteWallet(id) {
@@ -596,6 +639,8 @@ export function updateWalletFlags(id, flags) {
 }
 
 export function setTradingWallet(id) {
+  const row = db.prepare("SELECT key FROM wallets WHERE id = ?").get(id);
+  if (row?.key === KEY_NONE) throw new Error("A watched address has no key, so it cannot be the trading wallet.");
   db.prepare("UPDATE wallets SET use_for_trading = 0").run();
   db.prepare("UPDATE wallets SET use_for_trading = 1 WHERE id = ?").run(id);
 }
@@ -604,7 +649,7 @@ export function setTradingWallet(id) {
 // which key signs trades / funds Hyperliquid. When the Vultisig vault is the
 // active signer (VAULT_ACTIVE=true) all rows are cleared, so this returns null.
 export function getTradingWallet() {
-  return withKey(db.prepare("SELECT * FROM wallets WHERE use_for_trading = 1 LIMIT 1").get() ?? null);
+  return withKey(db.prepare("SELECT * FROM wallets WHERE use_for_trading = 1 AND key != ? LIMIT 1").get(KEY_NONE) ?? null);
 }
 
 // Clear the trading flag on every wallet — used when the Vultisig vault becomes

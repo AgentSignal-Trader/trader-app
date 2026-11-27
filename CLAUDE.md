@@ -225,3 +225,11 @@ Rules for this feature (do not regress):
 - Not covered: exchange API keys (Kraken, Coinbase, Alpaca, Schwab) and `AGENT_API_KEY` are still in `.env`.
 - Limit: any program running as this user can ask the Keychain. This closes leaks through files and backups only.
 
+
+## Wallet list: kinds, roles, watched addresses (W1, built 2026-11-27, branch `wallet-kinds`)
+- `wallet-book.mjs` is the one list of every wallet. Each entry has a **kind** (how it signs: `eoa`, `hl_agent`, `fast_vault`, `scw`, `address`, `exchange`) and a **role** (what the app may do: `watch`, `manual`, `automated`). Rules live there, not in the pages: no key means `watch`; a key wallet is `manual` unless the owner says `automated`; only an `automated` wallet can be chosen as the trading wallet (`chooseTradingWallet`); the trading wallet cannot be turned back to `manual`.
+- Watched addresses are rows in `wallets` with `KEY_NONE` in the key column. `listWallets()`, `listWalletRowsRaw()` and `getTradingWallet()` leave them out, so nothing that signs is ever handed a row without a key. Use `listWalletBookRows()` or `walletBook()` to see everything.
+- `evm/` is a port of toknwrks `lib/evm` (types removed, logic unchanged; regenerate rather than hand-edit, and keep the two in step): what an address holds on Ethereum, Base and Robinhood Chain, with prices, and the link between an EOA and the Alchemy Modular Account v2 it controls (`fetchSmartWalletLinks`). Needs `ALCHEMY_API_KEY`.
+- Portfolio reads every listed wallet with `show_on_portfolio` (`holdingsFor`, cached 3 minutes, an older answer shown while a new read runs) and adds it to Total Value. Liquidity positions of the one address shown on the Uniswap tab are counted there, not twice (`countedUsd`).
+- Routes: `GET /api/wallet-book`, `POST /api/wallet-book/{role,watch,find-smart,remove}`.
+- Not yet: `manual` does not ask for a signature per action for a key wallet (that arrives with vault signing, W2); Hyperliquid balances are still read for one address only; Cosmos and THORChain addresses are not read; no per-wallet value limit.

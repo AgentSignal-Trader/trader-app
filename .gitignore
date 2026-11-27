@@ -12,3 +12,7 @@ dist/
 monitor/monitor.env
 monitor/state.json
 backtest/data/
+
+# Planning notes kept on this machine only (they describe this setup; the repo is public)
+security-plan.md
+portfolio-lp-plan.md

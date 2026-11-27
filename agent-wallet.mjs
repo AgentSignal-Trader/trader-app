@@ -24,6 +24,9 @@ import {
 /** The name Hyperliquid shows for this app's key. Approving the same name again replaces the old key. */
 export const AGENT_NAME = "AgentSignal";   // Hyperliquid allows 1 to 16 characters
 
+/** How long before the trading key's end date the app starts saying so. */
+export const EXPIRY_WARNING_DAYS = 14;
+
 const short = a => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -106,9 +109,22 @@ export async function checkTradingKey(deps = {}) {
   const api = await hl(deps);
   const agent = privateKeyToAccount(tw.key).address.toLowerCase();
   const agents = await api.getAgents(tw.hl_account);
-  const ok = agents.some(a => a.address === agent);
+  const mine = agents.find(a => a.address === agent) ?? null;
+  const ok = !!mine;
+  // Hyperliquid gives an approval an end date (about 90 days when this was
+  // written). Renewing needs the account's own key, so say so well ahead.
+  const now = deps.now ?? Date.now();
+  const expiresAt = mine?.validUntil ? Number(mine.validUntil) : null;
+  const daysLeft = expiresAt ? Math.floor((expiresAt - now) / 86_400_000) : null;
+  const expiry = expiresAt == null ? {} : {
+    expires_on: new Date(expiresAt).toISOString().slice(0, 10),
+    days_left: daysLeft,
+    ...(daysLeft <= EXPIRY_WARNING_DAYS ? {
+      expiring: `The Hyperliquid trading key expires on ${new Date(expiresAt).toISOString().slice(0, 10)} (${daysLeft <= 0 ? "today" : `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`}). After that trades are refused. Renew it in Settings → Wallets with "Use a trading-only key for Hyperliquid…"; that needs your main wallet key in the app, or approve a new key on app.hyperliquid.xyz.`,
+    } : {}),
+  };
   return {
-    applies: true, ok, account: tw.hl_account, agent_address: agent,
+    applies: true, ok, account: tw.hl_account, agent_address: agent, ...(ok ? expiry : {}),
     ...(ok ? {} : { reason: "Hyperliquid no longer lists this app's trading key as approved. It may have been replaced, or removed because the account ran out of funds. Trades will be refused until a new key is approved (Settings → Wallets)." }),
   };
 }

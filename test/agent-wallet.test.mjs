@@ -107,6 +107,29 @@ test("create: approved by the account, confirmed with Hyperliquid, then used for
   assert.deepEqual(await checkTradingKey({ hl }), { applies: true, ok: true, account, agent_address: out.agent_address });
 });
 
+test("the trading key's end date is reported, and warned about two weeks ahead", async () => {
+  const { account } = freshWallets();
+  const hl = fakeHl();
+  const out = await createTradingOnlyKey("main", { hl, waitMs: 1 });
+  const DAY = 86_400_000, now = Date.UTC(2026, 10, 27);
+  const until = days => hl.approved.set(account, [{ address: out.agent_address, name: AGENT_NAME, validUntil: now + days * DAY + 3_600_000 }]);
+
+  until(90);
+  let st = await checkTradingKey({ hl, now });
+  assert.equal(st.ok, true);
+  assert.equal(st.expires_on, "2027-02-25");
+  assert.equal(st.days_left, 90);
+  assert.equal(st.expiring, undefined);                            // too early to nag
+
+  until(14);
+  st = await checkTradingKey({ hl, now });
+  assert.match(st.expiring, /expires on 2026-12-11 \(14 days left\)\. After that trades are refused/);
+  assert.match(st.expiring, /needs your main wallet key in the app, or approve a new key on app\.hyperliquid\.xyz/);
+
+  until(1);
+  assert.match((await checkTradingKey({ hl, now })).expiring, /\(1 day left\)/);
+});
+
 test("create again replaces this app's earlier trading-only key for that account", async () => {
   const { account } = freshWallets();
   const hl = fakeHl();

@@ -12,7 +12,7 @@
  *   - alerts raised by the engine become macOS notifications
  */
 
-import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, net, powerMonitor, powerSaveBlocker, shell, dialog } from "electron";
+import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, net, powerMonitor, powerSaveBlocker, shell, dialog, session } from "electron";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, renameSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -95,6 +95,11 @@ let lastAlertId = 0;
 let stallNotified = false;
 
 const dashboardUrl = (path = "/") => `http://127.0.0.1:${port}${path}`;
+// This launch's dashboard secret (dashboard-access.mjs). The window is given it
+// as a cookie; the first page load also carries it in the address, in case the
+// cookie could not be set, and the dashboard swaps that for the cookie at once.
+let accessToken = null;
+const firstLoadUrl = (path = "/") => dashboardUrl(path) + (path.includes("?") ? "&" : "?") + "t=" + accessToken;
 
 function notify(title, body, onClick) {
   if (!Notification.isSupported()) return;
@@ -119,7 +124,7 @@ function showWindow(path) {
     win.webContents.on("will-navigate", (e, url) => {
       if (!url.startsWith(dashboardUrl(""))) { e.preventDefault(); shell.openExternal(url); }
     });
-    win.loadURL(dashboardUrl(path ?? "/"));
+    win.loadURL(firstLoadUrl(path ?? "/"));
   } else if (path) {
     win.loadURL(dashboardUrl(path));
   }
@@ -299,10 +304,15 @@ app.whenReady().then(async () => {
   const { createScheduler } = await import("../scheduler.mjs");
   analyst = await import("../analyst.mjs");
 
+  // A secret for this launch. The dashboard answers only requests that carry it,
+  // and only this app's window is given it (dashboard-access.mjs).
+  const { newAccessToken, ACCESS_COOKIE } = await import("../dashboard-access.mjs");
+  accessToken = newAccessToken();
+
   // Dashboard server — try the usual port, move up if PM2's dashboard has it
   const basePort = parseInt(process.env.DASHBOARD_PORT ?? "4100");
   for (let p = basePort; p < basePort + 6; p++) {
-    try { await dashboard.startServer({ port: p }); port = p; break; }
+    try { await dashboard.startServer({ port: p, token: accessToken }); port = p; break; }
     catch (e) { if (e.code !== "EADDRINUSE") throw e; }
   }
   if (!port) {
@@ -310,6 +320,15 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+
+  // Hand the secret to this app's own window, as a cookie no page script can read.
+  // A session cookie: it is gone when the app quits, and the next launch makes a new secret.
+  try {
+    await session.defaultSession.cookies.set({
+      url: `http://127.0.0.1:${port}`, name: ACCESS_COOKIE, value: accessToken,
+      httpOnly: true, sameSite: "strict", path: "/",
+    });
+  } catch (e) { console.warn("[app] could not set the dashboard cookie directly:", e.message); }
 
   scheduler = createScheduler({
     isOnline: () => net.isOnline(),
@@ -371,6 +390,8 @@ app.whenReady().then(async () => {
       if (!st.applies) return;
       if (st.ok) db.resolveAlert("", "trading_key_rejected");
       else db.raiseAlert({ strategy_id: "", code: "trading_key_rejected", level: "critical", message: st.reason });
+      if (st.ok && st.expiring) db.raiseAlert({ strategy_id: "", code: "trading_key_expiring", level: "warning", message: st.expiring });
+      else db.resolveAlert("", "trading_key_expiring");
     } catch (e) { console.warn("[app] trading key check failed:", e.message); }
   };
   setTimeout(tradingKeyTick, 60_000);

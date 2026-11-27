@@ -81,6 +81,7 @@ function parseSchedules() {
 
 const SCHEDULES = parseSchedules();
 
+import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
 import {
   getStrategies, getStrategy, upsertStrategy, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
   deleteStrategy, getSignalHistory, getAllRecentTrades, getLatestSignal,
@@ -1338,7 +1339,7 @@ async function portfolioPage() {
     const { privateKeyToAccount } = await import("viem/accounts");
     const addresses = new Set();
     const add = a => { if (a) addresses.add(String(a).toLowerCase()); };
-    if (PRIVATE_KEY) { try { add(privateKeyToAccount(PRIVATE_KEY).address); } catch {} }
+    add(await tradingHlAddress());      // the account, not a trading-only key's own (empty) address
     for (const w of listWallets()) { try { add(w.hl_account ?? privateKeyToAccount(w.key).address); } catch {} }
     add(getEnvValue("VAULT_ADDRESS"));
     if (addresses.size) {
@@ -1625,7 +1626,7 @@ async function portfolioPage() {
           <td style="color:rgba(255,255,255,0.4);font-size:0.78rem">${o.exchange}</td>
           <td style="font-weight:600">${o.asset}</td>
           <td><span class="${o.side === "buy" ? "pos-long" : "pos-short"}">${o.side === "buy" ? "▲ BUY" : "▼ SELL"}</span></td>
-          <td>${o.size.toFixed(4)}</td>
+          <td>${+Number(o.size).toFixed(8)}</td>
           <td>$${o.limitPrice.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</td>
           <td style="text-align:right">
             <button class="btn btn-cyan" style="margin-right:0.4rem;padding:0.2rem 0.6rem;font-size:0.7rem" onclick="showEditOrderModal('${o.exchange}','${o.id}','${o.asset}','${o.side}',${o.size},${o.limitPrice},'${o.duration||''}')">Edit</button>
@@ -5099,6 +5100,17 @@ const server = createServer(async (req, res) => {
 
   const readBody = () => new Promise(r => { let b = ""; req.on("data", d => b += d); req.on("end", () => r(b)); });
 
+  // Only the app's own window may use the dashboard (dashboard-access.mjs).
+  {
+    const gate = accessDecision({ url, headers: req.headers, port: server.address()?.port ?? PORT, token: ACCESS_TOKEN });
+    if (!gate.allow) {
+      if (gate.redirect) { res.writeHead(302, { Location: gate.redirect, "Set-Cookie": gate.setCookie }); res.end(); return; }
+      res.writeHead(gate.status, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(gate.message);
+      return;
+    }
+  }
+
   try {
     if (url.startsWith("/public/") && method === "GET") {
       const filePath = resolve(__dirname, "." + url);
@@ -6049,18 +6061,24 @@ const server = createServer(async (req, res) => {
 // The dashboard has no login, and its routes can trade and move funds, so it
 // listens on this machine only — never on the network.
 const HOST = "127.0.0.1";
+let ACCESS_TOKEN = process.env.DASHBOARD_TOKEN || newAccessToken();
 
 let _scheduler = null;
 /** The desktop app hands over its scheduler so status/start routes use it. */
 export function attachScheduler(scheduler) { _scheduler = scheduler; }
 
-export function startServer({ port = PORT } = {}) {
+// `token`: the secret a request must carry (dashboard-access.mjs). The desktop
+// app makes one and gives it to its own window. Run on its own, the dashboard
+// makes one and prints a link that carries it.
+export function startServer({ port = PORT, token = null } = {}) {
+  ACCESS_TOKEN = token ?? ACCESS_TOKEN;
   return new Promise((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
     server.listen(port, HOST, () => {
       console.log(`\n🤖 AgentSignal Trader Dashboard`);
-      console.log(`   http://localhost:${port}\n`);
-      resolveListen({ port, host: HOST });
+      // The link with the token is printed only when no app handed one in.
+      console.log(token ? `   http://127.0.0.1:${port} (opened by the app)\n` : `   http://127.0.0.1:${port}/?t=${ACCESS_TOKEN}\n   Open it with that link: the dashboard does not answer without it.\n`);
+      resolveListen({ port, host: HOST, token: ACCESS_TOKEN });
     });
   });
 }

@@ -53,7 +53,7 @@ export function renderVaultsSection(shares) {
           <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
             ${s.file_present === false ? `<br><span class="vs-bad">The share file is missing from this computer. Remove this entry and add the share again.</span>` : ""}</div>
         </div>
-        <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
+        <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" data-other="${esc(others.join(", "))}" data-mine="${esc(s.localPartyId ?? "")}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
         <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
       </div>`;
   }).join("");
@@ -62,7 +62,7 @@ export function renderVaultsSection(shares) {
     <style>${VAULTS_CSS}</style>
     <div id="vaultShares">
       <p class="section-label" style="margin:1.6rem 0 0.4rem">Vaults signed with another device</p>
-      <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">Add one share of a Vultisig vault. The app cannot sign with it alone: a Secure Vault needs your phone to approve each signature, so nothing on this Mac can move its funds without you. These are always <strong style="color:#fbbf24">Manual</strong>.</p>
+      <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">Add one share of a Vultisig vault. The app cannot sign with it alone: a Secure Vault needs its other device to approve each signature, so nothing on this Mac can move its funds without you. These are always <strong style="color:#fbbf24">Manual</strong>.</p>
       ${rows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
       <div style="margin-top:0.6rem">
         <input type="file" id="vsFile" accept=".vult,.bak,.dat,.txt" style="display:none" />
@@ -126,7 +126,7 @@ function vaultsClient(root) {
       + "<dt>This share</dt><dd>" + esc(p.localPartyId || "unknown") + "</dd>"
       + "<dt>Signs with</dt><dd>" + (p.other_parties.length ? esc(p.other_parties.join(", ")) : "the vault's other party") + "</dd></dl>"
       + (p.problems.length ? p.problems.map(x => '<p class="vs-bad">' + esc(x) + "</p>").join("") : "")
-      + (secure && !p.problems.length ? '<p class="vs-warn"><strong>Check which share this is.</strong> It must come from a device other than the phone you will scan with. If it is that phone\'s own share, the two cannot sign together and the test below will fail.</p>' : "")
+      + (secure && !p.problems.length ? '<p class="vs-warn"><strong>This is the share of ' + esc(p.localPartyId || "one device") + '.</strong> The app will sign in its place, so you approve on ' + (p.other_parties.length ? "<strong>" + esc(p.other_parties.join(", ")) + "</strong>" : "the other device") + ', not on ' + esc(p.localPartyId || "that device") + '. Scanning with ' + esc(p.localPartyId || "the same device") + ' cannot work: it would be signing with itself.</p>' : "")
       + (!secure && !p.problems.length ? "<p>This is a Fast Vault: Vultisig's server co-signs when given the vault password. The app will ask for the password at each signature.</p>" : "")
       + "<p>The share file is copied into this app's data folder" + (p.encrypted ? ", still encrypted" : ". <span class=\"vs-warn\">This file is not encrypted; consider exporting it again with a password.</span>") + ". On its own it cannot sign anything.</p>"
       + '<label>Name in this app<input type="text" id="vsName" maxlength="40" value="' + esc(p.name) + '"></label>'
@@ -157,29 +157,30 @@ function vaultsClient(root) {
   // ── Test signing ──
   root.querySelectorAll("[data-vs-test]").forEach(btn => btn.addEventListener("click", () => {
     const secure = btn.dataset.kind === "secure_vault";
+    const other = btn.dataset.other || "the vault's other device", mine = btn.dataset.mine || "";
     const needsPw = !!btn.dataset.encrypted || !secure;
     const box = dialog("<h3>Test signing with " + esc(btn.dataset.name) + "</h3>"
-      + "<p>The app and " + (secure ? "your phone" : "Vultisig's server") + " sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>"
+      + "<p>The app and " + (secure ? "<strong>" + esc(other) + "</strong>" : "Vultisig's server") + " sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>"
       + (needsPw ? '<label>' + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vsTestPw" autocomplete="off"></label>' : "")
       + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsTestGo">Start</button></div>');
     const start = async () => {
       const pw = needsPw ? box.querySelector("#vsTestPw").value : "";
       const r = await post("/api/vaults/test", { id: btn.dataset.vsTest, password: pw });
       if (!r.ok) return say(r.error || "Could not start", "err");
-      follow(r.job, secure, btn.dataset.name);
+      follow(r.job, secure, btn.dataset.name, other, mine);
     };
     box.querySelector("#vsTestGo").addEventListener("click", start);
     const pwEl = box.querySelector("#vsTestPw");
     if (pwEl) { pwEl.focus(); pwEl.addEventListener("keydown", e => { if (e.key === "Enter") start(); }); }
   }));
 
-  function follow(job, secure, name) {
+  function follow(job, secure, name, other, mine) {
     let stopped = false, shownQr = null;
     const finished = s => s === "done" || s === "failed" || s === "cancelled";
     onClose = () => { stopped = true; if (!finished(job.status)) post("/api/vaults/cancel", { id: job.id }); };
     const draw = j => {
       if (j.status === "done") {
-        dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? "your phone" : "Vultisig's server") + " signed the test message together, and the signature is this vault's:</p>"
+        dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? esc(other) : "Vultisig's server") + " signed the test message together, and the signature is this vault's:</p>"
           + "<dl><dt>Address</dt><dd>" + esc(j.result.address) + "</dd><dt>Message</dt><dd>" + esc(j.message) + "</dd></dl>"
           + "<p>Pairing works. Nothing was moved.</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
         return;
@@ -187,18 +188,19 @@ function vaultsClient(root) {
       if (j.status === "failed" || j.status === "cancelled") {
         dialog("<h3>" + (j.status === "cancelled" ? "Cancelled" : "The test did not complete") + "</h3>"
           + (j.error ? '<p class="vs-bad">' + esc(j.error) + "</p>" : "") + "<p>Nothing was signed.</p>"
-          + (secure && j.status === "failed" ? "<p>Common causes: the phone holds the same share that was added here; the phone was scanning a different vault; or the phone and this Mac could not both reach Vultisig's relay.</p>" : "")
+          + (secure ? "<p>If the other device kept spinning: the usual cause is scanning with " + (mine ? "<strong>" + esc(mine) + "</strong>" : "the device whose share was added here") + ", which is the share this app holds. Scan with <strong>" + esc(other) + "</strong> instead. Other causes: a different vault was open on the device, or one side could not reach Vultisig's relay.</p>" : "")
           + '<div class="vs-actions">' + closeBtn("Close") + "</div>");
         return;
       }
       const waitingText = j.status === "starting" ? "Preparing…"
-        : j.status === "joined" ? "Phone joined (" + j.joined + (j.required ? " of " + j.required : "") + "). Signing…"
-        : "Waiting for your phone…";
+        : j.status === "joined" ? esc(other) + " joined (" + j.joined + (j.required ? " of " + j.required : "") + "). Signing…"
+        : "Waiting for " + other + "…";
       if (secure && j.qr_svg) {
         if (shownQr !== j.qr_svg) {
           shownQr = j.qr_svg;
-          dialog("<h3>Scan with your phone</h3>"
-            + '<ol class="vs-steps"><li>Open the Vultisig app on your phone and choose <strong>' + esc(name) + "</strong>.</li><li>Tap scan and point it at this code.</li><li>Check what the phone shows, then approve.</li></ol>"
+          dialog("<h3>Scan with " + esc(other) + "</h3>"
+            + (mine ? '<p class="vs-warn">Not with ' + esc(mine) + ": this app is signing as " + esc(mine) + ", so that device would be signing with itself and will spin without finishing.</p>" : "")
+            + '<ol class="vs-steps"><li>Open the Vultisig app on <strong>' + esc(other) + "</strong> and choose <strong>" + esc(name) + "</strong>.</li><li>Tap scan and point it at this code.</li><li>Check what it shows, then approve.</li></ol>"
             + '<div class="vs-qr">' + j.qr_svg + "</div>"
             + '<p class="vs-status" id="vsStatus"></p>'
             + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">This is a test message, not a transaction. The request is dropped if nothing is approved in 5 minutes.</p>'

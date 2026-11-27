@@ -734,3 +734,72 @@ export function getOpenAlerts() {
 export function getAlertsAfter(id = 0) {
   return db.prepare("SELECT * FROM alerts WHERE id > ? ORDER BY id ASC").all(id);
 }
+
+// ── Strategy reviews (see review.mjs) ────────────────────────────────────────
+// One row per review. `snapshot` is the rules and settings the review looked at,
+// so the next review can tell what changed since and whether it helped.
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS strategy_reviews (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id TEXT NOT NULL,
+    trigger     TEXT NOT NULL DEFAULT 'manual',
+    window_days INTEGER,
+    facts       TEXT NOT NULL,
+    findings    TEXT NOT NULL,
+    snapshot    TEXT,
+    summary     TEXT,
+    summary_at  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  )
+`);
+
+const parseReview = r => r && ({
+  ...r,
+  facts:    JSON.parse(r.facts),
+  findings: JSON.parse(r.findings),
+  snapshot: r.snapshot ? JSON.parse(r.snapshot) : null,
+});
+
+export function insertReview({ strategy_id, trigger = "manual", window_days, facts, findings, snapshot }) {
+  const info = db.prepare(`
+    INSERT INTO strategy_reviews (strategy_id, trigger, window_days, facts, findings, snapshot)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(strategy_id, trigger, window_days ?? null, JSON.stringify(facts), JSON.stringify(findings), snapshot ? JSON.stringify(snapshot) : null);
+  return Number(info.lastInsertRowid);
+}
+
+export function getReview(id) {
+  return parseReview(db.prepare("SELECT * FROM strategy_reviews WHERE id = ?").get(id)) ?? null;
+}
+
+export function getLatestReview(strategy_id) {
+  return parseReview(db.prepare("SELECT * FROM strategy_reviews WHERE strategy_id = ? ORDER BY id DESC LIMIT 1").get(strategy_id)) ?? null;
+}
+
+/** Newest first, without the bulky facts — for a history list. */
+export function listReviews(strategy_id, limit = 20) {
+  return db.prepare(`
+    SELECT id, strategy_id, trigger, window_days, findings, summary, created_at
+    FROM strategy_reviews WHERE strategy_id = ? ORDER BY id DESC LIMIT ?
+  `).all(strategy_id, limit).map(r => ({ ...r, findings: JSON.parse(r.findings) }));
+}
+
+export function setReviewSummary(id, summary) {
+  db.prepare("UPDATE strategy_reviews SET summary = ?, summary_at = datetime('now') WHERE id = ?").run(summary, id);
+}
+
+/** When each run of the strategy happened (UTC text), oldest first — for uptime. */
+export function getRunTimes(strategy_id, sinceIso) {
+  return db.prepare(`
+    SELECT created_at FROM signal_events
+    WHERE strategy_id = ? AND created_at >= ? ORDER BY created_at ASC
+  `).all(strategy_id, sinceIso).map(r => r.created_at);
+}
+
+/** The app's own trade log since a time (UTC text), oldest first. */
+export function getTradesSince(strategy_id, sinceIso) {
+  return db.prepare(`
+    SELECT * FROM trades WHERE strategy_id = ? AND created_at >= ? ORDER BY created_at ASC
+  `).all(strategy_id, sinceIso);
+}

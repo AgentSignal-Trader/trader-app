@@ -319,6 +319,17 @@ export async function getCandleSnapshots(asset, interval, count = 100) {
 }
 
 /**
+ * Every fill for the address since `sinceMs`, oldest first. Read-only.
+ * The exchange's own record: it includes closes the app never logged, such as a
+ * stop order firing while the app was not running (see review.mjs).
+ */
+export async function getUserFills(address, sinceMs) {
+  const info = new InfoClient({ transport });
+  const fills = await info.userFillsByTime({ user: address, startTime: sinceMs });
+  return (Array.isArray(fills) ? fills : []).slice().sort((a, b) => a.time - b.time);
+}
+
+/**
  * Fetch fills where the given address was liquidated (not where they liquidated others).
  * @param {string} address  0x-prefixed wallet address
  * @param {number} sinceMs  epoch ms — only fills after this time

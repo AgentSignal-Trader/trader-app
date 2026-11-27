@@ -15,6 +15,7 @@ import {
   getStopOrders as hlGetStopOrders,
   cancelOrder as hlCancelOrder,
   getCandleSnapshots as hlGetCandles,
+  getUserFills as hlGetUserFills,
 } from "../hyperliquid.mjs";
 
 export class HyperliquidExchange {
@@ -78,5 +79,10 @@ export class HyperliquidExchange {
 
   async getCandles(asset, interval, count) {
     return hlGetCandles(asset, interval, count);
+  }
+
+  /** The exchange's own fills since `sinceMs`, oldest first (read-only; used by review.mjs). */
+  async getFills(sinceMs) {
+    return hlGetUserFills(this.address, sinceMs);
   }
 }

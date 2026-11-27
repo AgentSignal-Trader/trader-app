@@ -2109,6 +2109,7 @@ async function strategiesPage() {
               <button class="btn btn-icon btn-cyan" title="Run Now" onclick="runNow(this, '${s.id}', '${s.name.replace(/'/g, "\\'")}')"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg></button>
               <button class="btn btn-icon btn-green" title="Open Long" onclick="openPosition(this, '${s.id}', 'buy', '${s.symbol}')"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
               <button class="btn btn-icon btn-red" title="Open Short" onclick="openPosition(this, '${s.id}', 'sell', '${s.symbol}')"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+              <a class="btn btn-icon btn-cyan" title="Review: what happened and why" href="/review?id=${encodeURIComponent(s.id)}"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></a>
               <button class="btn btn-icon btn-cyan" title="Edit" onclick="openEditModal(${JSON.stringify(s).replace(/"/g, '&quot;')})"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></button>
               <button class="btn btn-icon btn-red" title="Remove" onclick="deleteStrat('${s.id}', '${s.name.replace(/'/g, "\\'")}')"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
             </div>
@@ -2852,7 +2853,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       </div>
     </div>` : "";
 
-  const { analystStatus } = await import("./analyst.mjs");
+  const { analystStatus, reviewSchedule } = await import("./analyst.mjs");
   const ai = analystStatus();
   const claudePane = `
       <div style="font-size:0.8rem;line-height:1.55;color:rgba(255,255,255,0.6)">
@@ -2881,6 +2882,41 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         `Protects your plan's usage. Used today: ${ai.usedToday} of ${ai.dailyCap}. The same problem on the same strategy is explained once per 6 hours.`)}
       <div style="font-size:0.72rem;color:rgba(255,255,255,0.35)">
         Critical alerts (a position with no stop-loss) are explained automatically in the desktop app. Any other alert has an <b>Explain</b> button in the banner.
+      </div>
+
+      <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:1rem">
+        <p class="section-label" style="margin-bottom:0.6rem">Skills</p>
+        <div style="font-size:0.76rem;line-height:1.5;color:rgba(255,255,255,0.45);margin-bottom:0.8rem">
+          Each skill is one job your Claude Code does for the app. The app gathers the figures and hands them over; Claude reads them and writes.
+          Every skill runs with all tools switched off and counts toward the daily limit above.
+        </div>
+        ${ai.skills.map(sk => sk.id === "alert_explainer"
+          ? `<div style="font-size:0.82rem;padding:0.6rem 0.75rem;border:1px solid rgba(255,255,255,0.1);border-radius:8px;margin-bottom:0.5rem">
+               <b>${escHtml(sk.name)}</b> <span style="font-size:0.72rem;color:${sk.enabled ? "#4ade80" : "rgba(255,255,255,0.35)"}">${sk.enabled ? "on" : "off"} — the switch at the top of this section</span>
+               <div style="font-size:0.74rem;color:rgba(255,255,255,0.5);margin-top:0.25rem">${escHtml(sk.does)}</div>
+             </div>`
+          : `<div style="font-size:0.82rem;padding:0.6rem 0.75rem;border:1px solid rgba(255,255,255,0.1);border-radius:8px;margin-bottom:0.5rem">
+               <label style="display:flex;align-items:center;gap:0.6rem;color:#fafafa;cursor:pointer">
+                 <input type="hidden" name="${sk.env}_PRESENT" value="1" />
+                 <input type="checkbox" name="${sk.env}" value="true" ${sk.enabled ? "checked" : ""} ${ai.claude.found ? "" : "disabled"} />
+                 <b>${escHtml(sk.name)}</b>
+               </label>
+               <div style="font-size:0.74rem;color:rgba(255,255,255,0.5);margin-top:0.25rem">${escHtml(sk.does)}</div>
+               <div style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:0.2rem">${escHtml(sk.runs)}</div>
+             </div>`).join("")}
+      </div>
+
+      <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:1rem">
+        <label style="font-size:0.75rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.3rem">Review my strategies automatically</label>
+        <input type="hidden" name="REVIEW_SCHEDULE_PRESENT" value="1" />
+        <select name="REVIEW_SCHEDULE" style="width:100%">
+          <option value="off" ${reviewSchedule() === "off" ? "selected" : ""}>Off — only when I press Review</option>
+          <option value="weekly" ${reviewSchedule() === "weekly" ? "selected" : ""}>Weekly, and after three losing closes in a row</option>
+        </select>
+        <div style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:0.35rem">
+          A review reads the exchange's trade records and tests variations of your rules on past prices. It works without Claude Code, and it never trades or changes a rule.
+          You will get a notice when one is ready. Find it under Strategies → the magnifier button.
+        </div>
       </div>
   `;
 
@@ -4897,6 +4933,47 @@ const server = createServer(async (req, res) => {
     if (url === "/strategies") return send(await strategiesPage());
     if (url === "/signals") return send(signalsPage());
     if (url === "/history") return send(await historyPage());
+
+    // ── Strategy review (review.mjs reads; it never trades or changes a rule) ──
+    if (url.startsWith("/review") && method === "GET") {
+      const q = new URL("http://x" + url).searchParams;
+      const strategy = getStrategy(q.get("id") ?? "");
+      if (!strategy) return redirect("/strategies");
+      const { getReview, getLatestReview, listReviews } = await import("./db.mjs");
+      const { renderReviewBody } = await import("./review-page.mjs");
+      const { skillEnabled, claudeStatus } = await import("./analyst.mjs");
+      const wanted = q.get("review") ? getReview(Number(q.get("review"))) : null;
+      const review = wanted?.strategy_id === strategy.id ? wanted : getLatestReview(strategy.id);
+      resolveAlert(strategy.id, "review_ready");       // opening the page is reading it
+      const builderUrl = strategy.risk_mode === "scalp"
+        ? `${getSignalUrl()}/scalper?load=${encodeURIComponent(strategy.id)}`
+        : `${getSignalUrl()}/strategies/${encodeURIComponent(strategy.id)}`;
+      return send(shell(`Review — ${escHtml(strategy.name)}`, renderReviewBody({
+        strategy, review, history: listReviews(strategy.id, 12),
+        reviewerOn: skillEnabled("strategy_reviewer"), claudeFound: claudeStatus().found, builderUrl,
+      }), "strategies"));
+    }
+
+    if (url === "/api/review" && method === "POST") {
+      try {
+        const { id } = JSON.parse(await readBody());
+        const { reviewStrategy } = await import("./review.mjs");
+        const review = await reviewStrategy(String(id), { trigger: "manual" });
+        return json({ ok: true, review_id: review.id });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
+
+    if (url === "/api/review/summarise" && method === "POST") {
+      try {
+        const { review_id } = JSON.parse(await readBody());
+        const { summariseReview } = await import("./analyst.mjs");
+        return json({ ok: true, summary: await summariseReview(Number(review_id)) });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
     if (url.startsWith("/settings") && method === "GET") {
       const schwabOk = new URL("http://x" + url).searchParams.get("schwab") === "authorized";
       return send(await settingsPage(false, "", schwabOk));
@@ -4919,6 +4996,8 @@ const server = createServer(async (req, res) => {
       }
       updates["ALPACA_PAPER"] = params.get("ALPACA_PAPER") === "true" ? "true" : "false";
       if (params.get("CLAUDE_ANALYST_PRESENT")) updates["CLAUDE_ANALYST"] = params.get("CLAUDE_ANALYST") === "true" ? "true" : "false";
+      if (params.get("CLAUDE_SKILL_REVIEWER_PRESENT")) updates["CLAUDE_SKILL_REVIEWER"] = params.get("CLAUDE_SKILL_REVIEWER") === "true" ? "true" : "false";
+      if (params.get("REVIEW_SCHEDULE_PRESENT")) updates["REVIEW_SCHEDULE"] = params.get("REVIEW_SCHEDULE") === "weekly" ? "weekly" : "off";
       try {
         writeEnvValues(updates);
         return send(await settingsPage(true));

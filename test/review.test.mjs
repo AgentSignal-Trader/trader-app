@@ -245,6 +245,9 @@ test("a review: stops on the exchange, an exit rule that cannot fire, and saved 
   const siteCheck = async (sent) => {
     siteCalls++;
     assert.equal(sent.long_exit.operator, "AND");                 // rules arrive parsed, not as JSON text
+    assert.equal(sent.risk.sl_pct, 12);                           // this app's stop and take-profit, not the site's 8 and 15
+    assert.equal(sent.risk.tp_pct, 25);
+    assert.equal(sent.risk.mode, "scalp");
     return {
       check: { from: "2024-11-27", to: "2026-11-27", interval: "4h", rules: [], outcomes: { closed: 111, by_rule: 10, by_stop: 67 },
         warnings: [
@@ -313,4 +316,116 @@ test("findings: a sell missed while the app was off is called out", () => {
   });
   assert.ok(f.some(x => x.code === "missed_exit" && x.level === "problem"));
   assert.ok(!f.some(x => x.code === "gaps_cost_nothing"));
+});
+
+// ── scheduled reviews ────────────────────────────────────────────────────────
+
+const { losingStreak, reviewDue, runDueReviews } = await import("../review.mjs");
+const { renderReviewBody } = await import("../review-page.mjs");
+const analyst = await import("../analyst.mjs");
+
+test("losing streak: entries with no close between mean the exchange closed them", () => {
+  const t = (action, pnl = null) => ({ action, pnl });
+  // The real NEAR log from November: five entries in a row
+  assert.equal(losingStreak([t("CLOSED 20.7 NEAR", -12.8), t("ENTERED LONG 15.2"), t("ENTERED LONG 12.4"), t("ENTERED LONG 10.1"), t("ENTERED LONG 8.2"), t("ENTERED LONG 6.8")]), 5);
+  assert.equal(losingStreak([t("ENTERED LONG 1"), t("CLOSED 1", 3), t("ENTERED LONG 1")]), 0);
+  assert.equal(losingStreak([t("ENTERED LONG 1"), t("CLOSED 1", -1), t("ENTERED LONG 1"), t("TRAIL STOP @ $4", 2)]), 0);
+  assert.equal(losingStreak([t("ENTERED LONG 1"), t("LIQUIDATED"), t("ENTERED LONG 1"), t("CLOSED 1", -2)]), 2);
+  assert.equal(losingStreak([]), 0);
+});
+
+test("when a review is due", () => {
+  const now = Date.UTC(2026, 10, 27, 12);
+  const at = ms => ({ created_at: new Date(ms).toISOString().slice(0, 19).replace("T", " ") });
+  const DAYMS = 86_400_000;
+  const stops = [{ action: "ENTERED LONG" }, { action: "ENTERED LONG" }, { action: "ENTERED LONG" }, { action: "ENTERED LONG" }];
+  assert.equal(reviewDue({ schedule: "off", latest: null, tradesSince: stops, now }), null);
+  assert.equal(reviewDue({ schedule: "weekly", latest: null, tradesSince: [], now }), "weekly");            // never reviewed
+  assert.equal(reviewDue({ schedule: "weekly", latest: at(now - 3 * DAYMS), tradesSince: [], now }), null);
+  assert.equal(reviewDue({ schedule: "weekly", latest: at(now - 8 * DAYMS), tradesSince: [], now }), "weekly");
+  assert.equal(reviewDue({ schedule: "weekly", latest: at(now - 3 * DAYMS), tradesSince: stops, now }), "stopouts");
+  assert.equal(reviewDue({ schedule: "weekly", latest: at(now - 2 * 3_600_000), tradesSince: stops, now }), null);   // one a day at most
+});
+
+test("due reviews run, add a summary when the skill is on, and raise a notice", async () => {
+  for (const s of db.getActiveStrategies()) db.setStrategyActive(s.id, false);
+  const s = makeStrategy(db, { name: "Scheduled" });
+  const exchange = new FakeExchange();
+  const summarised = [];
+  const deps = { exchange, def: null, siteCheck: async () => { throw new Error("offline"); }, summarise: async id => { summarised.push(id); } };
+
+  assert.deepEqual(await runDueReviews({ schedule: "off", deps }), []);
+  const done = await runDueReviews({ schedule: "weekly", deps });
+  assert.equal(done.length, 1);
+  assert.equal(done[0].trigger, "weekly");
+  assert.deepEqual(summarised, [done[0].review_id]);
+  const alert = db.getOpenAlerts().find(a => a.strategy_id === s.id && a.code === "review_ready");
+  assert.match(alert.message, /Scheduled: a review is ready/);
+  assert.deepEqual(await runDueReviews({ schedule: "weekly", deps }), []);       // not again the same day
+  assert.equal(exchange.calls.length, 0);
+});
+
+// ── the reviewer skill ───────────────────────────────────────────────────────
+
+test("the reviewer skill summarises a saved review, within the daily cap", async () => {
+  const s = makeStrategy(db);
+  const id = db.insertReview({ strategy_id: s.id, window_days: 30, snapshot: null,
+    facts: { strategy: { name: s.name }, window_days: 30, positions: [{ side: "long", ended: "exchange", pnl: -4.41 }], site: null },
+    findings: [{ level: "problem", code: "exit_never_true", message: "Your sell rule was never true." }] });
+
+  process.env.CLAUDE_SKILL_REVIEWER = "false";
+  await assert.rejects(() => analyst.summariseReview(id), /switched off/);
+
+  Object.assign(process.env, { CLAUDE_SKILL_REVIEWER: "true", CLAUDE_ANALYST_DAILY_CAP: "500" });
+  let seen = null;
+  const run = async (prompt, opts) => { seen = { prompt, opts }; return "What happened: four stops."; };
+  assert.equal(await analyst.summariseReview(id, { run }), "What happened: four stops.");
+  assert.match(seen.prompt, /Your sell rule was never true/);
+  assert.match(seen.opts.systemPrompt, /strategy reviewer/);
+  assert.match(seen.opts.systemPrompt, /do not tell the owner what to do/);
+  assert.equal(db.getReview(id).summary, "What happened: four stops.");
+  // Already written: returned without another call
+  assert.equal(await analyst.summariseReview(id, { run: async () => { throw new Error("should not be called"); } }), "What happened: four stops.");
+
+  process.env.CLAUDE_ANALYST_DAILY_CAP = "1";
+  const other = db.insertReview({ strategy_id: s.id, window_days: 30, facts: {}, findings: [], snapshot: null });
+  await assert.rejects(() => analyst.summariseReview(other, { run }), /Daily limit reached/);
+  await assert.rejects(() => analyst.summariseReview(999999, { run }), /Review not found|Daily limit/);
+  process.env.CLAUDE_ANALYST_DAILY_CAP = "500";
+
+  const skills = analyst.skillsStatus();
+  assert.deepEqual(skills.map(k => k.id), ["alert_explainer", "strategy_reviewer"]);
+  assert.equal(skills[1].enabled, true);
+});
+
+// ── the page ─────────────────────────────────────────────────────────────────
+
+test("the review page escapes what it shows and offers the right next step", () => {
+  const strategy = { id: "abc", name: "<b>NEAR</b>", symbol: "NEAR-USD" };
+  const empty = renderReviewBody({ strategy, review: null, builderUrl: "https://agentsignal.app/scalper?load=abc" });
+  assert.match(empty, /Run review/);
+  assert.ok(!empty.includes("<b>NEAR</b>"));
+
+  const review = {
+    id: 7, created_at: "2026-11-27 15:00:00", window_days: 30, trigger: "manual", summary: null,
+    findings: [{ level: "problem", code: "x", message: "Sell rule <never> true", details: ["a & b"] }],
+    facts: {
+      positions: [{ opened: "2026-11-11 23:06", closed: null, side: "long", size: 6.8, entry_price: 2.6242, exit_price: null, move_pct: null, pnl: 0, ended: "open", replay: { best_gain_pct: 24.9 } }],
+      rules: { buy: "RSI ≤ 45", sell: "RSI ≥ 80" }, uptime: { runs: 10, expected_runs: 12, ran_pct: 83.3, first_run: "x", gaps: [] },
+      site: { from: "2024-11-27", to: "2026-11-27", variations: { periods: [{ from: "2024-11-27", to: "2025-07-27" }], caveats: ["Past prices."],
+        current: { changes: [], trades: 112, win_rate: 37.5, total_trades_pct: 144, max_drawdown_pct: 616.7, period_returns_pct: [-246.1], beat_current_in: null },
+        rows: [{ changes: ["No leverage (now 5x)"], trades: 112, win_rate: 37.5, total_trades_pct: 64.5, max_drawdown_pct: 89.7, period_returns_pct: [-25.4], beat_current_in: 2, small_sample: false }] } },
+    },
+  };
+  const off = renderReviewBody({ strategy, review, claudeFound: true, reviewerOn: false, builderUrl: "https://agentsignal.app/scalper?load=abc" });
+  assert.match(off, /Sell rule &lt;never&gt; true/);
+  assert.match(off, /a &amp; b/);
+  assert.match(off, /Turn on/);
+  assert.match(off, /No leverage \(now 5x\)/);
+  assert.match(off, /still open/);
+  const on = renderReviewBody({ strategy, review, claudeFound: true, reviewerOn: true, builderUrl: "x" });
+  assert.match(on, /onclick="summarise\(this, 7\)"/);
+  const done = renderReviewBody({ strategy, review: { ...review, summary: "What happened: <stops>." }, reviewerOn: true, builderUrl: "x" });
+  assert.match(done, /What happened: &lt;stops&gt;\./);
+  assert.ok(!done.includes("onclick=\"summarise("));
 });

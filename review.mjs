@@ -717,11 +717,17 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
 
   facts.mismatches = settingsMismatches({ strategy, siteRisk, position, stops });
 
-  // The site's long-history check and variation test (free; scalper strategies)
+  // The site's long-history check and variation test (free; scalper strategies).
+  // Sent with this app's own leverage, stop and take-profit laid over the site's,
+  // so the simulation is of the strategy as it actually trades here.
   if (site) {
+    const own = { leverage: num(strategy.leverage), sl_pct: num(strategy.sl_pct), tp_pct: num(strategy.tp_pct), trail_pct: num(strategy.trail_pct) };
+    const asTraded = { ...site, risk: { ...siteRisk } };
+    for (const [k, v] of Object.entries(own)) if (v != null) asTraded.risk[k] = v;
     try {
-      const raw = await (deps.siteCheck ?? (s => fetchSiteCheck(s, engine.getSignalUrl())))(site);
+      const raw = await (deps.siteCheck ?? (s => fetchSiteCheck(s, engine.getSignalUrl())))(asTraded);
       facts.site = trimSite(raw);
+      if (facts.site) facts.site.simulated_with = { leverage: asTraded.risk.leverage ?? null, stop_loss_pct: asTraded.risk.sl_pct ?? null, take_profit_pct: asTraded.risk.tp_pct ?? null, trail_pct: asTraded.risk.trail_pct ?? null };
     } catch (e) { facts.site_error = e.message; }
   }
 
@@ -759,4 +765,75 @@ export async function reviewStrategy(strategyId, { trigger = "manual", windowDay
   const findings = buildFindings(facts);
   const id = insertReview({ strategy_id: strategyId, trigger, window_days: windowDays, facts, findings, snapshot });
   return getReview(id);
+}
+
+// ── Reviews without being asked ──────────────────────────────────────────────
+
+const WEEK = 7 * DAY;
+
+/**
+ * Pure. Count the losing closes at the end of the app's trade log (oldest first).
+ * An entry logged while the log still shows a position open means the previous
+ * position was closed on the exchange without the app, which is how a stop order
+ * ends one; that counts as a losing close.
+ */
+export function losingStreak(trades) {
+  let streak = 0, open = false;
+  for (const t of trades ?? []) {
+    const a = String(t.action);
+    if (/^(ENTERED|SHORTED)/.test(a)) {
+      if (open) streak++;
+      open = true;
+    } else if (/^(CLOSED|TRAIL STOP|LIQUIDATED)/.test(a)) {
+      open = false;
+      if (a.startsWith("LIQUIDATED") || (t.pnl ?? 0) < 0) streak++;
+      else streak = 0;
+    }
+  }
+  return streak;
+}
+
+/**
+ * Pure. Whether a strategy should be reviewed now, and why.
+ * Returns "weekly", "stopouts" or null.
+ */
+export function reviewDue({ schedule, latest, tradesSince, now = Date.now() }) {
+  if (schedule !== "weekly") return null;
+  const lastMs = latest ? utcMs(latest.created_at) : null;
+  if (lastMs != null && now - lastMs < DAY) return null;           // at most one a day per strategy
+  if (losingStreak(tradesSince) >= 3) return "stopouts";
+  if (lastMs == null || now - lastMs >= WEEK) return "weekly";
+  return null;
+}
+
+/**
+ * Review every active strategy that is due. Called on a timer by the desktop
+ * app. Never throws: one strategy failing does not stop the others.
+ * Returns [{ strategy_id, name, trigger, review_id?, error? }].
+ */
+export async function runDueReviews({ schedule, now = Date.now(), deps = {} } = {}) {
+  const { getActiveStrategies, raiseAlert } = await import("./db.mjs");
+  const done = [];
+  if (schedule !== "weekly") return done;
+  for (const strategy of getActiveStrategies()) {
+    try {
+      const latest = getLatestReview(strategy.id);
+      const since = latest ? latest.created_at : sqlTime(now - 14 * DAY);
+      const trigger = reviewDue({ schedule, latest, tradesSince: getTradesSince(strategy.id, since), now });
+      if (!trigger) continue;
+      const review = await reviewStrategy(strategy.id, { trigger, deps });
+      if (deps.summarise) { try { await deps.summarise(review.id); } catch (e) { console.warn(`[review] summary failed for ${strategy.name}: ${e.message}`); } }
+      const problems = review.findings.filter(f => f.level === "problem").length;
+      raiseAlert({
+        strategy_id: strategy.id, code: "review_ready", level: "warning",
+        message: `${strategy.name}: a review is ready${trigger === "stopouts" ? " (run after several losing closes in a row)" : ""}. ` +
+          `${problems ? `${plural(problems, "problem")} found` : "No problems found"}. Open Strategies and press the magnifier next to it.`,
+      });
+      done.push({ strategy_id: strategy.id, name: strategy.name, trigger, review_id: review.id });
+    } catch (e) {
+      console.warn(`[review] review failed for ${strategy.name}: ${e.message}`);
+      done.push({ strategy_id: strategy.id, name: strategy.name, error: e.message });
+    }
+  }
+  return done;
 }

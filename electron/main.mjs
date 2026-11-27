@@ -342,6 +342,24 @@ app.whenReady().then(async () => {
   refreshTray();
   setInterval(() => { checkAlerts(); checkStall(); refreshTray(); }, 15_000);
 
+  // Scheduled strategy reviews (Settings → Claude Code → "Review my strategies
+  // automatically"). Reads only: a review never trades or changes a rule. The
+  // result arrives as a normal alert, so checkAlerts above announces it.
+  const reviewTick = async () => {
+    try {
+      const schedule = analyst.reviewSchedule();
+      if (schedule === "off" || !net.isOnline()) return;
+      const { runDueReviews } = await import("../review.mjs");
+      const done = await runDueReviews({
+        schedule,
+        deps: analyst.skillEnabled("strategy_reviewer") ? { summarise: id => analyst.summariseReview(id) } : {},
+      });
+      for (const d of done) console.log(`[app] review ${d.error ? "failed" : "done"}: ${d.name}${d.trigger ? ` (${d.trigger})` : ""}${d.error ? ` — ${d.error}` : ""}`);
+    } catch (e) { console.warn("[app] review check failed:", e.message); }
+  };
+  setTimeout(reviewTick, 3 * 60_000);
+  setInterval(reviewTick, 30 * 60_000);
+
   // After sleep, check straight away instead of waiting for the next tick
   // (after a short wait — the network is usually not back the instant the Mac wakes)
   powerMonitor.on("resume", () => { console.log("[app] woke from sleep"); setTimeout(() => scheduler.poke(), 15_000); });

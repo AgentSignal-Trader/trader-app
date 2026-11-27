@@ -187,3 +187,19 @@ COINGECKO_API_KEY      # optional, for rate limit relief
 ## Liquidation Note
 
 Trader checks positions only when it runs — no real-time monitoring. Protection between runs is the native stop order on Hyperliquid, when one is resting. If price moves sharply between runs at leverage, Hyperliquid's engine handles liquidation. The entry gate (L3 ATR regime + L4 BTC macro) reduces the chance of entering into a move that leads to liquidation, but does not prevent it once in a position.
+
+## Strategy Review (built 2026-11-27)
+
+Why: a NEAR scalper lost five positions in a row with a sell rule (RSI ≥ 80 AND +10%) that was never true, a buy rule true on 61% of candles, and four stop-outs the app's trade log never recorded. Finding that took a developer an afternoon. A review does it in seconds for someone who is not one.
+
+- `review.mjs` — the engine. No AI in the numbers. Rebuilds positions from the **exchange's fills** (the app's `trades` table misses stop orders that fire on the exchange), replays the rules over the period, measures uptime from `signal_events`, lists settings that differ between this app, agentsignal.app and the resting stop order, and calls the site's `POST /api/scalper/check` for a two-year rule check and variation test (sent with this app's own leverage/stop/take-profit laid over the site's). `buildFindings()` turns that into plain sentences.
+- `strategy_reviews` table — every review, with a snapshot of the rules and settings it looked at. The next review reports what changed since and how trading went after. This is the memory that makes it a loop rather than a repeatable report.
+- `review-page.mjs` + `/review?id=` — the page. Magnifier button on each strategy row. `POST /api/review`, `POST /api/review/summarise`.
+- Skills (`analyst.mjs`): `SKILLS` lists what Claude Code does for the app. `alert_explainer` (existing, `CLAUDE_ANALYST`) and `strategy_reviewer` (`CLAUDE_SKILL_REVIEWER`), which writes a summary from a saved review. Every skill goes through `runClaude`: all tools off, shared daily cap. To add a skill: an entry in `SKILLS`, a prompt, a function that gathers its facts.
+- Schedule: `REVIEW_SCHEDULE=weekly` reviews each active strategy weekly, and after three losing closes in a row (`losingStreak` reads the app's own log: an entry logged while a position is still shown open means the exchange closed the last one). Runs from `electron/main.mjs` every 30 minutes; the result is an ordinary `review_ready` alert.
+
+Rules for this feature (do not regress):
+- **A review only reads.** It never places, changes or cancels an order, and never changes a rule or a setting. The tests assert `exchange.calls.length === 0`.
+- **It reports; it does not recommend.** Prompts and findings lay out what happened and what testing showed. "No variation beat the current rules in all three periods" is a normal, frequent result and is stated as such.
+- Changing rules happens on agentsignal.app (the page links to the builder). There is no "apply" in the app.
+- Reviews read fills only from Hyperliquid so far (`exchange.getFills`). Other exchanges get a review without positions.

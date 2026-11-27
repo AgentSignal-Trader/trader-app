@@ -378,12 +378,15 @@ async function fetchSiteCheck(siteStrategy, baseUrl) {
 function trimSite(data) {
   if (!data?.check) return null;
   const v = data.variations;
-  const row = x => ({ label: x.label, changes: x.changes, trades: x.trades, win_rate: x.win_rate, total_trades_pct: x.total_trades_pct,
-    max_drawdown_pct: x.max_drawdown_pct, stops: x.stops, period_returns_pct: x.period_returns_pct, beat_current_in: x.beat_current_in, small_sample: x.small_sample });
+  const row = x => ({ id: x.id, label: x.label, changes: x.changes, trades: x.trades, win_rate: x.win_rate, total_trades_pct: x.total_trades_pct,
+    max_drawdown_pct: x.max_drawdown_pct, stops: x.stops, period_returns_pct: x.period_returns_pct, beat_current_in: x.beat_current_in, small_sample: x.small_sample,
+    // Leverage taken out, so rows with different leverage compare (newer site versions)
+    leverage: x.leverage, price_total_pct: x.price_total_pct, price_drawdown_pct: x.price_drawdown_pct, price_period_pct: x.price_period_pct,
+    held_up: x.held_up, weak: x.weak });
   return {
     from: data.check.from, to: data.check.to, interval: data.check.interval,
     rules: data.check.rules, outcomes: data.check.outcomes, warnings: data.check.warnings,
-    variations: v ? { periods: v.periods, current: row(v.current), rows: v.variations.map(row), caveats: v.caveats } : null,
+    variations: v ? { periods: v.periods, current: row(v.current), rows: v.variations.map(row), caveats: v.caveats, verdict: v.verdict ?? null } : null,
     variations_error: data.variations_error ?? null,
   };
 }
@@ -598,7 +601,16 @@ export function buildFindings(facts) {
       });
     }
     const v = site.variations;
-    if (v) {
+    if (v?.verdict) {
+      // The site's own reading of the table, by fixed rules (at most one row named).
+      const best = v.rows.find(r => r.id && r.id === v.verdict.best_id);
+      const level = { one_held_up: "note", all_lost: "problem", nothing_better: "good", no_clear: "note", no_variations: "note" }[v.verdict.kind] ?? "note";
+      f.push({
+        level, code: `verdict_${v.verdict.kind}`,
+        message: `Tested on ${months} months of past prices (simulated): ${v.verdict.text}`,
+        ...(best ? { details: best.changes } : {}),
+      });
+    } else if (v) {
       const all3 = v.rows.filter(r => r.beat_current_in === 3);
       if (!v.rows.length) {
         add("note", "no_variations", "No standard variation applies to these rules.");

@@ -361,6 +361,7 @@ export function reviewPromptFacts(review) {
     simulated_on_past_prices: site ? {
       from: site.from, to: site.to,
       simulated_with_settings: site.simulated_with ?? null,
+      verdict_by_fixed_rules: site.variations?.verdict ?? null,
       current_rules: site.variations?.current ?? null,
       variations: site.variations?.rows ?? [],
       periods: site.variations?.periods ?? [],

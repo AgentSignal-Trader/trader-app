@@ -234,3 +234,53 @@ test("the page offers Apply only to the owner, on the latest review", async () =
   assert.ok(!other.includes(`onclick="openApply(${review.id}`));
   assert.match(other, /not the account this app is connected to/);
 });
+
+test("the verdict from the site leads the table; the named row is pinned and keeps its own Apply index", async () => {
+  const { review, strategy } = await reviewed();
+  const v = review.facts.site.variations;
+  // What a newer site sends: figures with leverage taken out, and a verdict naming one row
+  const neutral = (x, id, extra) => ({ ...x, id, leverage: 3, price_total_pct: -10, price_drawdown_pct: 50, price_period_pct: [-5, -8, 3], held_up: false, weak: true, ...extra });
+  const facts = { ...review.facts, site: { ...review.facts.site, variations: {
+    ...v,
+    current: neutral(v.current, "current", { price_total_pct: -50.7, price_drawdown_pct: 192.3 }),
+    rows: [
+      neutral(v.rows[0], "exit_or"),
+      neutral(v.rows[1], "combined", { leverage: 1, price_total_pct: 49, price_drawdown_pct: 30.1, price_period_pct: [36.7, -1.5, 13.8], held_up: true, weak: false }),
+      neutral(v.rows[2], "same"),
+    ],
+    verdict: { kind: "one_held_up", best_id: "combined", text: "One option came out ahead of your current rules.", leverage_note: "Your rules use 3x leverage. This table has leverage taken out." },
+  } } };
+  const page = renderReviewBody({ strategy, review: { ...review, facts }, builderUrl: "x" });
+  assert.match(page, /One option came out ahead of your current rules\./);
+  assert.match(page, /This table has leverage taken out/);
+  assert.match(page, /Held up best/);
+  assert.match(page, /\+49%/);                                       // leverage-neutral figure shown
+  assert.match(page, /leverage 1x \(was 3x\)/);
+  assert.match(page, /lost in 2 or more periods/);
+  // Pinned first, but its button still points at its real place in the saved review (row 1)
+  const order = [...page.matchAll(/onclick="openApply\(\d+, (\d+)\)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(order, [1, 0]);
+
+  const lost = renderReviewBody({ strategy, builderUrl: "x", review: { ...review, facts: { ...facts, site: { ...facts.site, variations: { ...facts.site.variations,
+    verdict: { kind: "all_lost", best_id: null, text: "These rules lost money, and so did every variation tested.", leverage_note: null } } } } } });
+  assert.match(lost, /To pause it, go to/);
+  assert.ok(!lost.includes("Held up best"));
+
+  // A review saved before the site sent a verdict still renders
+  const old = renderReviewBody({ strategy, review, builderUrl: "x" });
+  assert.match(old, /No leverage and stop-loss 30%/);
+  assert.ok(!old.includes("Held up best"));
+});
+
+test("findings use the site's verdict when there is one", async () => {
+  const { buildFindings } = await import("../review.mjs");
+  const base = { window_days: 30, positions: [], mismatches: [] };
+  const site = verdict => ({ from: "2024-11-27", to: "2026-11-27", warnings: [], variations: { rows: [{ id: "combined", changes: ["Buy only when RSI ≤ 25", "No leverage"], beat_current_in: 2 }], verdict } });
+  const one = buildFindings({ ...base, site: site({ kind: "one_held_up", best_id: "combined", text: "One option came out ahead." }) });
+  const f = one.find(x => x.code === "verdict_one_held_up");
+  assert.match(f.message, /24 months of past prices \(simulated\): One option came out ahead\./);
+  assert.deepEqual(f.details, ["Buy only when RSI ≤ 25", "No leverage"]);
+  assert.ok(!one.some(x => x.code === "no_clear_improvement"));
+  const lost = buildFindings({ ...base, site: site({ kind: "all_lost", best_id: null, text: "All lost." }) });
+  assert.equal(lost.find(x => x.code === "verdict_all_lost").level, "problem");
+});

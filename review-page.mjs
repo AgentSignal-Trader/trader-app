@@ -94,29 +94,63 @@ function uptimeHtml(up) {
   </div>`;
 }
 
+const VERDICT_COLOR = { one_held_up: "#A8F1F7", all_lost: "#f87171", nothing_better: "#4ade80", no_clear: "rgba(255,255,255,0.35)", no_variations: "rgba(255,255,255,0.35)" };
+
 function variationsHtml(site, builderUrl, { reviewId = null, canApply = false } = {}) {
   const v = site?.variations;
   if (!v) return "";
+  const verdict = v.verdict ?? null;
+  // Newer site versions send figures with leverage taken out; older reviews only have the leveraged ones.
+  const neutral = v.current?.price_total_pct != null;
+  const total = x => (neutral ? x.price_total_pct : x.total_trades_pct);
+  const fall = x => (neutral ? x.price_drawdown_pct : x.max_drawdown_pct);
+  const periodsOf = x => (neutral ? x.price_period_pct : x.period_returns_pct) ?? [];
+
   const hasPatch = x => x.patch && (Object.keys(x.patch.rules ?? {}).length || Object.keys(x.patch.risk ?? {}).length);
   const applyCell = (x, i) => (canApply && hasPatch(x)
     ? `<td><button class="btn btn-cyan" style="font-size:0.72rem;padding:0.2rem 0.6rem;white-space:nowrap" onclick="openApply(${Number(reviewId)}, ${i})">Apply…</button></td>`
     : "<td></td>");
   const head = v.periods.map(p => `<th title="${esc(p.from)} to ${esc(p.to)}">${esc(String(p.from).slice(0, 7))}</th>`).join("");
-  const row = (x, current, i = -1) => `<tr${current ? ' style="background:rgba(255,255,255,0.03)"' : ""}>
-      <td style="min-width:14rem">${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${x.small_sample ? `<br><span style="${muted}">small sample</span>` : ""}</td>
+
+  // Each row keeps its own index: Apply refers to the row by its place in the saved review.
+  const indexed = v.rows.map((x, i) => ({ x, i }));
+  const best = verdict?.best_id ? indexed.find(r => r.x.id === verdict.best_id) ?? null : null;
+  const ordered = best ? [best, ...indexed.filter(r => r !== best)] : indexed;
+
+  const row = (x, { current = false, i = -1, isBest = false } = {}) => {
+    const dim = !current && !isBest && x.weak;
+    const notes = [
+      x.small_sample ? "small sample" : null,
+      dim ? "lost in 2 or more periods" : null,
+      !current && neutral && x.leverage != null && x.leverage !== v.current.leverage ? `leverage ${esc(x.leverage)}x (was ${esc(v.current.leverage)}x)` : null,
+    ].filter(Boolean);
+    return `<tr style="${current ? "background:rgba(255,255,255,0.03);" : isBest ? "background:rgba(168,241,247,0.06);" : ""}${dim ? "opacity:0.5;" : ""}">
+      <td style="min-width:14rem">${isBest ? `<span style="color:#A8F1F7;font-weight:600">Held up best</span><br>` : ""}${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${notes.length ? `<br><span style="${muted}">${notes.join(" · ")}</span>` : ""}</td>
       <td>${esc(x.trades)}</td><td>${esc(x.win_rate)}%</td>
-      <td style="${tone(x.total_trades_pct)}">${signed(x.total_trades_pct)}</td>
-      <td style="${muted}">−${esc(x.max_drawdown_pct)}%</td>
-      ${(x.period_returns_pct ?? []).map(r => `<td style="${tone(r)}">${signed(r)}</td>`).join("")}
+      <td style="${tone(total(x))}">${signed(total(x))}</td>
+      <td style="${muted}">−${esc(fall(x))}%</td>
+      ${periodsOf(x).map(r => `<td style="${tone(r)}">${signed(r)}</td>`).join("")}
       <td>${x.beat_current_in == null ? "" : `${esc(x.beat_current_in)} of 3`}</td>
       ${current ? "<td></td>" : applyCell(x, i)}
     </tr>`;
+  };
+
+  const verdictHtml = verdict
+    ? `<div style="padding:0.8rem 1rem;border-left:3px solid ${VERDICT_COLOR[verdict.kind] ?? VERDICT_COLOR.no_clear};background:rgba(255,255,255,0.03);border-radius:0 8px 8px 0;margin-bottom:0.8rem;font-size:0.9rem;line-height:1.55;color:rgba(255,255,255,0.92)">
+         ${esc(verdict.text)}
+         ${best ? `<ul style="margin:0.5rem 0 0 1.1rem;padding:0;font-size:0.84rem;color:rgba(255,255,255,0.8)">${best.x.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+         ${verdict.kind === "all_lost" ? `<div style="margin-top:0.6rem;font-size:0.82rem">To pause it, go to <a href="/strategies" style="color:#A8F1F7">Strategies</a> and press the stop button on this strategy. A position that is open stays open with its stop order on the exchange; the sell rule and take-profit are no longer checked while it is paused.</div>` : ""}
+       </div>
+       ${verdict.leverage_note ? `<div style="font-size:0.78rem;${muted};margin-bottom:0.7rem">${esc(verdict.leverage_note)}</div>` : ""}`
+    : "";
+
   return `<div class="card">
     <p class="section-label">The same rules on past prices, ${esc(site.from)} to ${esc(site.to)} (simulated)</p>
+    ${verdictHtml}
     ${site.simulated_with ? `<div style="font-size:0.78rem;${muted};margin-bottom:0.7rem">Simulated with this app's settings: ${esc(site.simulated_with.leverage ?? 1)}x leverage, ${site.simulated_with.stop_loss_pct != null ? esc(site.simulated_with.stop_loss_pct) + "% stop-loss" : "no stop-loss"}${site.simulated_with.take_profit_pct != null ? `, +${esc(site.simulated_with.take_profit_pct)}% take-profit then ${esc(site.simulated_with.trail_pct ?? "—")}% trail` : ""}.</div>` : ""}
     <div style="overflow-x:auto"><table>
-      <thead><tr><th>Change</th><th>Trades</th><th>Won</th><th title="Every trade's result added up, as % of one trade's margin. Not compounded.">All trades</th><th>Worst fall</th>${head}<th title="Periods (of 3) in which this did better than the current rules">Better in</th><th></th></tr></thead>
-      <tbody>${row(v.current, true)}${v.rows.map((x, i) => row(x, false, i)).join("")}</tbody>
+      <thead><tr><th>Change</th><th>Trades</th><th>Won</th><th title="${neutral ? "Every trade's price move added up, leverage taken out. Not compounded." : "Every trade's result added up, as % of one trade's margin. Not compounded."}">All trades</th><th>Worst fall</th>${head}<th title="Periods (of 3) in which this did better than the current rules">Better in</th><th></th></tr></thead>
+      <tbody>${row(v.current, { current: true })}${ordered.map(r => row(r.x, { i: r.i, isBest: r === best })).join("")}</tbody>
     </table></div>
     <ul style="margin:0.8rem 0 0 1.1rem;padding:0;font-size:0.74rem;line-height:1.5;${muted}">${(v.caveats ?? []).map(c => `<li>${esc(c)}</li>`).join("")}</ul>
     <div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5">${canApply

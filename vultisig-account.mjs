@@ -37,6 +37,63 @@ function derToRS(der) {
   return { r, s };
 }
 
+/**
+ * Turn what the SDK returns for one ECDSA signature into a 65-byte EVM
+ * signature `0x{r}{s}{v}`, and accept it only if it recovers to `address`.
+ * Used for digests (signDigest) and for transactions signed with another
+ * device (vaults.mjs): a signature that is not this vault's is never returned.
+ */
+export async function toCheckedEvmSignature(sig, hash, address) {
+  // Extract r,s. The SDK returns ECDSA as a DER blob (0x30…) — decode it.
+  // Prefer the structured signatures[0] if present.
+  let r, s;
+  const parts = sig.signatures?.[0];
+  const raw = (sig.signature ?? "").replace(/^0x/, "");
+  if (parts?.r && parts?.s) {
+    ({ r, s } = { r: parts.r.replace(/^0x/, ""), s: parts.s.replace(/^0x/, "") });
+  } else if (raw.startsWith("30")) {
+    ({ r, s } = derToRS(raw));
+  } else if (raw.length === 128 || raw.length === 130) {
+    r = raw.slice(0, 64); s = raw.slice(64, 128);
+  } else {
+    throw new Error(`[vultisig] unrecognized signature (format=${sig.format}, len=${raw.length})`);
+  }
+
+  // Normalize r,s to 32 bytes and enforce low-s (EIP-2 / Hyperliquid).
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const norm = (h) => { let x = h.replace(/^0x/, ""); while (x.length > 64 && x.startsWith("00")) x = x.slice(2); return x.padStart(64, "0"); };
+  r = norm(r);
+  let sBig = BigInt("0x" + norm(s));
+  if (sBig > N / 2n) sBig = N - sBig;
+  s = sBig.toString(16).padStart(64, "0");
+  const rs = r + s;
+  if (rs.length !== 128) {
+    throw new Error(`[vultisig] bad r||s length ${rs.length} (format=${sig.format})`);
+  }
+
+  // recovery id may be 0/1 (yParity). Try both v values to find the one that
+  // recovers to our vault address.
+  const recoveredFor = {};
+  for (const v of [27, 28]) {
+    const full = /** @type {`0x${string}`} */ (`0x${rs}${v.toString(16).padStart(2, "0")}`);
+    try {
+      const recovered = (await recoverAddress({ hash, signature: full })).toLowerCase();
+      recoveredFor[v] = recovered;
+      if (recovered === address) return full;
+    } catch (e) {
+      recoveredFor[v] = `(invalid: ${e.message.split("\n")[0]})`;
+    }
+  }
+  throw new Error(
+    "[vultisig] no recovery id matched the vault address.\n" +
+    `  vault address: ${address}\n` +
+    `  recovered v27: ${recoveredFor[27]}\n` +
+    `  recovered v28: ${recoveredFor[28]}\n` +
+    `  sig.format=${sig.format} recovery=${sig.recovery} sig.signature.len=${sig.signature.replace(/^0x/, "").length}\n` +
+    `  → if both recovered addresses are stable but wrong, signBytes is signing a different digest than hashTypedData produced.`
+  );
+}
+
 export async function loadVultisigAccount({ vultPath, password }) {
   if (!vultPath) throw new Error("[vultisig] vultPath is required");
 
@@ -79,54 +136,7 @@ export async function loadVultisigAccount({ vultPath, password }) {
     // (onQRCodeReady) and says when it has joined. A Fast Vault ignores both.
     const sig = await vault.signBytes({ data: hash, chain: Chain.Hyperliquid }, { signal: opts?.signal, onQRCodeReady: opts?.onQRCodeReady, onDeviceJoined: opts?.onDeviceJoined });
 
-    // Extract r,s. The SDK returns ECDSA as a DER blob (0x30…) — decode it.
-    // Prefer the structured signatures[0] if present.
-    let r, s;
-    const parts = sig.signatures?.[0];
-    const raw = (sig.signature ?? "").replace(/^0x/, "");
-    if (parts?.r && parts?.s) {
-      ({ r, s } = { r: parts.r.replace(/^0x/, ""), s: parts.s.replace(/^0x/, "") });
-    } else if (raw.startsWith("30")) {
-      ({ r, s } = derToRS(raw));
-    } else if (raw.length === 128 || raw.length === 130) {
-      r = raw.slice(0, 64); s = raw.slice(64, 128);
-    } else {
-      throw new Error(`[vultisig] unrecognized signature (format=${sig.format}, len=${raw.length})`);
-    }
-
-    // Normalize r,s to 32 bytes and enforce low-s (EIP-2 / Hyperliquid).
-    const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-    const norm = (h) => { let x = h.replace(/^0x/, ""); while (x.length > 64 && x.startsWith("00")) x = x.slice(2); return x.padStart(64, "0"); };
-    r = norm(r);
-    let sBig = BigInt("0x" + norm(s));
-    if (sBig > N / 2n) sBig = N - sBig;
-    s = sBig.toString(16).padStart(64, "0");
-    const rs = r + s;
-    if (rs.length !== 128) {
-      throw new Error(`[vultisig] bad r||s length ${rs.length} (format=${sig.format})`);
-    }
-
-    // recovery id may be 0/1 (yParity). Try both v values to find the one that
-    // recovers to our vault address.
-    const recoveredFor = {};
-    for (const v of [27, 28]) {
-      const full = /** @type {`0x${string}`} */ (`0x${rs}${v.toString(16).padStart(2, "0")}`);
-      try {
-        const recovered = (await recoverAddress({ hash, signature: full })).toLowerCase();
-        recoveredFor[v] = recovered;
-        if (recovered === address) return full;
-      } catch (e) {
-        recoveredFor[v] = `(invalid: ${e.message.split("\n")[0]})`;
-      }
-    }
-    throw new Error(
-      "[vultisig] no recovery id matched the vault address.\n" +
-      `  vault address: ${address}\n` +
-      `  recovered v27: ${recoveredFor[27]}\n` +
-      `  recovered v28: ${recoveredFor[28]}\n` +
-      `  sig.format=${sig.format} recovery=${sig.recovery} sig.signature.len=${sig.signature.replace(/^0x/, "").length}\n` +
-      `  → if both recovered addresses are stable but wrong, signBytes is signing a different digest than hashTypedData produced.`
-    );
+    return toCheckedEvmSignature(sig, hash, address);
   }
 
   // viem Local Account detection in @nktkas needs signTypedData with arity 1–2

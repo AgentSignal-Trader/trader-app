@@ -160,7 +160,10 @@ function vaultsClient(root) {
     const other = btn.dataset.other || "the vault's other device", mine = btn.dataset.mine || "";
     const needsPw = !!btn.dataset.encrypted || !secure;
     const box = dialog("<h3>Test signing with " + esc(btn.dataset.name) + "</h3>"
-      + "<p>The app and " + (secure ? "<strong>" + esc(other) + "</strong>" : "Vultisig's server") + " sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>"
+      + (secure
+          ? "<p>The app prepares the smallest possible transaction: <strong>1 wei of ETH on Base, from this vault to itself</strong> (far less than a cent). You approve it on <strong>" + esc(other) + "</strong>.</p>"
+            + "<p><strong>The app does not send it.</strong> The signature is checked against the vault's address and thrown away, so nothing moves and no fee is paid. It has to be a real transaction because that is the only thing the other device can display and sign.</p>"
+          : "<p>The app and Vultisig's server sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>")
       + (needsPw ? '<label>' + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vsTestPw" autocomplete="off"></label>' : "")
       + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsTestGo">Start</button></div>');
     const start = async () => {
@@ -180,9 +183,9 @@ function vaultsClient(root) {
     onClose = () => { stopped = true; if (!finished(job.status)) post("/api/vaults/cancel", { id: job.id }); };
     const draw = j => {
       if (j.status === "done") {
-        dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? esc(other) : "Vultisig's server") + " signed the test message together, and the signature is this vault's:</p>"
-          + "<dl><dt>Address</dt><dd>" + esc(j.result.address) + "</dd><dt>Message</dt><dd>" + esc(j.message) + "</dd></dl>"
-          + "<p>Pairing works. Nothing was moved.</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
+        dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? esc(other) : "Vultisig's server") + " signed together, and the signature is this vault's:</p>"
+          + "<dl><dt>Address</dt><dd>" + esc(j.result.address) + "</dd><dt>Signed</dt><dd>" + esc(j.message) + "</dd></dl>"
+          + "<p>Pairing works. " + (secure ? "The transaction was <strong>not sent</strong>: the signature was checked and thrown away." : "Nothing was moved.") + "</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
         return;
       }
       if (j.status === "failed" || j.status === "cancelled") {
@@ -200,10 +203,10 @@ function vaultsClient(root) {
           shownQr = j.qr_svg;
           dialog("<h3>Scan with " + esc(other) + "</h3>"
             + (mine ? '<p class="vs-warn">Not with ' + esc(mine) + ": this app is signing as " + esc(mine) + ", so that device would be signing with itself and will spin without finishing.</p>" : "")
-            + '<ol class="vs-steps"><li>Open the Vultisig app on <strong>' + esc(other) + "</strong> and choose <strong>" + esc(name) + "</strong>.</li><li>Tap scan and point it at this code.</li><li>Check what it shows, then approve.</li></ol>"
+            + '<ol class="vs-steps"><li>Open the Vultisig app on <strong>' + esc(other) + "</strong> and choose <strong>" + esc(name) + "</strong>.</li><li>Tap scan and point it at this code.</li><li>It should show: <strong>send 0.000000000000000001 ETH on Base to this vault's own address</strong>. If it shows anything else, do not approve.</li></ol>"
             + '<div class="vs-qr">' + j.qr_svg + "</div>"
             + '<p class="vs-status" id="vsStatus"></p>'
-            + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">This is a test message, not a transaction. The request is dropped if nothing is approved in 5 minutes.</p>'
+            + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">The app will not send this transaction. The request is dropped if nothing is approved in 5 minutes.</p>'
             + '<div class="vs-actions">' + closeBtn() + "</div>");
         }
         const st = shade && shade.querySelector("#vsStatus");

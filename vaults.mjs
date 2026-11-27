@@ -19,9 +19,17 @@
  * two parties with the same share cannot sign together (the same reason a
  * Fast Vault's server share is refused).
  *
- * What exists so far: add a share, remove it, and a pairing test that signs a
- * harmless message and checks the signature against the vault's address.
+ * What exists so far: add a share, remove it, and a pairing test.
  * Signing real transactions with a vault added here is not wired in yet.
+ *
+ * HOW A SECURE VAULT MUST BE ASKED TO SIGN (found the hard way, 2026-11-27):
+ * the SDK's `vault.signBytes()` does not work with a phone. Its QR code carries
+ * the session and nothing to sign, so the phone joins and waits for ever; this
+ * is the same in SDK 2.2.1 and 11.1.0. The route that works is `vault.sign()`
+ * with a transaction built by the SDK (`prepareSendTx`, `prepareContractCallTx`):
+ * the QR code then carries the transaction and the phone shows it. So anything
+ * a Secure Vault signs here must be a transaction the SDK can describe, never
+ * a bare digest. That is also what makes the phone's approval mean something.
  * (The older single "Vultisig vault" in Settings, kept in data/vault.vult and
  * able to trade unattended, is separate and unchanged.)
  */
@@ -152,7 +160,7 @@ export function cancelJob(id) {
  *   starting → waiting (QR shown) → joined → done | failed | cancelled
  * `loadAccount` and `qrSvg` are replaceable for tests.
  */
-export function startSigning({ id, password, digest, purpose, message = null }, deps = {}) {
+export function startSigning({ id, password, digest = null, purpose, message = null, run = null }, deps = {}) {
   const info = shareInfo(id);
   const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
   if (!info || !row) throw new Error("No vault share with that id.");
@@ -177,19 +185,26 @@ export function startSigning({ id, password, digest, purpose, message = null }, 
 
   (async () => {
     try {
-      const account = await loadAccount({ vultPath: shareFile(id), password: password || undefined });
-      if (account.address && account.address.toLowerCase() !== row.address) throw new Error(`The share on disk belongs to ${short(account.address)}, not to this entry (${short(row.address)}).`);
-      const signature = await account.signDigest(digest, {
+      const callbacks = {
         signal: job.abort.signal,
         onQRCodeReady: async payload => {
           try { job.qr_svg = await qrSvg(payload); if (job.status === "starting") job.status = "waiting"; }
           catch (e) { job.error = `The QR code could not be drawn: ${e.message}`; }
         },
         onDeviceJoined: (_device, total, required) => { job.joined = total; job.required = required; if (job.status === "waiting" || job.status === "starting") job.status = "joined"; },
-      });
+      };
+      let result;
+      if (run) {
+        // The caller signs something of its own (a transaction). It gets the share and the callbacks.
+        result = await run({ vultPath: shareFile(id), password: password || undefined, address: row.address, ...callbacks });
+      } else {
+        const account = await loadAccount({ vultPath: shareFile(id), password: password || undefined });
+        if (account.address && account.address.toLowerCase() !== row.address) throw new Error(`The share on disk belongs to ${short(account.address)}, not to this entry (${short(row.address)}).`);
+        // signDigest only returns a signature that recovers to the vault's address.
+        result = { signature: await account.signDigest(digest, callbacks), address: row.address };
+      }
       if (job.status === "cancelled" || job.status === "failed") return;
-      // signDigest only returns a signature that recovers to the vault's address.
-      job.result = { signature, address: row.address };
+      job.result = result;
       job.status = "done";
     } catch (e) {
       if (job.status === "cancelled" || job.status === "failed") return;
@@ -203,12 +218,44 @@ export function startSigning({ id, password, digest, purpose, message = null }, 
   return publicJob(job);
 }
 
+/** What a Secure Vault's pairing test asks the other device to approve. Shown to the owner before and after. */
+export const TEST_TRANSACTION = "Send 0.000000000000000001 ETH (1 wei) on Base from this vault to itself";
+
 /**
- * The pairing test: both parties sign a harmless message. It moves nothing and
- * authorises nothing; it proves this share and the other device can sign
- * together, and that the result is this vault's signature.
+ * Sign, and never send, the smallest possible transaction: 1 wei on Base from
+ * the vault to its own address. It has to be a real transaction because that
+ * is the only thing the other device can be shown and asked to sign (see the
+ * note at the top of this file). The signature is checked against the vault's
+ * address and thrown away here: it is not returned, stored or broadcast.
+ */
+async function signTestTransaction({ vultPath, password, address, signal, onQRCodeReady, onDeviceJoined }) {
+  const { Vultisig, MemoryStorage, Chain } = await import("@vultisig/sdk");
+  const sdk = new Vultisig({ storage: new MemoryStorage(), onPasswordRequired: password ? async () => password : undefined });
+  await sdk.initialize();
+  const content = readFileSync(vultPath, "utf8");
+  const vault = await sdk.importVault(content, sdk.isVaultEncrypted(content) ? password : undefined);
+  const chain = Chain.Base;
+  const from = await vault.address(chain);
+  if (from.toLowerCase() !== address) throw new Error(`The share on disk belongs to ${short(from)}, not to this entry (${short(address)}).`);
+  const transaction = await vault.prepareSendTx({ coin: { chain, address: from, decimals: 18, ticker: "ETH" }, receiver: from, amount: 1n });
+  const messageHashes = await vault.extractMessageHashes(transaction);
+  if (messageHashes.length !== 1) throw new Error(`Expected one thing to sign for the test transaction, got ${messageHashes.length}.`);
+  const sig = await vault.sign({ transaction, chain, messageHashes }, { signal, onQRCodeReady, onDeviceJoined });
+  const { toCheckedEvmSignature } = await import("./vultisig-account.mjs");
+  await toCheckedEvmSignature(sig, "0x" + String(messageHashes[0]).replace(/^0x/, ""), address);     // throws unless it is this vault's signature
+  return { address, sent: false };                              // the signature stops here
+}
+
+/**
+ * The pairing test: prove this share and the vault's other party can sign
+ * together, and that the result is this vault's signature. Nothing is sent.
+ *   Secure Vault  the test transaction above, approved on the other device.
+ *   Fast Vault    a short message, co-signed by VultiServer with the password.
  */
 export function startPairingTest({ id, password }, deps = {}) {
+  if (shareInfo(id)?.kind === "secure_vault") {
+    return startSigning({ id, password, purpose: "pairing_test", message: TEST_TRANSACTION, run: deps.signTest ?? signTestTransaction }, deps);
+  }
   const message = `AgentSignal Trader pairing test. This signature moves no funds. ${new Date().toISOString()}`;
   return startSigning({ id, password, digest: hashMessage(message), purpose: "pairing_test", message }, deps);
 }

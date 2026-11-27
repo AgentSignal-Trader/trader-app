@@ -96,7 +96,7 @@ test("adding a share: kept as a file, listed as Manual, and never handed to anyt
 
 test("signing: the QR code is shown, the phone joins, and the result is the vault's own signature", async () => {
   fresh();
-  const v = fakeVault();
+  const v = fakeVault({ type: "fast", party: "sdk-ab12" });      // the message test is the Fast Vault path
   const { id } = await addShare({ content: v.content }, { inspect: v.inspect });
   let release;
   const approved = new Promise(r => { release = r; });
@@ -175,4 +175,31 @@ test("signing: refused, failed, cancelled and timed out are all said plainly, an
   assert.throws(() => startSigning({ id, password: "right", digest, purpose: "t" }), /share file is missing/);
   assert.equal(getJob("nope"), null);
   assert.equal(cancelJob("nope"), null);
+});
+
+test("a Secure Vault's pairing test signs a transaction the other device can show, and hands back no signature", async () => {
+  fresh();
+  const { TEST_TRANSACTION } = await import("../vaults.mjs");
+  const v = fakeVault();
+  const { id } = await addShare({ content: v.content }, { inspect: v.inspect });
+  const seen = {};
+  // Stands in for signTestTransaction: the real one builds a 1 wei self-send with the SDK and signs it with the phone.
+  const signTest = async ctx => {
+    Object.assign(seen, { vultPath: ctx.vultPath, address: ctx.address, hasSignal: !!ctx.signal });
+    await ctx.onQRCodeReady("vultisig://vultisig.com?type=SignTransaction&jsonData=tx");
+    ctx.onDeviceJoined("iPhone-7C", 2, 2);
+    return { address: ctx.address, sent: false };
+  };
+  const loadAccount = async () => { throw new Error("a Secure Vault must not be asked to sign a bare digest"); };
+  const job = startPairingTest({ id }, { signTest, loadAccount, qrSvg: async p => `<svg>${p.length}</svg>` });
+  assert.equal(job.message, TEST_TRANSACTION);
+  assert.match(TEST_TRANSACTION, /1 wei\) on Base from this vault to itself/);
+  const done = await until(job.id, j => j.status === "done");
+  assert.deepEqual(done.result, { address: v.address, sent: false });   // no signature leaves the signer: nothing to broadcast
+  assert.deepEqual([seen.vultPath, seen.address, seen.hasSignal], [resolve(VAULTS_DIR, id + ".vult"), v.address, true]);
+  assert.deepEqual([done.joined, done.required], [2, 2]);
+
+  // A failure inside it is reported like any other
+  const failing = async () => { throw new Error("Relay signing failed: Timeout waiting for devices. Got 1/2 devices."); };
+  assert.match((await until(startPairingTest({ id }, { signTest: failing }).id, j => j.status === "failed")).error, /Timeout waiting for devices/);
 });

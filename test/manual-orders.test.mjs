@@ -139,3 +139,51 @@ test("Kraken nonces are in microseconds and never repeat or go backwards", async
   assert.ok(b > a && c > b);
   assert.ok(BigInt(nextKrakenNonce(t + 1)) > c);
 });
+
+test("an order the app cannot see is not called cancelled, and a wrong 'cancelled' is put right", async () => {
+  // 2026-11-27: the signer was switched to another account while a BTC order rested on the first.
+  // The app looked at the new account, did not find the order, and logged it as cancelled.
+  const { reopenWronglyCancelled } = await import("../manual-orders.mjs");
+  const check = async (exchange, oid) => (await checkPendingOrders({ exchange })).find(r => r.oid === oid);   // other tests' orders are in the same database
+  const s = makeStrategy(db, { symbol: "BTC-USD", leverage: 10 });
+  recordLimitOrder({ strategy: s, oid: "9001", side: "buy", size: 0.00084, limitPrice: 59000, leverage: 10 });
+
+  // Looking at another account: no such open order, no fills, and the exchange does not know the oid there
+  const elsewhere = new Ex({ mid: 59700 });
+  elsewhere.getOrderStatus = async () => "unknownOid";
+  assert.match((await check(elsewhere, "9001")).outcome, /cannot be followed \(exchange says unknownOid\); left as resting/);
+  assert.equal(db.getPendingOrderByOid("9001").status, "resting");
+  assert.equal(tradesOf(s.id).some(a => a.startsWith("LIMIT ORDER CANCELLED")), false);
+  const alert = alertsOf(s.id).find(a => a.code === "order_not_visible");
+  assert.match(alert.message, /BUY 0\.00084 BTC @ \$59,000 cannot be followed\. It is not an order of the account the app is signing for now.*may still be open and may still fill/);
+
+  // The exchange saying "open" while the list missed it (a lagging read) is not a cancel either
+  elsewhere.getOrderStatus = async () => "open";
+  assert.match((await check(elsewhere, "9001")).outcome, /exchange says open/);
+  assert.equal(db.getPendingOrderByOid("9001").status, "resting");
+
+  // Back on the right account: followed again, and the alert clears
+  const right = new Ex({ mid: 59700 });
+  right.open = [{ id: 9001, asset: "BTC", side: "buy", size: 0.00084, limitPrice: 59000 }];
+  right.getOrderStatus = async () => "open";
+  assert.deepEqual(await check(right, "9001"), { oid: "9001", outcome: "resting" });
+  assert.equal(alertsOf(s.id).some(a => a.code === "order_not_visible"), false);
+
+  // Only the exchange saying so makes it cancelled
+  right.open = [];
+  right.getOrderStatus = async () => "canceled";
+  assert.equal((await check(right, "9001")).outcome, "cancelled");
+  assert.equal(tradesOf(s.id)[0], "LIMIT ORDER CANCELLED: BUY 0.00084 BTC @ $59,000, nothing filled [manual]");
+
+  // A record closed wrongly (as the old code did) is reopened when the order is seen open again
+  const t = makeStrategy(db, { symbol: "BTC-USD", leverage: 10 });
+  recordLimitOrder({ strategy: t, oid: "9002", side: "buy", size: 0.00084, limitPrice: 59000, leverage: 10 });
+  const blind = new Ex({ mid: 59700 });                           // no getOrderStatus: behaves as the old code did
+  assert.equal((await check(blind, "9002")).outcome, "cancelled");
+  right.open = [{ id: 9002, asset: "BTC", side: "buy", size: 0.00084, limitPrice: 59000 }];
+  assert.equal(await reopenWronglyCancelled([t], { exchange: right }), 1);
+  assert.equal(db.getPendingOrderByOid("9002").status, "resting");
+  assert.match(tradesOf(t.id)[0], /^LIMIT ORDER STILL OPEN: BUY 0\.00084 BTC @ \$59,000\. An entry here said it was cancelled; that was wrong/);
+  assert.equal(await reopenWronglyCancelled([t], { exchange: right }), 0);          // once
+  assert.deepEqual(await check(right, "9002"), { oid: "9002", outcome: "resting" });
+});

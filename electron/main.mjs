@@ -403,6 +403,8 @@ app.whenReady().then(async () => {
     try {
       if (!net.isOnline()) return;
       const manual = await import("../manual-orders.mjs");
+      const reopened = await manual.reopenWronglyCancelled(db.getStrategies());
+      if (reopened) console.log(`[app] ${reopened} order(s) recorded as cancelled are still open on the exchange; following them again`);
       const adopted = await manual.adoptRestingOrders(db.getStrategies());
       if (adopted) console.log(`[app] now following ${adopted} resting order(s) placed before order tracking`);
       for (const r of await manual.checkPendingOrders()) {

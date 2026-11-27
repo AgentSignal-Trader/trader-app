@@ -1015,6 +1015,14 @@ export function getPendingOrderByOid(oid) {
   return db.prepare("SELECT * FROM pending_orders WHERE oid = ? ORDER BY id DESC LIMIT 1").get(String(oid)) ?? null;
 }
 
+/** Put a closed record back to resting: the order turned out to be still open on the exchange. */
+export function reopenPendingOrder(id) {
+  db.prepare("UPDATE pending_orders SET status = 'resting', resolved_at = NULL WHERE id = ?").run(id);
+}
+/** The newest trade-log row of a strategy whose action starts with the given text. */
+export function getLatestTradeStartingWith(strategy_id, prefix) {
+  return db.prepare("SELECT * FROM trades WHERE strategy_id = ? AND substr(action, 1, ?) = ? ORDER BY id DESC LIMIT 1").get(strategy_id, prefix.length, prefix) ?? null;
+}
 export function resolvePendingOrder(id, status) {
   db.prepare("UPDATE pending_orders SET status = ?, resolved_at = datetime('now') WHERE id = ?").run(status, id);
 }

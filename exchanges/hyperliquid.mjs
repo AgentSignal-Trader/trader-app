@@ -89,4 +89,9 @@ export class HyperliquidExchange {
   async getFills(sinceMs) {
     return hlGetUserFills(this.address, sinceMs);
   }
+
+  /** What the exchange says became of one order of this account ("open", "filled", "canceled", "unknownOid", …). */
+  async getOrderStatus(oid) {
+    return (await import("../hyperliquid.mjs")).getOrderStatus(this.address, oid);
+  }
 }

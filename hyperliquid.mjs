@@ -269,6 +269,21 @@ export async function placeLimitOrder(privateKey, asset, side, size, limitPrice)
 }
 
 /**
+ * What Hyperliquid says became of one order of an account: "open", "filled",
+ * "canceled", "rejected", "marginCanceled" and so on, or "unknownOid" when that
+ * account has no such order (for one, when the order belongs to another account).
+ */
+export async function getOrderStatus(address, oid) {
+  const res = await fetch("https://api.hyperliquid.xyz/info", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "orderStatus", user: address, oid: Number(oid) }),
+  });
+  if (!res.ok) throw new Error(`Hyperliquid order status: HTTP ${res.status}`);
+  const data = await res.json();
+  return data?.order?.status ?? data?.status ?? "unknown";
+}
+
+/**
  * Fetch open orders for an address.
  * Returns normalized [{ id, asset, side, size, limitPrice }]
  */

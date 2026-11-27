@@ -18,9 +18,7 @@
  */
 
 import {
-  getStrategy, insertTrade, raiseAlert,
-  insertPendingOrder, getRestingOrders, getPendingOrderByOid, resolvePendingOrder,
-  setTradeAction, getLimitEntryTrades,
+  getStrategy, insertTrade, raiseAlert, insertPendingOrder, getRestingOrders, getPendingOrderByOid, resolvePendingOrder, setTradeAction, getLimitEntryTrades, resolveAlert, reopenPendingOrder, getLatestTradeStartingWith,
 } from "./db.mjs";
 
 const r1 = n => Math.round(n * 10) / 10;
@@ -127,7 +125,7 @@ export async function checkPendingOrders(deps = {}) {
       const stillOpen = open.some(x => String(x.id) === o.oid);
       const mine = fills.filter(f => String(f.oid) === o.oid);
       const filledSize = mine.reduce((s, f) => s + parseFloat(f.sz), 0);
-      if (stillOpen) { out.push({ oid: o.oid, outcome: filledSize > 0 ? "partly filled" : "resting" }); continue; }
+      if (stillOpen) { resolveAlert(strategy.id, "order_not_visible"); out.push({ oid: o.oid, outcome: filledSize > 0 ? "partly filled" : "resting" }); continue; }
 
       if (filledSize > 0) {
         const price = mine.reduce((s, f) => s + parseFloat(f.px) * parseFloat(f.sz), 0) / filledSize;
@@ -140,6 +138,19 @@ export async function checkPendingOrders(deps = {}) {
         const guard = await protectManualEntry({ strategy, exchange, side: o.side, size, price, leverage: o.leverage, stopPct: o.stop_pct, deps });
         out.push({ oid: o.oid, outcome: `filled, ${guard}` });
       } else {
+        // Not among the open orders of the account in use, and no fills there. That is only
+        // "cancelled" if the exchange says so about the order itself. On 2026-11-27 the signer was
+        // switched to another account; the app looked there, did not find an order that was still
+        // resting on the first account, and wrote "cancelled, nothing filled" into the log.
+        const said = typeof exchange.getOrderStatus === "function" ? await exchange.getOrderStatus(o.oid) : null;
+        if (said != null && !ORDER_IS_GONE.has(String(said))) {
+          const where = said === "unknownOid" ? "It is not an order of the account the app is signing for now, so it was probably placed from another wallet." : `The exchange reports it as "${said}".`;
+          raiseAlert({ strategy_id: strategy.id, code: "order_not_visible", level: "warning",
+            message: `${strategy.name}: the resting order ${sideWord(o.side)} ${o.size} ${o.asset} @ ${money(o.limit_price)} cannot be followed. ${where} It may still be open and may still fill. Choose the wallet it was placed from as the trading wallet to follow or cancel it here, or cancel it on Hyperliquid.` });
+          out.push({ oid: o.oid, outcome: `cannot be followed (exchange says ${said}); left as resting` });
+          continue;
+        }
+        resolveAlert(strategy.id, "order_not_visible");
         resolvePendingOrder(o.id, "cancelled");
         insertTrade({ strategy_id: strategy.id, asset: o.asset, size: o.size, price: o.limit_price, leverage: o.leverage,
           action: `LIMIT ORDER CANCELLED: ${sideWord(o.side)} ${o.size} ${o.asset} @ ${money(o.limit_price)}, nothing filled [manual]` });
@@ -158,6 +169,35 @@ export async function checkPendingOrders(deps = {}) {
  * row, correct the row and start tracking the order. Safe to run repeatedly.
  * Returns the number adopted.
  */
+/** What an exchange calls an order that no longer exists and did not fill. */
+const ORDER_IS_GONE = new Set(["canceled", "cancelled", "marginCanceled", "rejected", "expired", "scheduledCancel", "selfTradeCanceled", "reduceOnlyCanceled", "siblingFilledCanceled", "delistedCanceled", "liquidatedCanceled", "vaultWithdrawalCanceled", "openInterestCapCanceled"]);
+
+/**
+ * Put right a record that says "cancelled" for an order that is in fact still
+ * open on the exchange (see checkPendingOrders). Follows it again and corrects
+ * the log line. Returns how many were put back.
+ */
+export async function reopenWronglyCancelled(strategies, deps = {}) {
+  const engine = deps.engine ?? await import("./execution.mjs");
+  let reopened = 0;
+  for (const strategy of strategies) {
+    try {
+      const exchange = deps.exchange ?? await engine.getExchange(strategy);
+      if (typeof exchange.getOpenOrders !== "function") continue;
+      for (const order of await exchange.getOpenOrders()) {
+        const p = getPendingOrderByOid(String(order.id));
+        if (!p || p.status !== "cancelled" || p.strategy_id !== strategy.id) continue;
+        reopenPendingOrder(p.id);
+        const wrong = getLatestTradeStartingWith(strategy.id, `LIMIT ORDER CANCELLED: ${sideWord(p.side)} ${p.size} ${p.asset} @ ${money(p.limit_price)}`);
+        if (wrong) setTradeAction(wrong.id, `LIMIT ORDER STILL OPEN: ${sideWord(p.side)} ${p.size} ${p.asset} @ ${money(p.limit_price)}. An entry here said it was cancelled; that was wrong, the app had been looking at another account [manual]`);
+        resolveAlert(strategy.id, "order_not_visible");
+        reopened++;
+      }
+    } catch { /* tried again on the next check */ }
+  }
+  return reopened;
+}
+
 export async function adoptRestingOrders(strategies, deps = {}) {
   const rows = getLimitEntryTrades(7);
   if (!rows.length) return 0;

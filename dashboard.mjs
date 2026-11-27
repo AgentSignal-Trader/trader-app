@@ -3434,6 +3434,11 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       } catch (e) { showToast(e.message, 'err'); btn.disabled = false; btn.textContent = 'Verify & Save'; }
     }
     async function setTradingWallet(id) {
+      // Ask first. On 2026-11-27 a stray click on this option moved all automated trading to another
+      // account: the balance seemed to vanish and a resting order stopped being followed.
+      const walletNames = ${JSON.stringify(Object.fromEntries(book.map(b => [b.id, b.name]))).replace(/</g, "\\u003c")};
+      const name = walletNames[id] || id;
+      if (!confirm('Change the trading wallet to "' + name + '"? All automated strategies will sign and trade with it from now on, on its own exchange account. Balances, open orders and positions of the current trading wallet stay where they are, and the app stops showing and following them.')) { location.reload(); return; }
       const url = id === 'vultisig' ? '/api/vault/activate' : '/api/wallets/' + id;
       const opts = id === 'vultisig'
         ? { method: 'POST' }

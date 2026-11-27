@@ -75,7 +75,9 @@ export async function loadVultisigAccount({ vultPath, password }) {
   // returning a 65-byte `0x{r}{s}{v}` signature (v ∈ {27,28}). Shared by EIP-712
   // typed-data signing and raw EVM transaction signing (Arbitrum deposits).
   async function signDigest(hash, opts) {
-    const sig = await vault.signBytes({ data: hash, chain: Chain.Hyperliquid }, { signal: opts?.signal });
+    // A Secure Vault signs with another device: it hands back a QR code for that device to scan
+    // (onQRCodeReady) and says when it has joined. A Fast Vault ignores both.
+    const sig = await vault.signBytes({ data: hash, chain: Chain.Hyperliquid }, { signal: opts?.signal, onQRCodeReady: opts?.onQRCodeReady, onDeviceJoined: opts?.onDeviceJoined });
 
     // Extract r,s. The SDK returns ECDSA as a DER blob (0x30…) — decode it.
     // Prefer the structured signatures[0] if present.

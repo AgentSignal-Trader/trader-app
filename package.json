@@ -1,7 +1,7 @@
 {
   "name": "@toknwrks/trader",
   "version": "0.1.0",
-  "description": "Autonomous trading agent for AgentSignal strategies. Runs locally \u2014 your keys never leave your machine.",
+  "description": "Autonomous trading agent for AgentSignal strategies. Runs locally — your keys never leave your machine.",
   "type": "module",
   "private": true,
   "scripts": {
@@ -27,6 +27,7 @@
     "better-sqlite3": "^11.0.0",
     "decimal.js": "^10.6.0",
     "marked": "^17.0.5",
+    "qrcode": "^1.5.4",
     "viem": "^2.47.10"
   },
   "packageManager": "pnpm@9.13.2+sha512.88c9c3864450350e65a33587ab801acf946d7c814ed1134da4a924f6df5a2120fd36b46aab68f7cd1d413149112d53c7db3a4136624cfd00ff1846a0c6cef48a",

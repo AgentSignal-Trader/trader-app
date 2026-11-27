@@ -233,3 +233,13 @@ Rules for this feature (do not regress):
 - Portfolio reads every listed wallet with `show_on_portfolio` (`holdingsFor`, cached 3 minutes, an older answer shown while a new read runs) and adds it to Total Value. Liquidity positions of the one address shown on the Uniswap tab are counted there, not twice (`countedUsd`).
 - Routes: `GET /api/wallet-book`, `POST /api/wallet-book/{role,watch,find-smart,remove}`.
 - Not yet: `manual` does not ask for a signature per action for a key wallet (that arrives with vault signing, W2); Hyperliquid balances are still read for one address only; Cosmos and THORChain addresses are not read; no per-wallet value limit.
+
+## Vault shares signed with another device (built 2026-11-27, branch `secure-vault`)
+- `vaults.mjs`: the app can hold ONE share of a Vultisig vault as a file in `data/vaults/<id>.vult` (kept as given, still encrypted if it was; no password is ever stored). The share cannot sign alone. A Secure Vault signs with the owner's phone: the app shows a QR code (`onQRCodeReady` from the SDK's relay signing), the phone scans and approves. A Fast Vault added this way signs with VultiServer and the password, asked for each time.
+- Rows are in `wallets` with `KEY_VAULT` in the key column, kind `secure_vault` or `fast_vault`, role always `manual`. Like watched rows they are left out of `listWallets()`, `listWalletRowsRaw()` and `getTradingWallet()`, and cannot be the trading wallet.
+- Signing is a job: `startSigning({ id, password, digest, purpose })` returns at once; the page polls `getJob` (`starting → waiting → joined → done | failed | cancelled`), 5 minute limit, one at a time per vault, cancel aborts the signer. `vultisig-account.mjs` `signDigest` passes the QR and device-joined callbacks through and only returns a signature that recovers to the vault's address.
+- So far only `startPairingTest` uses it: both parties sign a harmless message. **Real transactions are not signed with these vaults yet.** Before wiring one in, check what the phone shows for it: `signBytes` signs a bare digest, so the phone may not be able to show what is being approved.
+- The share to import must come from a device other than the one that scans; two parties with the same share cannot sign (same reason a Fast Vault's `Server-` share is refused).
+- UI: `vaults-page.mjs`, in Settings → Wallets. Routes: `POST /api/vaults/{preview,add,remove,test,cancel}`, `GET /api/vaults/job?id=`.
+- Not tested with a real phone by the assistant (no second device): the reader was checked against a real Fast Vault file, and the dialogs against a simulated phone. The owner's first pairing test is the real check.
+- The older single vault (`data/vault.vult`, `VAULT_ACTIVE`, able to trade unattended) is separate and unchanged.

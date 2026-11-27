@@ -2948,6 +2948,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     <div style="margin-top:0.6rem"><button type="button" onclick="findSmartWallets(this)" style="background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.35rem 0.8rem;font-size:0.75rem;cursor:pointer">Find smart wallets my wallets control</button>
       <span style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-left:0.5rem">Looks for the Alchemy smart account of each wallet above and adds any that exist.</span></div>`;
 
+  // Vault shares signed with another device (vaults.mjs, vaults-page.mjs)
+  let vaultsSection = { html: "", script: "" };
+  try {
+    const { listShares } = await import("./vaults.mjs");
+    vaultsSection = (await import("./vaults-page.mjs")).renderVaultsSection(listShares());
+  } catch (e) {
+    console.error("[dashboard] vault shares:", e.message);
+    vaultsSection = { html: `<p class="hint" style="color:#f87171">Vault shares could not be listed: ${escHtml(e.message)}</p>`, script: "" };
+  }
+
   const walletRows = await (async () => {
     const { privateKeyToAccount } = await import("viem/accounts");
     const wallets = listWallets();
@@ -3164,7 +3174,9 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#fbbf24">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be the trading wallet.</p>
       ${vaultWalletRow}
       ${walletRows}
+      ${vaultsSection.html}
       ${watchedSection}
+      ${vaultsSection.script ? `<script>${vaultsSection.script}</script>` : ""}
       <button type="button" onclick="toggleAddWallet()" style="margin-top:0.5rem;background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.4rem 0.9rem;font-size:0.78rem;cursor:pointer">+ Add Wallet</button>
       <div id="addWalletForm" style="display:none;margin-top:1rem;padding:1rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;display:flex;flex-direction:column;gap:0.65rem">
         <div>
@@ -5893,6 +5905,24 @@ const server = createServer(async (req, res) => {
         }
         return json({ ok: false, error: "Not found" }, 404);
       } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
+    // ── Vault shares signed with another device (vaults.mjs) ──
+    if (url.startsWith("/api/vaults/") && (method === "GET" || method === "POST")) {
+      try {
+        const v = await import("./vaults.mjs");
+        if (url.startsWith("/api/vaults/job") && method === "GET") {
+          const job = v.getJob(new URL("http://x" + url).searchParams.get("id") ?? "");
+          return json(job ? { ok: true, job } : { ok: false, error: "No such signing request" });
+        }
+        const body = method === "POST" ? JSON.parse((await readBody()) || "{}") : {};
+        if (url === "/api/vaults/preview") return json({ ok: true, preview: await v.previewShare({ content: String(body.content ?? ""), password: String(body.password ?? "") }) });
+        if (url === "/api/vaults/add") return json({ ok: true, share: await v.addShare({ content: String(body.content ?? ""), password: String(body.password ?? ""), name: body.name }) });
+        if (url === "/api/vaults/remove") return json({ ok: true, ...v.removeShare(String(body.id)) });
+        if (url === "/api/vaults/test") return json({ ok: true, job: v.startPairingTest({ id: String(body.id), password: String(body.password ?? "") }) });
+        if (url === "/api/vaults/cancel") return json({ ok: true, job: v.cancelJob(String(body.id)) });
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }); }
     }
 
     // ── Keys out of files (key-migration.mjs) ──

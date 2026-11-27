@@ -1,0 +1,217 @@
+/**
+ * vaults.mjs — vault shares the app holds, and signing with the vault's other party.
+ *
+ * A Vultisig vault splits one key between parties. This app can hold ONE share
+ * of a vault, as a file in data/vaults. That share cannot sign alone:
+ *
+ *   Secure Vault  the other share is on another of the owner's devices. To sign,
+ *                 the app shows a QR code, the phone scans it in the Vultisig
+ *                 app and approves, and the two sign together over Vultisig's
+ *                 relay. Whatever runs on this Mac, nothing is signed without
+ *                 the phone.
+ *   Fast Vault    the other share is on VultiServer, which co-signs for whoever
+ *                 presents the share and the vault password.
+ *
+ * Nothing here stores a password. A share file that is encrypted stays
+ * encrypted on disk, and its password is asked for when it is needed.
+ *
+ * The share to import is the one from the device that will NOT be scanning:
+ * two parties with the same share cannot sign together (the same reason a
+ * Fast Vault's server share is refused).
+ *
+ * What exists so far: add a share, remove it, and a pairing test that signs a
+ * harmless message and checks the signature against the vault's address.
+ * Signing real transactions with a vault added here is not wired in yet.
+ * (The older single "Vultisig vault" in Settings, kept in data/vault.vult and
+ * able to trade unattended, is separate and unchanged.)
+ */
+
+import { mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync } from "fs";
+import { resolve } from "path";
+import { randomBytes } from "crypto";
+import { hashMessage } from "viem";
+import { DATA_DIR } from "./paths.mjs";
+import { insertVaultWallet, deleteWallet, listWalletBookRows } from "./db.mjs";
+
+export const VAULTS_DIR = resolve(DATA_DIR, "vaults");
+const shareFile = id => resolve(VAULTS_DIR, `${id}.vult`);
+const infoFile = id => resolve(VAULTS_DIR, `${id}.json`);
+const short = a => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
+
+/**
+ * Read a share file with the Vultisig SDK and say what it is. Nothing is saved.
+ * Returns { name, type, localPartyId, signers, threshold, encrypted, address }.
+ */
+export async function inspectShare({ content, password }) {
+  if (!content || !String(content).trim()) throw new Error("The file is empty.");
+  const { Vultisig, MemoryStorage, Chain } = await import("@vultisig/sdk");
+  const sdk = new Vultisig({ storage: new MemoryStorage(), onPasswordRequired: password ? async () => password : undefined });
+  await sdk.initialize();
+  let encrypted;
+  try { encrypted = sdk.isVaultEncrypted(content); } catch { throw new Error("This is not a Vultisig vault share (.vult) file."); }
+  if (encrypted && !password) { const e = new Error("This share is encrypted. Enter the password it was exported with."); e.code = "password_required"; throw e; }
+  let vault;
+  try { vault = await sdk.importVault(content, encrypted ? password : undefined); }
+  catch (e) { throw new Error(encrypted ? "The share could not be opened. Check the password." : `The share could not be read: ${String(e.message).slice(0, 120)}`); }
+  if (!vault) throw new Error("This is not a valid vault share.");
+  const d = vault.data ?? vault.coreVault ?? {};
+  const signers = [...(d.signers ?? vault.signers ?? [])];
+  return {
+    name: vault.name ?? d.name ?? "Vault",
+    type: vault.type ?? d.type ?? "secure",
+    localPartyId: d.localPartyId ?? vault.localPartyId ?? "",
+    signers,
+    threshold: Number(vault.threshold ?? 0) || null,
+    encrypted,
+    address: (await vault.address(Chain.Hyperliquid)).toLowerCase(),      // the same derivation the signer uses (vultisig-account.mjs)
+  };
+}
+
+function describe(info) {
+  const others = info.signers.filter(s => s !== info.localPartyId);
+  return {
+    ...info,
+    kind: info.type === "fast" ? "fast_vault" : "secure_vault",
+    // Who else must take part in a signature
+    other_parties: others,
+    signs_with: info.type === "fast" ? "password" : "phone",
+  };
+}
+
+/** What a share file is, before it is added. */
+export async function previewShare(input, { inspect = inspectShare } = {}) {
+  const info = describe(await inspect(input));
+  const problems = [];
+  if (/^Server-/i.test(info.localPartyId)) problems.push("This is the server's share of a Fast Vault. It cannot sign with the server, which holds the same share. Export the device share instead.");
+  const there = listWalletBookRows().find(r => r.address === info.address);
+  if (there) problems.push(`This vault's address is already in the wallet list as "${there.name}". Remove that entry first if you want to add the share.`);
+  return { ...info, problems };
+}
+
+/** Add a share. The file is kept as it was given (still encrypted if it was). No password is stored. */
+export async function addShare({ content, password, name }, { inspect = inspectShare } = {}) {
+  const p = await previewShare({ content, password }, { inspect });
+  if (p.problems.length) throw new Error(p.problems[0]);
+  const id = "vault-" + p.address.slice(2, 14);
+  mkdirSync(VAULTS_DIR, { recursive: true });
+  writeFileSync(shareFile(id), content, { encoding: "utf8", mode: 0o600 });
+  const label = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || p.name;
+  const info = { type: p.type, kind: p.kind, localPartyId: p.localPartyId, signers: p.signers, threshold: p.threshold, encrypted: p.encrypted, address: p.address, added_at: new Date().toISOString() };
+  writeFileSync(infoFile(id), JSON.stringify(info, null, 2), { encoding: "utf8", mode: 0o600 });
+  try { insertVaultWallet({ id, name: label, address: p.address, kind: p.kind }); }
+  catch (e) { try { unlinkSync(shareFile(id)); unlinkSync(infoFile(id)); } catch {} throw e; }
+  return { id, name: label, ...info };
+}
+
+/** What is known about an added share. Null if there is none under that id. */
+export function shareInfo(id) {
+  try { return { id, ...JSON.parse(readFileSync(infoFile(id), "utf8")), file_present: existsSync(shareFile(id)) }; } catch { return null; }
+}
+
+/** Every vault share in the wallet list, with what is known about each. */
+export function listShares() {
+  return listWalletBookRows().filter(r => r.is_vault).map(r => ({ id: r.id, name: r.name, address: r.address, kind: r.kind, ...(shareInfo(r.id) ?? { file_present: false }) }));
+}
+
+/** Take a share out of the app. The owner's own copy of the file, and the vault itself, are untouched. */
+export function removeShare(id) {
+  const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!row) throw new Error("No vault share with that id.");
+  deleteWallet(id);
+  for (const f of [shareFile(id), infoFile(id)]) { try { unlinkSync(f); } catch {} }
+  return { removed: id, name: row.name };
+}
+
+// ── Signing with the other party ─────────────────────────────────────────────
+
+const JOB_TIMEOUT_MS = 5 * 60_000;
+const jobs = new Map();
+
+const publicJob = j => ({
+  id: j.id, vault_id: j.vault_id, status: j.status, purpose: j.purpose,
+  qr_svg: j.status === "waiting" || j.status === "joined" ? j.qr_svg : null,      // useless once signing is over
+  joined: j.joined, required: j.required, message: j.message,
+  result: j.result, error: j.error, started_at: j.started_at,
+});
+
+export function getJob(id) {
+  const j = jobs.get(id);
+  return j ? publicJob(j) : null;
+}
+
+export function cancelJob(id) {
+  const j = jobs.get(id);
+  if (!j) return null;
+  if (!["done", "failed", "cancelled"].includes(j.status)) { j.status = "cancelled"; j.abort.abort(); }
+  return publicJob(j);
+}
+
+/**
+ * Sign one 32-byte digest with a vault share and its other party. Returns at
+ * once with a job; the page polls `getJob` for the QR code and the outcome.
+ *   starting → waiting (QR shown) → joined → done | failed | cancelled
+ * `loadAccount` and `qrSvg` are replaceable for tests.
+ */
+export function startSigning({ id, password, digest, purpose, message = null }, deps = {}) {
+  const info = shareInfo(id);
+  const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!info || !row) throw new Error("No vault share with that id.");
+  if (!info.file_present) throw new Error("The share file is missing from this computer. Remove this entry and add the share again.");
+  if (info.encrypted && !password) { const e = new Error("This share is encrypted. Enter its password."); e.code = "password_required"; throw e; }
+  for (const j of jobs.values()) {
+    if (j.vault_id === id && ["starting", "waiting", "joined"].includes(j.status)) throw new Error("A signature with this vault is already waiting. Finish or cancel it first.");
+  }
+
+  const job = {
+    id: randomBytes(8).toString("hex"), vault_id: id, purpose, message, status: "starting",
+    qr_svg: null, joined: 0, required: null, result: null, error: null,
+    started_at: new Date().toISOString(), abort: new AbortController(),
+  };
+  jobs.set(job.id, job);
+  if (jobs.size > 40) jobs.delete(jobs.keys().next().value);
+
+  const loadAccount = deps.loadAccount ?? (async o => (await import("./vultisig-account.mjs")).loadVultisigAccount(o));
+  const qrSvg = deps.qrSvg ?? (async payload => (await import("qrcode")).default.toString(payload, { type: "svg", margin: 2, errorCorrectionLevel: "L" }));
+  const timer = setTimeout(() => { if (["starting", "waiting", "joined"].includes(job.status)) { job.status = "failed"; job.error = "Nothing was approved within 5 minutes, so the request was dropped. Nothing was signed."; job.abort.abort(); } }, deps.timeoutMs ?? JOB_TIMEOUT_MS);
+  timer.unref?.();
+
+  (async () => {
+    try {
+      const account = await loadAccount({ vultPath: shareFile(id), password: password || undefined });
+      if (account.address && account.address.toLowerCase() !== row.address) throw new Error(`The share on disk belongs to ${short(account.address)}, not to this entry (${short(row.address)}).`);
+      const signature = await account.signDigest(digest, {
+        signal: job.abort.signal,
+        onQRCodeReady: async payload => {
+          try { job.qr_svg = await qrSvg(payload); if (job.status === "starting") job.status = "waiting"; }
+          catch (e) { job.error = `The QR code could not be drawn: ${e.message}`; }
+        },
+        onDeviceJoined: (_device, total, required) => { job.joined = total; job.required = required; if (job.status === "waiting" || job.status === "starting") job.status = "joined"; },
+      });
+      if (job.status === "cancelled" || job.status === "failed") return;
+      // signDigest only returns a signature that recovers to the vault's address.
+      job.result = { signature, address: row.address };
+      job.status = "done";
+    } catch (e) {
+      if (job.status === "cancelled" || job.status === "failed") return;
+      job.status = "failed";
+      job.error = String(e?.message ?? e).split("\n")[0].slice(0, 300);
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  return publicJob(job);
+}
+
+/**
+ * The pairing test: both parties sign a harmless message. It moves nothing and
+ * authorises nothing; it proves this share and the other device can sign
+ * together, and that the result is this vault's signature.
+ */
+export function startPairingTest({ id, password }, deps = {}) {
+  const message = `AgentSignal Trader pairing test. This signature moves no funds. ${new Date().toISOString()}`;
+  return startSigning({ id, password, digest: hashMessage(message), purpose: "pairing_test", message }, deps);
+}
+
+/** Tests only. */
+export function _clearJobs() { jobs.clear(); }

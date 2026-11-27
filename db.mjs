@@ -541,6 +541,11 @@ function storeKey(id, key) {
 // Everything that returns wallets for SIGNING (listWallets, getTradingWallet)
 // leaves watched rows out, so no caller is ever handed a row without a key.
 export const KEY_NONE = "none";
+// A vault share (vaults.mjs): the share is a file in data/vaults, and signing
+// needs the vault's other party (a phone, or VultiServer with the password).
+// No key of its own, so it too is left out of everything that signs with a key.
+export const KEY_VAULT = "vault";
+const NO_KEY_SQL = `('${KEY_NONE}', '${KEY_VAULT}')`;
 //   sort_order  the owner's order for the list (drag to reorder); NULL = after the ordered ones, oldest first
 for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT", "sort_order INTEGER"]) {
   try { db.exec(`ALTER TABLE wallets ADD COLUMN ${col}`); } catch {}
@@ -548,13 +553,14 @@ for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT", 
 
 /** Rows the app holds a key for, as stored, without reading the Keychain. For the move in Settings and its status. */
 export function listWalletRowsRaw() {
-  return db.prepare("SELECT * FROM wallets WHERE key != ? ORDER BY created_at ASC").all(KEY_NONE);
+  return db.prepare(`SELECT * FROM wallets WHERE key NOT IN ${NO_KEY_SQL} ORDER BY created_at ASC`).all();
 }
 
 /** Every row, watched ones included, with the key column left out. For the wallet list. */
 export function listWalletBookRows() {
   return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at,
-                            (key != ?) AS has_key FROM wallets ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC`).all(KEY_NONE);
+                            (key NOT IN ${NO_KEY_SQL}) AS has_key, (key = '${KEY_VAULT}') AS is_vault
+                     FROM wallets ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC`).all();
 }
 
 /** Save the owner's order for the wallet list: the ids, first to last. Ids not given keep their place after these. */
@@ -569,6 +575,14 @@ export function insertWatchWallet({ id, name, address, kind = "address", control
     INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address, controller)
     VALUES (?, ?, ?, 0, 1, 1, ?, 'watch', ?, ?)
   `).run(id, name, KEY_NONE, kind, String(address).toLowerCase(), controller ? String(controller).toLowerCase() : null);
+}
+
+/** A vault share the app holds. `kind` is "secure_vault" or "fast_vault". Always Manual: every signature needs the other party. */
+export function insertVaultWallet({ id, name, address, kind }) {
+  db.prepare(`
+    INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address)
+    VALUES (?, ?, ?, 0, 1, 1, ?, 'manual', ?)
+  `).run(id, name, KEY_VAULT, kind, String(address).toLowerCase());
 }
 
 /** Record what the wallet list worked out or the owner chose. Only the given fields change. */
@@ -589,7 +603,7 @@ export function markWalletKeyInKeychain(id) {
 }
 
 export function maybeCreateDefaultWallet(key) {
-  const count = db.prepare("SELECT COUNT(*) as c FROM wallets WHERE key != ?").get(KEY_NONE).c;
+  const count = db.prepare(`SELECT COUNT(*) as c FROM wallets WHERE key NOT IN ${NO_KEY_SQL}`).get().c;
   if (count === 0 && key) {
     db.prepare(`
       INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap)
@@ -626,6 +640,7 @@ export function compactDatabase() {
 export function getWallet(id) {
   const row = db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null;
   if (row?.key === KEY_NONE) return { ...row, key: null, watch_only: true };
+  if (row?.key === KEY_VAULT) return { ...row, key: null, vault: true };
   return withKey(row);
 }
 
@@ -648,6 +663,7 @@ export function updateWalletFlags(id, flags) {
 export function setTradingWallet(id) {
   const row = db.prepare("SELECT key FROM wallets WHERE id = ?").get(id);
   if (row?.key === KEY_NONE) throw new Error("A watched address has no key, so it cannot be the trading wallet.");
+  if (row?.key === KEY_VAULT) throw new Error("This vault needs its other device for every signature, so strategies cannot trade with it unattended.");
   db.prepare("UPDATE wallets SET use_for_trading = 0").run();
   db.prepare("UPDATE wallets SET use_for_trading = 1 WHERE id = ?").run(id);
 }
@@ -656,7 +672,7 @@ export function setTradingWallet(id) {
 // which key signs trades / funds Hyperliquid. When the Vultisig vault is the
 // active signer (VAULT_ACTIVE=true) all rows are cleared, so this returns null.
 export function getTradingWallet() {
-  return withKey(db.prepare("SELECT * FROM wallets WHERE use_for_trading = 1 AND key != ? LIMIT 1").get(KEY_NONE) ?? null);
+  return withKey(db.prepare(`SELECT * FROM wallets WHERE use_for_trading = 1 AND key NOT IN ${NO_KEY_SQL} LIMIT 1`).get() ?? null);
 }
 
 // Clear the trading flag on every wallet — used when the Vultisig vault becomes

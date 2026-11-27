@@ -1,0 +1,223 @@
+/**
+ * vaults-page.mjs — the "Vaults signed with another device" part of Settings → Wallets.
+ *
+ * Add a vault share, see what it is before it is added, test that it and the
+ * other device can sign together (a QR code to scan with the Vultisig app),
+ * and remove it. All of the work is in vaults.mjs; this draws it.
+ *
+ * The page script is a real function turned to text, so nothing in it needs escaping.
+ */
+
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+export const VAULTS_CSS = `
+.vs-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(255,255,255,0.045); margin-bottom: 0.45rem; }
+.vs-name { font-size: 0.84rem; font-weight: 600; color: #fafafa; }
+.vs-addr { font-family: ui-monospace, monospace; font-size: 0.72rem; color: rgba(255,255,255,0.38); margin-top: 0.1rem; }
+.vs-sub { font-size: 0.71rem; color: rgba(255,255,255,0.5); margin-top: 0.2rem; line-height: 1.45; }
+.vs-btn { background: transparent; border: 1px solid rgba(168,241,247,0.3); color: #A8F1F7; border-radius: 7px; padding: 0.32rem 0.75rem; font-size: 0.74rem; cursor: pointer; white-space: nowrap; }
+.vs-btn:hover { background: rgba(168,241,247,0.08); }
+.vs-btn.red { border-color: rgba(248,113,113,0.3); color: #f87171; }
+.vs-btn.solid { background: #A8F1F7; color: #000; border-color: #A8F1F7; font-weight: 600; }
+.vs-btn:disabled { opacity: 0.5; cursor: default; }
+.vs-shade { position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 70; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
+.vs-dialog { background: #141414; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; max-width: 560px; width: 100%; max-height: 90vh; overflow: auto; padding: 1.5rem; font-size: 0.85rem; line-height: 1.55; color: rgba(255,255,255,0.8); }
+.vs-dialog h3 { margin: 0 0 0.8rem; font-size: 1rem; color: #fff; }
+.vs-dialog p { margin: 0 0 0.7rem; }
+.vs-dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0 0 0.9rem; font-size: 0.8rem; }
+.vs-dialog dt { color: rgba(255,255,255,0.45); }
+.vs-dialog dd { margin: 0; color: #fff; word-break: break-all; }
+.vs-dialog input[type=text], .vs-dialog input[type=password] { width: 100%; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.18); border-radius: 7px; color: #fff; padding: 0.45rem 0.6rem; font-size: 0.82rem; margin-top: 0.25rem; }
+.vs-dialog label { display: block; font-size: 0.75rem; color: rgba(255,255,255,0.55); margin-bottom: 0.7rem; }
+.vs-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.1rem; }
+.vs-warn { color: #fbbf24; }
+.vs-bad { color: #f87171; }
+.vs-good { color: #4ade80; }
+.vs-qr { background: #fff; border-radius: 10px; padding: 0.6rem; width: 260px; height: 260px; margin: 0.4rem auto 0.9rem; }
+.vs-qr svg { width: 100%; height: 100%; display: block; }
+.vs-steps { margin: 0 0 0.8rem 1.1rem; padding: 0; }
+.vs-status { text-align: center; font-size: 0.82rem; margin: 0.2rem 0 0.4rem; }
+`;
+
+/** `shares` is listShares() from vaults.mjs. */
+export function renderVaultsSection(shares) {
+  const rows = shares.map(s => {
+    const others = (s.signers ?? []).filter(x => x !== s.localPartyId);
+    const what = s.kind === "fast_vault"
+      ? "Fast Vault. Signs with Vultisig's server and the vault password."
+      : `Secure Vault${s.signers?.length ? `, ${s.threshold ?? s.signers.length} of ${s.signers.length}` : ""}. Signs with ${others.length ? esc(others.join(", ")) : "its other device"}: scan a QR code in the Vultisig app.`;
+    return `<div class="vs-row">
+        <div style="flex:1;min-width:0">
+          <div class="vs-name">${esc(s.name)}</div>
+          <div class="vs-addr">${esc(s.address)}</div>
+          <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
+            ${s.file_present === false ? `<br><span class="vs-bad">The share file is missing from this computer. Remove this entry and add the share again.</span>` : ""}</div>
+        </div>
+        <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
+        <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
+      </div>`;
+  }).join("");
+
+  const html = `
+    <style>${VAULTS_CSS}</style>
+    <div id="vaultShares">
+      <p class="section-label" style="margin:1.6rem 0 0.4rem">Vaults signed with another device</p>
+      <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">Add one share of a Vultisig vault. The app cannot sign with it alone: a Secure Vault needs your phone to approve each signature, so nothing on this Mac can move its funds without you. These are always <strong style="color:#fbbf24">Manual</strong>.</p>
+      ${rows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
+      <div style="margin-top:0.6rem">
+        <input type="file" id="vsFile" accept=".vult,.bak,.dat,.txt" style="display:none" />
+        <button type="button" class="vs-btn" id="vsAdd">Add a vault share (.vult)…</button>
+        <span style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-left:0.5rem">Use the share exported from the device you will <em>not</em> be scanning with.</span>
+      </div>
+    </div>`;
+  return { html, script: `(${vaultsClient.toString()})(document.getElementById("vaultShares"));` };
+}
+
+/** Runs in the page. */
+function vaultsClient(root) {
+  if (!root) return;
+  const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+  const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const say = (msg, kind) => { if (typeof showToast === "function") showToast(msg, kind); };
+
+  let shade = null, onClose = null;
+  const close = () => { if (onClose) { const f = onClose; onClose = null; f(); } if (shade) { shade.remove(); shade = null; } };
+  const dialog = html => {
+    if (!shade) { shade = document.createElement("div"); shade.className = "vs-shade"; document.body.appendChild(shade); }
+    shade.innerHTML = '<div class="vs-dialog">' + html + "</div>";
+    shade.querySelectorAll("[data-vs-close]").forEach(b => b.addEventListener("click", close));
+    return shade.firstChild;
+  };
+  const closeBtn = label => '<button type="button" class="vs-btn" data-vs-close>' + (label || "Cancel") + "</button>";
+
+  // ── Add a share ──
+  const file = root.querySelector("#vsFile");
+  root.querySelector("#vsAdd").addEventListener("click", () => { file.value = ""; file.click(); });
+  file.addEventListener("change", () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => { file.value = ""; preview(String(reader.result || ""), "", f.name); };   // cleared, so choosing the same file again still counts
+    reader.onerror = () => say("The file could not be read", "err");
+    reader.readAsText(f);
+  });
+
+  async function preview(content, password, fileName, note) {
+    dialog("<p>Reading the share…</p>");
+    const d = await post("/api/vaults/preview", { content, password });
+    if (!d.ok && d.code === "password_required" || (!d.ok && password)) {
+      const box = dialog("<h3>This share is encrypted</h3><p>Enter the password it was exported with. It is used to read the share now and is not stored.</p>"
+        + (password ? '<p class="vs-bad">' + esc(d.error) + "</p>" : "")
+        + '<label>Password<input type="password" id="vsPw" autocomplete="off"></label>'
+        + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsPwGo">Continue</button></div>');
+      const pw = box.querySelector("#vsPw"); pw.focus();
+      const go = () => preview(content, pw.value, fileName);
+      box.querySelector("#vsPwGo").addEventListener("click", go);
+      pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+      return;
+    }
+    if (!d.ok) return dialog("<h3>That file could not be used</h3><p class=\"vs-bad\">" + esc(d.error) + '</p><div class="vs-actions">' + closeBtn("Close") + "</div>");
+    const p = d.preview;
+    const secure = p.kind === "secure_vault";
+    const box = dialog("<h3>Add this vault share?</h3>"
+      + "<dl><dt>Vault</dt><dd>" + esc(p.name) + "</dd>"
+      + "<dt>Type</dt><dd>" + (secure ? "Secure Vault" : "Fast Vault") + (p.signers.length ? ", " + (p.threshold || p.signers.length) + " of " + p.signers.length : "") + "</dd>"
+      + "<dt>Address</dt><dd>" + esc(p.address) + "</dd>"
+      + "<dt>This share</dt><dd>" + esc(p.localPartyId || "unknown") + "</dd>"
+      + "<dt>Signs with</dt><dd>" + (p.other_parties.length ? esc(p.other_parties.join(", ")) : "the vault's other party") + "</dd></dl>"
+      + (p.problems.length ? p.problems.map(x => '<p class="vs-bad">' + esc(x) + "</p>").join("") : "")
+      + (secure && !p.problems.length ? '<p class="vs-warn"><strong>Check which share this is.</strong> It must come from a device other than the phone you will scan with. If it is that phone\'s own share, the two cannot sign together and the test below will fail.</p>' : "")
+      + (!secure && !p.problems.length ? "<p>This is a Fast Vault: Vultisig's server co-signs when given the vault password. The app will ask for the password at each signature.</p>" : "")
+      + "<p>The share file is copied into this app's data folder" + (p.encrypted ? ", still encrypted" : ". <span class=\"vs-warn\">This file is not encrypted; consider exporting it again with a password.</span>") + ". On its own it cannot sign anything.</p>"
+      + '<label>Name in this app<input type="text" id="vsName" maxlength="40" value="' + esc(p.name) + '"></label>'
+      + '<div class="vs-actions">' + closeBtn() + (p.problems.length ? "" : '<button type="button" class="vs-btn solid" id="vsAddGo">Add share</button>') + "</div>");
+    const go = box.querySelector("#vsAddGo");
+    if (go) go.addEventListener("click", async () => {
+      go.disabled = true; go.textContent = "Adding…";
+      const r = await post("/api/vaults/add", { content, password, name: box.querySelector("#vsName").value });
+      if (!r.ok) { go.disabled = false; go.textContent = "Add share"; return say(r.error || "Could not add the share", "err"); }
+      say("Vault share added", "ok");
+      setTimeout(() => location.reload(), 700);
+    });
+  }
+
+  // ── Remove ──
+  root.querySelectorAll("[data-vs-remove]").forEach(btn => btn.addEventListener("click", () => {
+    const box = dialog("<h3>Remove " + esc(btn.dataset.name) + "?</h3>"
+      + "<p>This deletes the app's copy of the share. The vault, its funds and your own backup of the share are not touched. To use the vault here again you would add the share again.</p>"
+      + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn red" id="vsRemoveGo">Remove share</button></div>');
+    box.querySelector("#vsRemoveGo").addEventListener("click", async () => {
+      const r = await post("/api/vaults/remove", { id: btn.dataset.vsRemove });
+      if (!r.ok) return say(r.error || "Could not remove", "err");
+      say("Share removed", "ok");
+      setTimeout(() => location.reload(), 600);
+    });
+  }));
+
+  // ── Test signing ──
+  root.querySelectorAll("[data-vs-test]").forEach(btn => btn.addEventListener("click", () => {
+    const secure = btn.dataset.kind === "secure_vault";
+    const needsPw = !!btn.dataset.encrypted || !secure;
+    const box = dialog("<h3>Test signing with " + esc(btn.dataset.name) + "</h3>"
+      + "<p>The app and " + (secure ? "your phone" : "Vultisig's server") + " sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>"
+      + (needsPw ? '<label>' + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vsTestPw" autocomplete="off"></label>' : "")
+      + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsTestGo">Start</button></div>');
+    const start = async () => {
+      const pw = needsPw ? box.querySelector("#vsTestPw").value : "";
+      const r = await post("/api/vaults/test", { id: btn.dataset.vsTest, password: pw });
+      if (!r.ok) return say(r.error || "Could not start", "err");
+      follow(r.job, secure, btn.dataset.name);
+    };
+    box.querySelector("#vsTestGo").addEventListener("click", start);
+    const pwEl = box.querySelector("#vsTestPw");
+    if (pwEl) { pwEl.focus(); pwEl.addEventListener("keydown", e => { if (e.key === "Enter") start(); }); }
+  }));
+
+  function follow(job, secure, name) {
+    let stopped = false, shownQr = null;
+    const finished = s => s === "done" || s === "failed" || s === "cancelled";
+    onClose = () => { stopped = true; if (!finished(job.status)) post("/api/vaults/cancel", { id: job.id }); };
+    const draw = j => {
+      if (j.status === "done") {
+        dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? "your phone" : "Vultisig's server") + " signed the test message together, and the signature is this vault's:</p>"
+          + "<dl><dt>Address</dt><dd>" + esc(j.result.address) + "</dd><dt>Message</dt><dd>" + esc(j.message) + "</dd></dl>"
+          + "<p>Pairing works. Nothing was moved.</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
+        return;
+      }
+      if (j.status === "failed" || j.status === "cancelled") {
+        dialog("<h3>" + (j.status === "cancelled" ? "Cancelled" : "The test did not complete") + "</h3>"
+          + (j.error ? '<p class="vs-bad">' + esc(j.error) + "</p>" : "") + "<p>Nothing was signed.</p>"
+          + (secure && j.status === "failed" ? "<p>Common causes: the phone holds the same share that was added here; the phone was scanning a different vault; or the phone and this Mac could not both reach Vultisig's relay.</p>" : "")
+          + '<div class="vs-actions">' + closeBtn("Close") + "</div>");
+        return;
+      }
+      const waitingText = j.status === "starting" ? "Preparing…"
+        : j.status === "joined" ? "Phone joined (" + j.joined + (j.required ? " of " + j.required : "") + "). Signing…"
+        : "Waiting for your phone…";
+      if (secure && j.qr_svg) {
+        if (shownQr !== j.qr_svg) {
+          shownQr = j.qr_svg;
+          dialog("<h3>Scan with your phone</h3>"
+            + '<ol class="vs-steps"><li>Open the Vultisig app on your phone and choose <strong>' + esc(name) + "</strong>.</li><li>Tap scan and point it at this code.</li><li>Check what the phone shows, then approve.</li></ol>"
+            + '<div class="vs-qr">' + j.qr_svg + "</div>"
+            + '<p class="vs-status" id="vsStatus"></p>'
+            + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">This is a test message, not a transaction. The request is dropped if nothing is approved in 5 minutes.</p>'
+            + '<div class="vs-actions">' + closeBtn() + "</div>");
+        }
+        const st = shade && shade.querySelector("#vsStatus");
+        if (st) st.textContent = waitingText;
+      } else {
+        dialog("<h3>Signing…</h3><p class=\"vs-status\">" + esc(secure ? waitingText : "Signing with Vultisig's server…") + '</p><div class="vs-actions">' + closeBtn() + "</div>");
+      }
+    };
+    const tick = async () => {
+      if (stopped) return;
+      const r = await fetch("/api/vaults/job?id=" + encodeURIComponent(job.id)).then(x => x.json()).catch(() => null);
+      if (stopped) return;
+      if (r && r.ok && r.job) { job = r.job; draw(job); if (finished(job.status)) { onClose = null; return; } }
+      setTimeout(tick, 1000);
+    };
+    draw(job);
+    setTimeout(tick, 600);
+  }
+}

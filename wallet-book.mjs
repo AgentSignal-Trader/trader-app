@@ -34,7 +34,7 @@ import {
 } from "./db.mjs";
 
 export const KIND_LABEL = {
-  eoa: "Wallet key", hl_agent: "Hyperliquid trading-only key", fast_vault: "Vultisig Fast Vault",
+  eoa: "Wallet key", hl_agent: "Hyperliquid trading-only key", fast_vault: "Vultisig Fast Vault", secure_vault: "Vultisig Secure Vault",
   scw: "Smart contract wallet", address: "Address only", exchange: "Exchange account",
 };
 export const ROLE_LABEL = { watch: "Watch", manual: "Manual", automated: "Automated" };
@@ -57,6 +57,7 @@ export function parseAddresses(text) {
 /** The roles an entry may take. */
 export function rolesFor(entry) {
   if (!entry.can_sign) return ["watch"];
+  if (entry.is_vault) return ["manual"];                      // every signature needs the vault's other party
   if (entry.kind === "hl_agent" || entry.kind === "exchange") return ["automated"];
   return ["manual", "automated"];
 }
@@ -73,7 +74,11 @@ export function walletBook({ env = process.env } = {}) {
     const w = keyed.get(r.id);
     let { kind, role, address } = r;
     const fix = {};
-    if (r.has_key) {
+    if (r.is_vault) {
+      // A vault share (vaults.mjs): it can sign, but only with its other party, so it is always Manual.
+      if (kind !== "secure_vault" && kind !== "fast_vault") { kind = "secure_vault"; fix.kind = kind; }
+      if (role !== "manual") { role = "manual"; fix.role = role; }
+    } else if (r.has_key) {
       if (!address && w?.key) { try { address = privateKeyToAccount(w.key).address.toLowerCase(); fix.address = address; } catch {} }
       const rightKind = r.hl_account ? "hl_agent" : "eoa";
       if (kind !== rightKind) { kind = rightKind; fix.kind = kind; }
@@ -89,7 +94,10 @@ export function walletBook({ env = process.env } = {}) {
       id: r.id, name: r.name, kind, role, address: address ?? null,
       controller: r.controller ?? null,
       trades_for: r.hl_account ?? null,                       // hl_agent: the account it trades for
-      can_sign: !!r.has_key, key_missing: !!w?.key_missing,
+      can_sign: !!r.has_key || !!r.is_vault, key_missing: !!w?.key_missing,
+      is_vault: !!r.is_vault,
+      // What a signature takes: nothing (a key the app holds), the phone, or the vault password
+      signs_with: r.is_vault ? (kind === "secure_vault" ? "phone" : "password") : r.has_key ? "key" : null,
       is_trading: !!r.use_for_trading && env.VAULT_ACTIVE !== "true",
       show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
       source: "wallets",
@@ -153,6 +161,7 @@ export function setRole(id, role, { env = process.env } = {}) {
 export function chooseTradingWallet(id, { env = process.env } = {}) {
   const e = findEntry(id, env);
   if (e.source !== "wallets" || !e.can_sign) throw new Error("That entry has no key in the app, so it cannot trade.");
+  if (e.is_vault) throw new Error(`${e.name} needs its other device for every signature, so strategies cannot trade with it unattended.`);
   if (e.role !== "automated") {
     throw new Error(`${e.name} is set to Manual: strategies may not use it unattended. Set it to Automated first if that is what you want.`);
   }
@@ -199,7 +208,7 @@ export async function findSmartWallets({ links, env = process.env } = {}) {
   const known = new Set(book.filter(e => e.address).map(e => e.address));
   const added = [], failed = [];
   for (const e of book) {
-    if (!e.address || !["eoa", "address", "fast_vault"].includes(e.kind)) continue;
+    if (!e.address || !["eoa", "address", "fast_vault", "secure_vault"].includes(e.kind)) continue;
     let l;
     try { l = await links(e.address); } catch (err) { failed.push({ name: e.name, error: String(err.message).slice(0, 120) }); continue; }
     for (const sw of l?.smartWallets ?? []) {

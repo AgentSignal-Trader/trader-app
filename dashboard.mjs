@@ -1305,19 +1305,33 @@ async function portfolioPage() {
   // reads better than the account really did. Other exchanges still use the log.
   let ytdPnl = getYtdPnl();
   let ytdSource = "from this app's trade log";
-  if (hlAddress) {
-    try {
+  // Every address that may have traded: the trading wallet, the other saved
+  // wallets and the vault. (`hlAddress` above is only the one account this page
+  // displays, which is the vault whenever "show on portfolio" is on, and the
+  // vault may never have traded: reading that alone reported a flat $0.00.)
+  try {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const addresses = new Set();
+    const add = a => { if (a) addresses.add(String(a).toLowerCase()); };
+    if (PRIVATE_KEY) { try { add(privateKeyToAccount(PRIVATE_KEY).address); } catch {} }
+    for (const w of listWallets()) { try { add(privateKeyToAccount(w.key).address); } catch {} }
+    add(getEnvValue("VAULT_ADDRESS"));
+    if (addresses.size) {
       const { getRealizedPnl } = await import("./hyperliquid.mjs");
       const { getYtdPnlExcept } = await import("./db.mjs");
       const yearStart = Date.UTC(new Date().getUTCFullYear(), 0, 1);
-      const hl = await getRealizedPnl(hlAddress, yearStart);
-      if (hl.complete) {
+      const parts = await Promise.all([...addresses].map(a => getRealizedPnl(a, yearStart)));
+      const hl = parts.reduce((s, p) => ({ net: s.net + p.net, fees: s.fees + p.fees, closes: s.closes + p.closes, complete: s.complete && p.complete }),
+        { net: 0, fees: 0, closes: 0, complete: true });
+      // No closing fill found anywhere while the log has results: something was
+      // not read (wrong account, exchange unreachable). Keep the log's figure.
+      if (hl.complete && (hl.closes > 0 || ytdPnl === 0)) {
         const other = getYtdPnlExcept("hyperliquid");
         ytdPnl = hl.net + other;
-        ytdSource = `Hyperliquid from the exchange's records, after $${hl.fees.toFixed(2)} in fees${other ? "; other exchanges from this app's trade log" : ""}`;
+        ytdSource = `Hyperliquid from the exchange's records across ${addresses.size} wallet${addresses.size === 1 ? "" : "s"}, after $${hl.fees.toFixed(2)} in fees${other ? "; other exchanges from this app's trade log" : ""}`;
       }
-    } catch (e) { console.error("[dashboard] realised P&L from exchange:", e.message); }
-  }
+    }
+  } catch (e) { console.error("[dashboard] realised P&L from exchange:", e.message); }
   const startingValue = totalValue - ytdPnl;
   const ytdPct = startingValue > 0 ? (ytdPnl / startingValue) * 100 : 0;
   const ytdSign = ytdPnl >= 0 ? "+" : "−";

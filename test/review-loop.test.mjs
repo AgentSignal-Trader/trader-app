@@ -229,3 +229,40 @@ test("ten closed positions end a trial early, and another change can then be app
   assert.ok(db.getReview(first.id).applied.judged_at);
   await applyVariation(second.id, 1, deps);                         // day 4 of 30, but the trial is over
 });
+
+test("the latest review carries the change in force with its Undo, and old-format reviews say so", async () => {
+  const { strategy, deps, run } = await setup();
+  const first = await run(Date.now());
+  await applyVariation(first.id, 0, deps);
+  const second = await run(Date.now() + DAY);
+  const active = { review_id: first.id, at: db.getReview(first.id).applied.at, changes: db.getReview(first.id).applied.changes };
+
+  const page = renderReviewBody({ strategy, review: second, builderUrl: "x", isLatest: true, activeChange: active });
+  assert.match(page, /Change in force/);
+  assert.match(page, new RegExp(`onclick="undoApply\\(this, ${first.id}\\)"`));
+  assert.match(page, new RegExp(`review=${first.id}"`));
+  // On the review it was applied from, the existing card is enough
+  const origin = renderReviewBody({ strategy, review: db.getReview(first.id), builderUrl: "x", isLatest: false, activeChange: active });
+  assert.ok(!origin.includes("Change in force"));
+  assert.match(origin, /Applied from this review/);
+
+  // Undone since the review was made: no card, and changes are offered again without a new review
+  const after = renderReviewBody({ strategy, review: second, builderUrl: "x", isLatest: true, activeChange: null });
+  assert.ok(!after.includes("Change in force"));
+  assert.ok(!after.includes("is on trial ("));
+
+  assert.equal(second.facts.format, 3);
+  assert.match(renderReviewBody({ strategy, review: second, builderUrl: "x", outdated: true }), /made by an earlier version of the app/);
+  assert.ok(!renderReviewBody({ strategy, review: second, builderUrl: "x" }).includes("earlier version of the app"));
+});
+
+test("this year's logged P&L can leave one exchange out", () => {
+  const year = new Date().getFullYear();
+  const hl = makeStrategy(db, { exchange: "hyperliquid" });
+  const kr = makeStrategy(db, { exchange: "kraken" });
+  const before = db.getYtdPnlExcept("hyperliquid");
+  db.insertTrade({ strategy_id: hl.id, action: "CLOSED 1 NEAR", asset: "NEAR", size: 1, price: 3, leverage: 1, pnl: -5, result: {} });
+  db.insertTrade({ strategy_id: kr.id, action: "CLOSED 1 BTC", asset: "BTC", size: 1, price: 3, leverage: 1, pnl: 7.5, result: {} });
+  assert.equal(db.getYtdPnlExcept("hyperliquid") - before, 7.5);
+  assert.ok(String(year).length === 4);
+});

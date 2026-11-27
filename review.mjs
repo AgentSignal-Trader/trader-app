@@ -28,6 +28,12 @@ import {
 
 const DAY = 86_400_000;
 const DEFAULT_WINDOW_DAYS = 30;
+/**
+ * Raised whenever a review gains something a reader would miss on an older one
+ * (a verdict, the trial of an applied change, …). The page compares a saved
+ * review's number with this and says when it is worth running again.
+ */
+export const REVIEW_FORMAT = 3;
 const INTERVAL_MS = {
   "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
   "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000,
@@ -711,6 +717,7 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
   const facts = {
     strategy: { id: strategy.id, name: strategy.name, symbol: strategy.symbol, exchange: strategy.exchange, type: strategy.risk_mode ?? "standard",
       leverage: strategy.leverage, position_size_usd: strategy.position_size_usd, check_interval_minutes: strategy.interval_minutes },
+    format: REVIEW_FORMAT,
     window_days: windowDays, from: isoMin(fromMs), to: isoMin(now),
     positions: [], unlogged_closes: 0,
   };

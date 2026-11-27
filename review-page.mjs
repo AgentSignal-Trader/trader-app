@@ -175,7 +175,7 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false, c
  * @param {string} o.builderUrl      where this strategy's rules are edited
  * @param {boolean} o.isLatest       this is the newest review of the strategy
  */
-export function renderReviewBody({ strategy, review, history = [], reviewerOn = false, claudeFound = false, builderUrl, isLatest = true }) {
+export function renderReviewBody({ strategy, review, history = [], reviewerOn = false, claudeFound = false, builderUrl, isLatest = true, outdated = false, activeChange }) {
   const id = esc(strategy.id);
   const runBtn = `<button class="btn btn-cyan" id="runReviewBtn" onclick="runReview('${id}')">${review ? "Review again" : "Run review"}</button>`;
   const header = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem">
@@ -315,8 +315,27 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
          ${active ? `<button class="btn" style="margin-top:0.7rem;border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8)" onclick="undoApply(this, ${Number(review.id)})">Undo this change</button>` : ""}
        </div>`
     : "";
+  // The change in force, when it was applied from a different review than this one:
+  // shown here too, with its Undo, so it does not have to be hunted for.
+  // `activeChange` is the live record ({ review_id, at, changes } or null); when it
+  // is not passed, what this review recorded is used.
+  const inForce = activeChange !== undefined
+    ? activeChange
+    : (f.change ? { review_id: f.change.review_id, at: f.change.applied_at, changes: f.change.changes } : null);
+  const inForceHtml = inForce && inForce.review_id !== review.id
+    ? `<div class="card" style="border-color:rgba(168,241,247,0.4)">
+         <p class="section-label">Change in force</p>
+         <div style="font-size:0.86rem;line-height:1.5">${inForce.changes.map(esc).join("<br>")}</div>
+         <div style="font-size:0.76rem;${muted};margin-top:0.4rem">Applied ${esc(inForce.at)} UTC from <a href="/review?id=${id}&review=${Number(inForce.review_id)}" style="color:#A8F1F7">an earlier review</a>.</div>
+         <button class="btn" style="margin-top:0.7rem;border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8)" onclick="undoApply(this, ${Number(inForce.review_id)})">Undo this change</button>
+       </div>`
+    : "";
+  const outdatedHtml = outdated
+    ? `<div style="font-size:0.82rem;line-height:1.5;color:#fbbf24;margin-bottom:1rem">This review was made by an earlier version of the app and is missing parts the current one shows. Press <b>${isLatest ? "Review again" : "Review again"}</b> for an up-to-date one.</div>`
+    : "";
   // One change at a time: while an applied change is on trial nothing else is offered.
-  const onTrial = !!f.change?.contract?.open;
+  // (If it has been undone since this review was made, the trial is over.)
+  const onTrial = !!f.change?.contract?.open && (activeChange === undefined || !!activeChange);
   const canApply = !!owner?.yours && isLatest && !active && !onTrial;
   const canWatch = isLatest && !f.watch && !(review.watching && !review.watching.ended_at) && !onTrial;
   const waitNote = onTrial && isLatest
@@ -361,7 +380,9 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
   return `<div class="container">${header}
     <div style="font-size:0.78rem;${muted};margin-bottom:0.5rem">Reviewed ${esc(review.created_at)} UTC · the last ${esc(review.window_days)} days · ${esc(TRIGGER[review.trigger] ?? review.trigger)}</div>
     ${ownerLine}
+    ${outdatedHtml}
     ${appliedHtml}
+    ${inForceHtml}
     ${watchHtml}
     ${summary}
     <div style="margin-bottom:1.5rem">${findingsHtml(review.findings)}</div>

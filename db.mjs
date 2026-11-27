@@ -317,6 +317,21 @@ export function logFetch({ strategy_id, network, cost_usd = 0.01 }) {
   `).run(strategy_id, network ?? null, cost_usd);
 }
 
+/**
+ * This year's logged P&L for strategies on every exchange except one. Used with
+ * the excluded exchange's own figures (see getRealizedPnl in hyperliquid.mjs),
+ * which are more complete than the log.
+ */
+export function getYtdPnlExcept(exchange) {
+  const year = new Date().getFullYear().toString();
+  const row = db.prepare(`
+    SELECT COALESCE(SUM(t.pnl), 0) AS total FROM trades t
+    JOIN strategies s ON s.id = t.strategy_id
+    WHERE t.pnl IS NOT NULL AND t.date LIKE ? AND s.exchange != ?
+  `).get(`${year}-%`, exchange);
+  return row?.total ?? 0;
+}
+
 export function getYtdPnl() {
   const year = new Date().getFullYear().toString();
   const row = db.prepare(

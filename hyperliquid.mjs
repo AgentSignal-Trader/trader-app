@@ -330,6 +330,31 @@ export async function getUserFills(address, sinceMs) {
 }
 
 /**
+ * Realised profit and loss since `sinceMs`, from the exchange's own fills, with
+ * fees. This is the account's real result: the app's trade log does not record a
+ * close made by a stop order on the exchange, and it does not record fees.
+ * Returns { pnl, fees, net, closes, complete }. `complete` is false if there were
+ * more fills than could be read.
+ */
+export async function getRealizedPnl(address, sinceMs) {
+  const info = new InfoClient({ transport });
+  let pnl = 0, fees = 0, closes = 0, start = sinceMs, complete = false;
+  for (let page = 0; page < 10; page++) {
+    const fills = await info.userFillsByTime({ user: address, startTime: start });
+    const list = Array.isArray(fills) ? fills : [];
+    for (const f of list) {
+      const p = parseFloat(f.closedPnl ?? "0");
+      pnl += p;
+      fees += parseFloat(f.fee ?? "0");
+      if (p !== 0) closes++;
+    }
+    if (list.length < 2000) { complete = true; break; }     // the exchange returns at most 2000 per call
+    start = Math.max(...list.map(f => Number(f.time))) + 1;
+  }
+  return { pnl, fees, net: pnl - fees, closes, complete };
+}
+
+/**
  * Fetch fills where the given address was liquidated (not where they liquidated others).
  * @param {string} address  0x-prefixed wallet address
  * @param {number} sinceMs  epoch ms — only fills after this time

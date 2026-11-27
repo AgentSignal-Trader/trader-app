@@ -23,8 +23,12 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Vultisig, MemoryStorage } from "@vultisig/sdk";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-export const VAULT_PATH = resolve(__dirname, "data/vault.vult");
+import { DATA_DIR } from "./paths.mjs";
+
+// In the trader's data folder. Worked out from this file's own location it was,
+// inside the desktop app, a path in the app bundle: a vault created or imported
+// from the app would have been written there and deleted by the next rebuild.
+export const VAULT_PATH = resolve(DATA_DIR, "vault.vult");
 
 // Singleton SDK + the in-flight (pending) vault state between create and verify.
 let _sdk = null;

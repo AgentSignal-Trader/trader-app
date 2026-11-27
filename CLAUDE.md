@@ -205,5 +205,11 @@ Rules for this feature (do not regress):
 - Apply is refused when: the app is not connected to the owning account (`owner.yours` from the site), the rules on the site changed since the review, a newer review exists, or a change from that review is already applied.
 - Each strategy shows which agentsignal.app account owns it (`facts.owner`, a short wallet address or masked email from `GET /api/strategy/[id]`).
 - The variation table leads with the site's **verdict** (fixed rules, at most one row named "Held up best", pinned under the current rules; rows that lost in two or more periods are greyed). Figures have leverage taken out so rows compare. The user asked for this because eleven à la carte rows were impossible to choose between. A pinned row's Apply button still carries its original index in the saved review. Reviews saved before the site sent a verdict render the old way.
+- **The learning loop (2026-11-27).** The user's aim is a better system, not protecting large money, so the learning side was built before loss limits:
+  - *Contract.* An applied change is judged after 10 closed positions or 30 days (`CONTRACT`), fixed at apply time. Until then the review reports progress and offers no other change (`refusal()`; one change at a time). Undo ends the trial.
+  - *Fair comparison.* `changeFacts()` asks the site to simulate the rules that were replaced and the rules that replaced them over the same days since the switch (`POST /api/scalper/check { compare }`). Those days did not exist when the change was chosen.
+  - *Watch.* `watchVariation()` follows a variation on live prices without applying it; each review simulates it next to the trading rules from the day the watch began. It is void if the rules are changed some other way. It can be applied later from its own record (`index: "watch"`).
+  - *Held-back period.* The site's verdict chooses on the first two periods and only checks on the third (`failed_check` when the chosen row loses there).
+  - Not built: loss limits / auto-pause, a scorecard across changes, live paper fills (the watch is a simulation on closes).
 - New top-level modules must be added to `scripts/stage-app.mjs` or they are missing from the built app; `test/stage.test.mjs` checks this.
 - Reviews read fills only from Hyperliquid so far (`exchange.getFills`). Other exchanges get a review without positions.

@@ -4979,7 +4979,8 @@ const server = createServer(async (req, res) => {
       try {
         const q = new URL("http://x" + url).searchParams;
         const { previewApply } = await import("./review-apply.mjs");
-        return json({ ok: true, preview: await previewApply(Number(q.get("review")), Number(q.get("row"))) });
+        const row = q.get("row") === "watch" ? "watch" : Number(q.get("row"));
+        return json({ ok: true, preview: await previewApply(Number(q.get("review")), row) });
       } catch (e) {
         return json({ ok: false, error: e.message });
       }
@@ -4989,7 +4990,28 @@ const server = createServer(async (req, res) => {
       try {
         const { review_id, index } = JSON.parse(await readBody());
         const { applyVariation } = await import("./review-apply.mjs");
-        return json({ ok: true, applied: await applyVariation(Number(review_id), Number(index)) });
+        return json({ ok: true, applied: await applyVariation(Number(review_id), index === "watch" ? "watch" : Number(index)) });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
+
+    // Watching changes nothing: it only marks a variation to be followed on live prices.
+    if (url === "/api/review/watch" && method === "POST") {
+      try {
+        const { review_id, index } = JSON.parse(await readBody());
+        const { watchVariation } = await import("./review-apply.mjs");
+        return json({ ok: true, watching: watchVariation(Number(review_id), Number(index)) });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
+
+    if (url === "/api/review/stop-watching" && method === "POST") {
+      try {
+        const { review_id } = JSON.parse(await readBody());
+        const { stopWatching } = await import("./review-apply.mjs");
+        return json({ ok: true, watching: stopWatching(Number(review_id)) });
       } catch (e) {
         return json({ ok: false, error: e.message });
       }

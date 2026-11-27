@@ -94,9 +94,9 @@ function uptimeHtml(up) {
   </div>`;
 }
 
-const VERDICT_COLOR = { one_held_up: "#A8F1F7", all_lost: "#f87171", nothing_better: "#4ade80", no_clear: "rgba(255,255,255,0.35)", no_variations: "rgba(255,255,255,0.35)" };
+const VERDICT_COLOR = { failed_check: "#fbbf24", one_held_up: "#A8F1F7", all_lost: "#f87171", nothing_better: "#4ade80", no_clear: "rgba(255,255,255,0.35)", no_variations: "rgba(255,255,255,0.35)" };
 
-function variationsHtml(site, builderUrl, { reviewId = null, canApply = false } = {}) {
+function variationsHtml(site, builderUrl, { reviewId = null, canApply = false, canWatch = false, waitNote = "" } = {}) {
   const v = site?.variations;
   if (!v) return "";
   const verdict = v.verdict ?? null;
@@ -107,10 +107,14 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false } 
   const periodsOf = x => (neutral ? x.price_period_pct : x.period_returns_pct) ?? [];
 
   const hasPatch = x => x.patch && (Object.keys(x.patch.rules ?? {}).length || Object.keys(x.patch.risk ?? {}).length);
-  const applyCell = (x, i) => (canApply && hasPatch(x)
-    ? `<td><button class="btn btn-cyan" style="font-size:0.72rem;padding:0.2rem 0.6rem;white-space:nowrap" onclick="openApply(${Number(reviewId)}, ${i})">Apply…</button></td>`
+  const small = "font-size:0.72rem;padding:0.2rem 0.6rem;white-space:nowrap";
+  const applyCell = (x, i) => (hasPatch(x) && (canApply || canWatch)
+    ? `<td style="white-space:nowrap">${canWatch ? `<button class="btn" style="${small};border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8)" title="Follow this change on live prices without switching to it" onclick="watchRow(this, ${Number(reviewId)}, ${i})">Watch</button> ` : ""}${canApply ? `<button class="btn btn-cyan" style="${small}" onclick="openApply(${Number(reviewId)}, ${i})">Apply…</button>` : ""}</td>`
     : "<td></td>");
-  const head = v.periods.map(p => `<th title="${esc(p.from)} to ${esc(p.to)}">${esc(String(p.from).slice(0, 7))}</th>`).join("");
+  // The last period is held back: it does not choose a row, it only checks the one chosen.
+  const checked = !!verdict?.check_period;
+  const head = v.periods.map((p, i) => `<th title="${esc(p.from)} to ${esc(p.to)}${checked && i === 2 ? " — held back: not used to choose, only to check" : ""}">${esc(String(p.from).slice(0, 7))}${checked && i === 2 ? `<br><span style="font-weight:400;${muted}">check</span>` : ""}</th>`).join("");
+  const failed = verdict?.kind === "failed_check";
 
   // Each row keeps its own index: Apply refers to the row by its place in the saved review.
   const indexed = v.rows.map((x, i) => ({ x, i }));
@@ -125,7 +129,7 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false } 
       !current && neutral && x.leverage != null && x.leverage !== v.current.leverage ? `leverage ${esc(x.leverage)}x (was ${esc(v.current.leverage)}x)` : null,
     ].filter(Boolean);
     return `<tr style="${current ? "background:rgba(255,255,255,0.03);" : isBest ? "background:rgba(168,241,247,0.06);" : ""}${dim ? "opacity:0.5;" : ""}">
-      <td style="min-width:14rem">${isBest ? `<span style="color:#A8F1F7;font-weight:600">Held up best</span><br>` : ""}${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${notes.length ? `<br><span style="${muted}">${notes.join(" · ")}</span>` : ""}</td>
+      <td style="min-width:14rem">${isBest ? (failed ? `<span style="color:#fbbf24;font-weight:600">Chosen, then failed the check</span><br>` : `<span style="color:#A8F1F7;font-weight:600">Held up best</span><br>`) : ""}${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${notes.length ? `<br><span style="${muted}">${notes.join(" · ")}</span>` : ""}</td>
       <td>${esc(x.trades)}</td><td>${esc(x.win_rate)}%</td>
       <td style="${tone(total(x))}">${signed(total(x))}</td>
       <td style="${muted}">−${esc(fall(x))}%</td>
@@ -153,6 +157,8 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false } 
       <tbody>${row(v.current, { current: true })}${ordered.map(r => row(r.x, { i: r.i, isBest: r === best })).join("")}</tbody>
     </table></div>
     <ul style="margin:0.8rem 0 0 1.1rem;padding:0;font-size:0.74rem;line-height:1.5;${muted}">${(v.caveats ?? []).map(c => `<li>${esc(c)}</li>`).join("")}</ul>
+    ${waitNote ? `<div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5;color:#fbbf24">${esc(waitNote)}</div>` : ""}
+    ${canWatch ? `<div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5"><b>Watch</b> changes nothing. From now on each review simulates that change next to your current rules on prices that did not exist when it was chosen, which is a fairer test than any backtest. After ${10} simulated trades or ${30} days the review says which did better.</div>` : ""}
     <div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5">${canApply
       ? `<b>Apply…</b> shows exactly what would change and asks you to confirm. It updates the strategy on agentsignal.app and the matching settings in this app, and it can be undone from this page. It never places or closes a trade by itself, but a changed sell rule is checked against an open position at the next run.`
       : `To change the rules by hand, <a href="${esc(builderUrl)}" target="_blank" rel="noreferrer" style="color:#A8F1F7">open this strategy in the builder on agentsignal.app ↗</a>.`}</div>
@@ -235,6 +241,26 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
         if (p.can_apply) { pendingApply = { review_id: reviewId, index }; document.getElementById('applyConfirm').style.display = 'inline-flex'; }
       } catch (e) { body.innerHTML = '<span style="color:#f87171">' + escT(e.message) + '</span>'; }
     }
+    async function watchRow(btn, reviewId, index) {
+      btn.disabled = true; btn.textContent = 'Starting…';
+      try {
+        const r = await fetch('/api/review/watch', { method: 'POST', body: JSON.stringify({ review_id: reviewId, index }) });
+        const d = await r.json();
+        if (d.ok) { location.reload(); return; }
+        showReviewError(d.error);
+      } catch (e) { showReviewError(e.message); }
+      btn.disabled = false; btn.textContent = 'Watch';
+    }
+    async function stopWatch(btn, reviewId) {
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/review/stop-watching', { method: 'POST', body: JSON.stringify({ review_id: reviewId }) });
+        const d = await r.json();
+        if (d.ok) { location.reload(); return; }
+        showReviewError(d.error);
+      } catch (e) { showReviewError(e.message); }
+      btn.disabled = false;
+    }
     function closeApply() { document.getElementById('applyModal').style.display = 'none'; pendingApply = null; }
     async function confirmApply(btn) {
       if (!pendingApply) return;
@@ -289,7 +315,28 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
          ${active ? `<button class="btn" style="margin-top:0.7rem;border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8)" onclick="undoApply(this, ${Number(review.id)})">Undo this change</button>` : ""}
        </div>`
     : "";
-  const canApply = !!owner?.yours && isLatest && !active;
+  // One change at a time: while an applied change is on trial nothing else is offered.
+  const onTrial = !!f.change?.contract?.open;
+  const canApply = !!owner?.yours && isLatest && !active && !onTrial;
+  const canWatch = isLatest && !f.watch && !(review.watching && !review.watching.ended_at) && !onTrial;
+  const waitNote = onTrial && isLatest
+    ? `A change applied on ${f.change.applied_at} UTC is on trial (${f.change.contract.trades_so_far} of ${f.change.contract.trades} closed positions, ${f.change.contract.days_so_far} of ${f.change.contract.days} days). Nothing else is offered until it has been judged, or you undo it.`
+    : "";
+  // The change being watched, wherever it was started: shown with its own Apply and Stop.
+  const w = review.watching && !review.watching.ended_at
+    ? { review_id: review.id, since: review.watching.at, changes: review.watching.changes }
+    : f.watch ? { review_id: f.watch.review_id, since: f.watch.since, changes: f.watch.changes } : null;
+  const watchHtml = w
+    ? `<div class="card" style="border-color:rgba(255,255,255,0.25)">
+         <p class="section-label">Watching, not applied</p>
+         <div style="font-size:0.86rem;line-height:1.5">${w.changes.map(esc).join("<br>")}</div>
+         <div style="font-size:0.76rem;${muted};margin-top:0.4rem">Since ${esc(w.since)} UTC. Each review compares it with your current rules on prices since then.</div>
+         <div style="margin-top:0.7rem;display:flex;gap:0.5rem">
+           ${owner?.yours && !onTrial ? `<button class="btn btn-cyan" onclick="openApply(${Number(w.review_id)}, 'watch')">Apply it…</button>` : ""}
+           <button class="btn" style="border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8)" onclick="stopWatch(this, ${Number(w.review_id)})">Stop watching</button>
+         </div>
+       </div>`
+    : "";
   const summary = review.summary
     ? `<div class="card" style="border-left:2px solid #A8F1F7;border-radius:0 12px 12px 0">
          <p class="section-label">Summary, written by your Claude Code from the figures below</p>
@@ -315,12 +362,13 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
     <div style="font-size:0.78rem;${muted};margin-bottom:0.5rem">Reviewed ${esc(review.created_at)} UTC · the last ${esc(review.window_days)} days · ${esc(TRIGGER[review.trigger] ?? review.trigger)}</div>
     ${ownerLine}
     ${appliedHtml}
+    ${watchHtml}
     ${summary}
     <div style="margin-bottom:1.5rem">${findingsHtml(review.findings)}</div>
     ${positionsHtml(f.positions)}
     ${rulesHtml(f)}
     ${uptimeHtml(f.uptime)}
-    ${variationsHtml(f.site, builderUrl, { reviewId: review.id, canApply })}
+    ${variationsHtml(f.site, builderUrl, { reviewId: review.id, canApply, canWatch, waitNote })}
     ${historyHtml}
   </div>
   <div id="applyModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:50;align-items:center;justify-content:center;padding:1.5rem">

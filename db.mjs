@@ -757,13 +757,33 @@ db.exec(`
 // A variation applied from this review: what changed, and what it replaced (for undo).
 try { db.exec("ALTER TABLE strategy_reviews ADD COLUMN applied TEXT"); } catch {}
 
+// A variation being watched from this review: tracked against live prices without being applied.
+try { db.exec("ALTER TABLE strategy_reviews ADD COLUMN watching TEXT"); } catch {}
+
 const parseReview = r => r && ({
   ...r,
   facts:    JSON.parse(r.facts),
   findings: JSON.parse(r.findings),
   snapshot: r.snapshot ? JSON.parse(r.snapshot) : null,
   applied:  r.applied ? JSON.parse(r.applied) : null,
+  watching: r.watching ? JSON.parse(r.watching) : null,
 });
+
+export function setReviewWatching(id, watching) {
+  db.prepare("UPDATE strategy_reviews SET watching = ? WHERE id = ?").run(watching ? JSON.stringify(watching) : null, id);
+}
+
+/** The review holding the strategy's most recent applied change that has not been undone, or null. */
+export function getActiveChange(strategy_id) {
+  const r = parseReview(db.prepare("SELECT * FROM strategy_reviews WHERE strategy_id = ? AND applied IS NOT NULL ORDER BY id DESC LIMIT 1").get(strategy_id));
+  return r && !r.applied.undone_at ? r : null;
+}
+
+/** The review holding the change the strategy is watching now, or null. */
+export function getActiveWatch(strategy_id) {
+  const r = parseReview(db.prepare("SELECT * FROM strategy_reviews WHERE strategy_id = ? AND watching IS NOT NULL ORDER BY id DESC LIMIT 1").get(strategy_id));
+  return r && !r.watching.ended_at ? r : null;
+}
 
 export function setReviewApplied(id, applied) {
   db.prepare("UPDATE strategy_reviews SET applied = ? WHERE id = ?").run(applied ? JSON.stringify(applied) : null, id);

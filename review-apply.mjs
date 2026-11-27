@@ -17,7 +17,10 @@
  * next position: an open position keeps the stop order already on the exchange.
  */
 
-import { getStrategy, getReview, getLatestReview, upsertStrategy, setReviewApplied, getTradingWallet } from "./db.mjs";
+import {
+  getStrategy, getReview, getLatestReview, upsertStrategy, setReviewApplied, getTradingWallet,
+  setReviewWatching, getActiveChange, getActiveWatch,
+} from "./db.mjs";
 import { toSiteStrategy, replayRule, patchOf, sameData } from "./review.mjs";
 
 export { patchOf };
@@ -28,6 +31,22 @@ const APP_KEYS = ["leverage", "sl_pct", "tp_pct", "trail_pct"];
 const RISK_LABEL = { leverage: "Leverage", sl_pct: "Stop-loss %", tp_pct: "Take-profit %", trail_pct: "Take-profit trail %" };
 
 const same = sameData;
+const DAY = 86_400_000;
+const utcMs = text => Date.parse(String(text).replace(" ", "T") + "Z");
+
+/**
+ * How long a change is given before it is judged, and before another is offered.
+ * Fixed when the change is made, so the goalposts cannot move afterwards.
+ */
+export const CONTRACT = { trades: 10, days: 30 };
+
+/** Pure. Where a change stands against its contract. */
+export function contractStatus(contract, { trades = 0, startedMs, now = Date.now() }) {
+  const c = contract ?? CONTRACT;
+  const days = Math.max(0, Math.floor((now - startedMs) / DAY));
+  const due = trades >= c.trades || days >= c.days;
+  return { ...c, trades_so_far: trades, days_so_far: days, due, open: !due };
+}
 const hasConds = r => Array.isArray(r?.conditions) && r.conditions.length > 0;
 const nowText = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
@@ -138,12 +157,38 @@ function setAppSettings(strategy, values) {
 function loadRow(reviewId, index) {
   const review = getReview(Number(reviewId));
   if (!review) throw new Error("Review not found");
-  const row = review.facts?.site?.variations?.rows?.[Number(index)];
-  if (!row) throw new Error("That variation is not part of this review");
+  // "watch" = the change this review started watching, applied later from its own record
+  const fromWatch = index === "watch";
+  const row = fromWatch
+    ? (review.watching && !review.watching.ended_at ? { ...review.watching, small_sample: false, trades: null } : null)
+    : review.facts?.site?.variations?.rows?.[Number(index)];
+  if (!row) throw new Error(fromWatch ? "This review is not watching a change" : "That variation is not part of this review");
   if (patchIsEmpty(row.patch)) throw new Error("That variation changes nothing that can be applied");
   const strategy = getStrategy(review.strategy_id);
   if (!strategy) throw new Error("Strategy not found");
-  return { review, row, strategy };
+  return { review, row, strategy, fromWatch };
+}
+
+/** Why a change may not be applied right now, or null. Shared by the preview and the apply. */
+function refusal({ review, strategy, fromWatch, site, def }) {
+  const active = getActiveChange(strategy.id);
+  if (active) {
+    const st = contractStatus(active.applied.contract, { startedMs: utcMs(active.applied.at) });
+    // Trades are not counted here; time alone can end the wait, and a review reports the trade count.
+    if (st.open && !active.applied.judged_at) {
+      return `A change applied on ${active.applied.at} UTC is still on trial (${st.days_so_far} of ${st.days} days). Undo it first, or wait for it to be judged, before changing the rules again.`;
+    }
+  }
+  if (!fromWatch && getLatestReview(strategy.id)?.id !== review.id) return "A newer review exists. Apply from the latest one.";
+  if (review.applied && !review.applied.undone_at) return "A change from this review is already applied. Undo it first, or run a new review.";
+  if (review.snapshot?.rules && !same(review.snapshot.rules, tradedRules(site))) {
+    return fromWatch
+      ? "The rules on agentsignal.app have changed since you started watching this, so the comparison no longer applies. Stop watching and run a new review."
+      : "The rules on agentsignal.app have changed since this review. Run a new review first.";
+  }
+  if (!def.owner) return "agentsignal.app did not say which account owns this strategy, so this app cannot confirm it may change it. Try again later.";
+  if (!def.owner.yours) return `This strategy belongs to ${def.owner.label}, which is not the account this app is connected to. Sign in to that account on agentsignal.app to change it, or put that account's API key in Settings.`;
+  return null;
 }
 
 /** Is the sell rule true right now for the position that is open? null = cannot tell. */
@@ -180,18 +225,12 @@ async function sellRuleNow(strategy, exitRules, deps) {
  * { label, changes, site: [...], app: [...], owner, can_apply, blocked?, position, effects: [...] }
  */
 export async function previewApply(reviewId, index, deps = {}) {
-  const { review, row, strategy } = loadRow(reviewId, index);
+  const { review, row, strategy, fromWatch } = loadRow(reviewId, index);
   const def = await fetchOwned(strategy.id, deps);
   const site = toSiteStrategy(def);
   const owner = def.owner ?? { kind: "none", label: "unknown", yours: false };
   const patch = row.patch;
-
-  let blocked = null;
-  if (getLatestReview(strategy.id)?.id !== review.id) blocked = "A newer review exists. Apply from the latest one.";
-  else if (review.applied && !review.applied.undone_at) blocked = "A change from this review is already applied. Undo it first, or run a new review.";
-  else if (review.snapshot?.rules && !same(review.snapshot.rules, tradedRules(site))) blocked = "The rules on agentsignal.app have changed since this review. Run a new review first.";
-  else if (!def.owner) blocked = "agentsignal.app did not say which account owns this strategy, so this app cannot confirm it may change it. Try again later.";
-  else if (!owner.yours) blocked = `This strategy belongs to ${owner.label}, which is not the account this app is connected to. Sign in to that account on agentsignal.app to change it, or put that account's API key in Settings.`;
+  const blocked = refusal({ review, strategy, fromWatch, site, def });
 
   const siteChanges = [
     ...Object.keys(patch.rules ?? {}).map(k => ({ what: { long_entry: "Buy rule", long_exit: "Sell rule", short_entry: "Short entry rule", short_exit: "Short exit rule", entry: "Buy rule", exit: "Sell rule" }[k] })),
@@ -217,10 +256,11 @@ export async function previewApply(reviewId, index, deps = {}) {
     effects.push({ level: "caution", text: "The position could not be read from the exchange, so the effect on an open position is not shown." });
   }
   if (row.small_sample) effects.push({ level: "caution", text: `This variation is based on ${row.trades} simulated trades, which is weak evidence.` });
-  effects.push({ level: "note", text: "The test behind this was a simulation on past prices. It does not predict what happens next. You can undo this change from this page." });
+  effects.push({ level: "note", text: `This change will be judged after ${CONTRACT.trades} closed positions or ${CONTRACT.days} days, whichever comes first. Until then the review reports how it is doing and offers no other change. You can undo it at any time.` });
+  effects.push({ level: "note", text: "The test behind this was a simulation on past prices. It does not predict what happens next." });
 
   return {
-    review_id: review.id, index: Number(index), strategy: strategy.name,
+    review_id: review.id, index: fromWatch ? "watch" : Number(index), strategy: strategy.name,
     label: row.label, changes: row.changes,
     site: siteChanges, app: appChanges,
     owner, can_apply: !blocked, blocked, position, effects,
@@ -231,16 +271,11 @@ export async function previewApply(reviewId, index, deps = {}) {
 
 /** Apply one variation. Throws with a readable message if it must not be applied. */
 export async function applyVariation(reviewId, index, deps = {}) {
-  const { review, row, strategy } = loadRow(reviewId, index);
-  if (getLatestReview(strategy.id)?.id !== review.id) throw new Error("A newer review exists. Apply from the latest one.");
-  if (review.applied && !review.applied.undone_at) throw new Error("A change from this review is already applied. Undo it first, or run a new review.");
-
+  const { review, row, strategy, fromWatch } = loadRow(reviewId, index);
   const def = await fetchOwned(strategy.id, deps);
   const site = toSiteStrategy(def);
-  if (!def.owner?.yours) throw new Error(`This strategy belongs to ${def.owner?.label ?? "another account"}, which is not the account this app is connected to.`);
-  if (review.snapshot?.rules && !same(review.snapshot.rules, tradedRules(site))) {
-    throw new Error("The rules on agentsignal.app have changed since this review. Run a new review first.");
-  }
+  const no = refusal({ review, strategy, fromWatch, site, def });
+  if (no) throw new Error(no);
 
   const patch = row.patch;
   const next = applyPatch(site, patch);
@@ -253,12 +288,16 @@ export async function applyVariation(reviewId, index, deps = {}) {
   setAppSettings(strategy, patch.risk ?? {});
 
   const applied = {
-    at: nowText(), index: Number(index), label: row.label, changes: row.changes,
+    at: nowText(), index: fromWatch ? "watch" : Number(index), label: row.label, changes: row.changes,
     before,
     after: { site: { rules: rulesOf(next) } },
+    contract: { ...CONTRACT },
     undone_at: null,
   };
   setReviewApplied(review.id, applied);
+  // The rules have changed, so anything being watched was measured against rules that are gone.
+  const watch = getActiveWatch(strategy.id);
+  if (watch) setReviewWatching(watch.id, { ...watch.watching, ended_at: nowText(), ended_because: fromWatch && watch.id === review.id ? "applied" : "rules changed" });
   return applied;
 }
 
@@ -287,3 +326,110 @@ export async function undoApply(reviewId, deps = {}) {
   setReviewApplied(review.id, done);
   return done;
 }
+
+
+// ── Watching a change instead of applying it ─────────────────────────────────
+
+/**
+ * Start watching one variation: nothing changes, but from now on each review
+ * simulates it next to the rules that are trading, on prices that did not exist
+ * when it was chosen. That is the fair test a backtest cannot give.
+ */
+export function watchVariation(reviewId, index) {
+  const { review, row, strategy } = loadRow(reviewId, index);
+  if (getLatestReview(strategy.id)?.id !== review.id) throw new Error("A newer review exists. Watch from the latest one.");
+  const current = getActiveWatch(strategy.id);
+  if (current) throw new Error(`This strategy is already watching a change since ${current.watching.at} UTC. Stop watching that one first.`);
+  const watching = { at: nowText(), index: Number(index), label: row.label, changes: row.changes, patch: row.patch, contract: { ...CONTRACT }, ended_at: null };
+  setReviewWatching(review.id, watching);
+  return watching;
+}
+
+export function stopWatching(reviewId) {
+  const review = getReview(Number(reviewId));
+  if (!review?.watching || review.watching.ended_at) throw new Error("This review is not watching a change");
+  const done = { ...review.watching, ended_at: nowText(), ended_because: "stopped" };
+  setReviewWatching(review.id, done);
+  return done;
+}
+
+// ── How a change is doing (read by review.mjs) ───────────────────────────────
+
+async function siteCompare(entries, fromDay, deps = {}) {
+  if (deps.siteCompare) return deps.siteCompare(entries, fromDay);
+  const res = await fetch(`${await siteUrl()}/api/scalper/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ compare: { from: fromDay, strategies: entries } }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.compare) throw new Error(data.error ?? `agentsignal.app answered ${res.status}`);
+  return data.compare;
+}
+const day = text => String(text).slice(0, 10);
+const rowOf = (cmp, id) => cmp?.rows?.find(r => r.id === id) ?? null;
+
+/**
+ * The applied change still in force, against its contract, with the fair
+ * comparison: the rules that were replaced and the rules that replaced them,
+ * simulated over the same days since the switch. Returns null when there is none.
+ * `asTraded` is the strategy as it trades now (site rules with this app's settings).
+ */
+export async function changeFacts(strategy, asTraded, positions, now, deps = {}) {
+  const review = getActiveChange(strategy.id);
+  if (!review) return null;
+  const a = review.applied;
+  const startedMs = utcMs(a.at);
+  const closed = (positions ?? []).filter(p => p.close_ms != null && p.close_ms >= startedMs && (p.open_ms == null || p.open_ms >= startedMs));
+  const status = contractStatus(a.contract, { trades: closed.length, startedMs, now });
+  // Enough trades can end the trial before its days are up. Record that, so the
+  // apply check (which only knows the date) agrees with what the review reports.
+  if (status.due && !a.judged_at) setReviewApplied(review.id, { ...a, judged_at: nowText() });
+  const out = {
+    review_id: review.id, applied_at: a.at, label: a.label, changes: a.changes,
+    contract: status,
+    real: { closed: closed.length, won: closed.filter(p => (p.pnl ?? 0) > 0).length, pnl_usd: Math.round(closed.reduce((s, p) => s + (p.pnl ?? 0), 0) * 100) / 100 },
+    comparison: null,
+  };
+  if (asTraded) {
+    // The rules as they were: what was replaced on the site, with this app's old settings over them.
+    const before = { ...asTraded, risk: { ...(asTraded.risk ?? {}), ...(a.before?.site?.risk ?? {}) } };
+    for (const [k, v] of Object.entries(a.before?.site?.rules ?? {})) { if (v) before[k] = v; else delete before[k]; }
+    for (const [k, v] of Object.entries(a.before?.app ?? {})) if (v != null) before.risk[k] = v;
+    try {
+      const cmp = await siteCompare([{ id: "after", strategy: asTraded }, { id: "before", strategy: before }], day(a.at), deps);
+      out.comparison = { from: cmp.from, to: cmp.to, after: rowOf(cmp, "after"), before: rowOf(cmp, "before") };
+    } catch (e) { out.comparison_error = e.message; }
+  }
+  return out;
+}
+
+/**
+ * The change being watched, simulated next to the rules that are trading, over
+ * the days since the watch began. Returns null when nothing is being watched.
+ */
+export async function watchFacts(strategy, asTraded, tradedRulesNow, now, deps = {}) {
+  const review = getActiveWatch(strategy.id);
+  if (!review) return null;
+  const w = review.watching;
+  const startedMs = utcMs(w.at);
+  const out = { review_id: review.id, since: w.at, label: w.label, changes: w.changes, comparison: null, void: false };
+  if (review.snapshot?.rules && tradedRulesNow && !same(review.snapshot.rules, tradedRulesNow)) {
+    out.void = true;                       // measured against rules that have since been changed
+    out.contract = contractStatus(w.contract, { startedMs, now });
+    return out;
+  }
+  let trades = 0;
+  if (asTraded) {
+    try {
+      const cmp = await siteCompare([{ id: "current", strategy: asTraded }, { id: "watched", strategy: applyPatch(asTraded, w.patch) }], day(w.at), deps);
+      out.comparison = { from: cmp.from, to: cmp.to, current: rowOf(cmp, "current"), watched: rowOf(cmp, "watched") };
+      trades = Math.max(out.comparison.current?.trades ?? 0, out.comparison.watched?.trades ?? 0);
+    } catch (e) { out.comparison_error = e.message; }
+  }
+  out.contract = contractStatus(w.contract, { trades, startedMs, now });
+  return out;
+}
+
+export { tradedRules };

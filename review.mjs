@@ -628,7 +628,57 @@ export function buildFindings(facts) {
     add("note", "site_unavailable", `The longer history check from agentsignal.app did not run (${facts.site_error}). Everything above comes from this app's own records.`);
   }
 
-  // 8. Since the last review
+  // 8. A change on trial, and a change being watched
+  const sim = r => (r ? `${plural(r.trades, "trade")} for ${r.price_total_pct > 0 ? "+" : ""}${r.price_total_pct}%` : "no result");
+  const ch = facts.change;
+  if (ch) {
+    const c = ch.contract;
+    const real = `In your account since then: ${plural(ch.real.closed, "position")} closed${ch.real.closed ? `, ${ch.real.won} won, ${ch.real.pnl_usd >= 0 ? "+" : "−"}$${Math.abs(ch.real.pnl_usd).toFixed(2)}` : ""}.`;
+    const cmp = ch.comparison;
+    const simulated = cmp
+      ? ` On the same prices (simulated, leverage taken out): the new rules made ${sim(cmp.after)}; the rules they replaced would have made ${sim(cmp.before)}.`
+      : "";
+    if (c.open) {
+      f.push({ level: "note", code: "change_on_trial",
+        message: `A change you applied on ${ch.applied_at} UTC is on trial. It is judged after ${plural(c.trades, "closed position")} or ${c.days} days, whichever comes first; so far ${c.trades_so_far} closed and ${plural(c.days_so_far, "day")}. ${real}${simulated} No other change is offered until then.`,
+        details: ch.changes });
+    } else {
+      const better = cmp?.after && cmp?.before ? cmp.after.price_total_pct > cmp.before.price_total_pct : null;
+      const few = (cmp?.after?.trades ?? 0) < 5 ? " That is still very few trades to judge by." : "";
+      f.push({ level: better === false ? "caution" : "note", code: "change_judged",
+        message: `The change you applied on ${ch.applied_at} UTC has had its trial (${c.trades_so_far} closed positions, ${plural(c.days_so_far, "day")}). ${real}${simulated}` +
+          (better === true ? ` Over this stretch the new rules did better.${few}` : better === false ? ` Over this stretch the rules you replaced would have done better.${few}` : "") +
+          ` You can keep it, or undo it from the review where you applied it.`,
+        details: ch.changes });
+    }
+  }
+  const wt = facts.watch;
+  if (wt) {
+    const c = wt.contract;
+    const cmp = wt.comparison;
+    if (wt.void) {
+      f.push({ level: "caution", code: "watch_void",
+        message: `You started watching a change on ${wt.since} UTC, but the rules have been changed since, so the comparison no longer means anything. Stop watching it on that review.`, details: wt.changes });
+    } else {
+      const simulated = cmp
+        ? `On prices since then (simulated, leverage taken out): the watched change made ${sim(cmp.watched)}; your current rules made ${sim(cmp.current)}.`
+        : "The comparison could not be run this time.";
+      if (c.open) {
+        f.push({ level: "note", code: "watching",
+          message: `You have been watching a change since ${wt.since} UTC without applying it. ${simulated} It is judged after ${plural(c.trades, "simulated trade")} or ${c.days} days; so far ${c.trades_so_far} and ${plural(c.days_so_far, "day")}.`,
+          details: wt.changes });
+      } else {
+        const better = cmp?.watched && cmp?.current ? cmp.watched.price_total_pct > cmp.current.price_total_pct : null;
+        f.push({ level: "note", code: "watch_judged",
+          message: `The change you have been watching since ${wt.since} UTC has had its trial (${plural(c.days_so_far, "day")}). ${simulated}` +
+            (better === true ? " On prices it had never seen, the watched change did better. That is stronger evidence than the original test." : better === false ? " On prices it had never seen, your current rules did better." : "") +
+            " You can apply it or stop watching it from the review where you started.",
+          details: wt.changes });
+      }
+    }
+  }
+
+  // 9. Since the last review
   const since = facts.since_last_review;
   if (since) {
     if (since.changes.length) {
@@ -759,9 +809,10 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
   // The site's long-history check and variation test (free; scalper strategies).
   // Sent with this app's own leverage, stop and take-profit laid over the site's,
   // so the simulation is of the strategy as it actually trades here.
+  let asTraded = null;
   if (site) {
     const own = { leverage: num(strategy.leverage), sl_pct: num(strategy.sl_pct), tp_pct: num(strategy.tp_pct), trail_pct: num(strategy.trail_pct) };
-    const asTraded = { ...site, risk: { ...siteRisk } };
+    asTraded = { ...site, risk: { ...siteRisk } };
     for (const [k, v] of Object.entries(own)) if (v != null) asTraded.risk[k] = v;
     try {
       const raw = await (deps.siteCheck ?? (s => fetchSiteCheck(s, engine.getSignalUrl())))(asTraded);
@@ -773,6 +824,17 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
       });
       if (facts.site) facts.site.simulated_with = { leverage: asTraded.risk.leverage ?? null, stop_loss_pct: asTraded.risk.sl_pct ?? null, take_profit_pct: asTraded.risk.tp_pct ?? null, trail_pct: asTraded.risk.trail_pct ?? null };
     } catch (e) { facts.site_error = e.message; }
+  }
+
+  // A change that was applied and is on trial, and a change that is only being
+  // watched: how each is doing on prices since it began (review-apply.mjs).
+  // Skipped in tests that hand in the rules but no stand-in for the site.
+  if (deps.def === undefined || deps.siteCompare) {
+    try {
+      const apply = await import("./review-apply.mjs");
+      facts.change = await apply.changeFacts(strategy, asTraded, facts.positions, now, deps);
+      facts.watch = await apply.watchFacts(strategy, asTraded, site ? apply.tradedRules(site) : null, now, deps);
+    } catch (e) { facts.loop_error = e.message; }
   }
 
   // Since the last review

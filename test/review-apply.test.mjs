@@ -154,7 +154,7 @@ test("apply a rule change: the site gets the whole strategy back with one rule s
   assert.equal(applied.before.site.rules.long_exit.operator, "AND");
   assert.equal(exchange.calls.length, 0);                           // applying never touches an order
 
-  await assert.rejects(() => applyVariation(review.id, 1, site.deps), /already applied/);
+  await assert.rejects(() => applyVariation(review.id, 1, site.deps), /still on trial \(0 of 30 days\)/);   // one change at a time
 });
 
 test("apply a settings change: the site and this app both get it; undo puts both back", async () => {

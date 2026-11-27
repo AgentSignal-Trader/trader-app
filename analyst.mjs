@@ -368,6 +368,10 @@ export function reviewPromptFacts(review) {
       caveats: site.variations?.caveats ?? [],
     } : null,
     since_last_review: f.since_last_review ?? null,
+    // A change that was applied and is on trial, and a change only being watched:
+    // each with a simulation of both rule sets over the days since it began.
+    applied_change_on_trial: f.change ?? null,
+    change_being_watched: f.watch ?? null,
   };
 }
 

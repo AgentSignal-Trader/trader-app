@@ -360,6 +360,22 @@ app.whenReady().then(async () => {
   setTimeout(reviewTick, 3 * 60_000);
   setInterval(reviewTick, 30 * 60_000);
 
+  // A Hyperliquid trading-only key can be dropped by the exchange (replaced, or
+  // the account emptied). Trades are then refused, so say so as soon as it is
+  // seen rather than at the next failed order. Read-only.
+  const tradingKeyTick = async () => {
+    try {
+      if (!net.isOnline()) return;
+      const { checkTradingKey } = await import("../agent-wallet.mjs");
+      const st = await checkTradingKey();
+      if (!st.applies) return;
+      if (st.ok) db.resolveAlert("", "trading_key_rejected");
+      else db.raiseAlert({ strategy_id: "", code: "trading_key_rejected", level: "critical", message: st.reason });
+    } catch (e) { console.warn("[app] trading key check failed:", e.message); }
+  };
+  setTimeout(tradingKeyTick, 60_000);
+  setInterval(tradingKeyTick, 30 * 60_000);
+
   // After sleep, check straight away instead of waiting for the next tick
   // (after a short wait — the network is usually not back the instant the Mac wakes)
   powerMonitor.on("resume", () => { console.log("[app] woke from sleep"); setTimeout(() => scheduler.poke(), 15_000); });

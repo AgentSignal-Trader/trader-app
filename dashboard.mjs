@@ -973,11 +973,23 @@ async function resolveTradingSigner() {
     const addr = getEnvValue("VAULT_ADDRESS");
     return { isVault: true, key: null, address: addr ? addr.toLowerCase() : null };
   }
-  const key = getTradingWallet()?.key || getEnvValue("AGENT_PRIVATE_KEY") || process.env.AGENT_PRIVATE_KEY || null;
+  const tw = getTradingWallet();
+  // A trading-only key: it signs, but the account it trades for is the address to read.
+  if (tw?.hl_account) return { isVault: false, isAgent: true, key: tw.key, address: tw.hl_account };
+  const key = tw?.key || getEnvValue("AGENT_PRIVATE_KEY") || process.env.AGENT_PRIVATE_KEY || null;
   if (!key) return { isVault: false, key: null, address: null };
   const { privateKeyToAccount } = await import("viem/accounts");
   return { isVault: false, key, address: privateKeyToAccount(key).address.toLowerCase() };
 }
+
+// The Hyperliquid account this app trades: the account a trading-only key trades
+// for, else the trading key's own address. Use this for anything READ from
+// Hyperliquid; a trading-only key's own address is an empty account.
+async function tradingHlAddress() {
+  return (await resolveTradingSigner()).address;
+}
+
+const TRADING_ONLY_FUNDS = "This app holds a trading-only key for Hyperliquid. It can place and close trades but cannot move funds. Deposit, withdraw or transfer on app.hyperliquid.xyz with your main wallet.";
 
 // Load a signer usable by hyperliquid.mjs / @nktkas (raw key string or a
 // viem-style MPC account). Throws if no wallet is configured.
@@ -988,6 +1000,7 @@ async function loadTradingHlSigner() {
     return await loadVultisigAccount({ vultPath: getEnvValue("VULT_FILE_PATH"), password: getEnvValue("VULTISIG_PASS") });
   }
   if (!t.key) throw new Error("No trading wallet set — pick one in Settings");
+  if (t.isAgent) return (await import("./hyperliquid.mjs")).agentSigner(t.key, t.address);
   return t.key;
 }
 
@@ -1100,7 +1113,7 @@ async function portfolioPage() {
     const _useVault  = _vaultAddr && (getEnvValue("VAULT_ACTIVE") === "true" || getEnvValue("VAULT_SHOW_ON_PORTFOLIO") === "true");
     hlAddress = _useVault
       ? _vaultAddr
-      : (PRIVATE_KEY ? (await import("viem/accounts")).privateKeyToAccount(PRIVATE_KEY).address : null);
+      : await tradingHlAddress();
     if (hlAddress) {
       [hlData, spotData] = await Promise.all([
         fetch("https://api.hyperliquid.xyz/info", {
@@ -1314,7 +1327,7 @@ async function portfolioPage() {
     const addresses = new Set();
     const add = a => { if (a) addresses.add(String(a).toLowerCase()); };
     if (PRIVATE_KEY) { try { add(privateKeyToAccount(PRIVATE_KEY).address); } catch {} }
-    for (const w of listWallets()) { try { add(privateKeyToAccount(w.key).address); } catch {} }
+    for (const w of listWallets()) { try { add(w.hl_account ?? privateKeyToAccount(w.key).address); } catch {} }
     add(getEnvValue("VAULT_ADDRESS"));
     if (addresses.size) {
       const { getRealizedPnl } = await import("./hyperliquid.mjs");
@@ -1860,9 +1873,9 @@ async function positionsPage() {
   let hlData = null, hlSpotData = null, alpacaPositions = [];
 
   try {
-    const wallet = PRIVATE_KEY
-      ? (await import("viem/accounts")).privateKeyToAccount(PRIVATE_KEY)
-      : null;
+    // Only the address is used below. For a trading-only key it is the account's.
+    const _hlAddr = await tradingHlAddress();
+    const wallet = _hlAddr ? { address: _hlAddr } : null;
     if (wallet) {
       const hlFetch = (type) => fetch("https://api.hyperliquid.xyz/info", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -2571,7 +2584,7 @@ async function historyPage() {
     try {
       const { privateKeyToAccount } = await import("viem/accounts");
       const { getLiquidationFills } = await import("./hyperliquid.mjs");
-      const address = privateKeyToAccount(PRIVATE_KEY).address;
+      const address = await tradingHlAddress();
       const sinceMs = Date.now() - 90 * 24 * 60 * 60 * 1000; // 90 days
       const fills = await getLiquidationFills(address, sinceMs);
       const strategies = getStrategies();
@@ -2813,6 +2826,20 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       try { addr = privateKeyToAccount(w.key).address; } catch {}
       const short = addr !== "—" ? addr.slice(0, 6) + "…" + addr.slice(-4) : "invalid key";
       const isTrading = !!w.use_for_trading && !vaultActive;
+      // A Hyperliquid trading-only key (security-plan.md step 1): it can trade for
+      // the account in hl_account and cannot move that account's funds.
+      const sh = a => a.slice(0, 6) + "…" + a.slice(-4);
+      const isAgent = !!w.hl_account;
+      const agentFor = !isAgent && addr !== "—" ? wallets.find(x => x.hl_account === addr.toLowerCase()) : null;
+      const agentLine = isAgent
+        ? `<div style="font-size:0.72rem;color:#4ade80;margin-top:0.2rem">Trading-only key for Hyperliquid account ${sh(w.hl_account)}. It can place and close trades. It cannot withdraw or send funds.</div>`
+        : agentFor
+          ? `<div style="font-size:0.72rem;color:rgba(255,255,255,0.5);margin-top:0.2rem">Hyperliquid trades are signed by a trading-only key, not this one.
+               <a href="#" onclick="hlAgentRemoveMain('${w.id}');return false" style="color:#fbbf24">Remove this key from the app…</a></div>`
+          : addr !== "—"
+            ? `<div style="font-size:0.72rem;margin-top:0.2rem"><a href="#" onclick="hlAgentPreview('${w.id}');return false" style="color:#A8F1F7">Use a trading-only key for Hyperliquid…</a>
+                 <span style="color:rgba(255,255,255,0.35)">so this key no longer has to be in the app</span></div>`
+            : "";
       return `
         <div style="display:flex;align-items:center;gap:0.75rem;padding:0.7rem 0.85rem;border:1px solid rgba(255,255,255,${isTrading ? "0.15" : "0.07"});border-radius:8px;background:rgba(255,255,255,${isTrading ? "0.04" : "0.02"});margin-bottom:0.5rem">
           <div style="flex:1;min-width:0">
@@ -2821,6 +2848,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
               ${isTrading ? `<span style="font-size:0.68rem;background:rgba(168,241,247,0.1);color:#A8F1F7;border:1px solid rgba(168,241,247,0.25);border-radius:4px;padding:0.1rem 0.45rem">Active</span>` : ""}
             </div>
             <div style="font-size:0.72rem;font-family:monospace;color:rgba(255,255,255,0.35);margin-top:0.15rem">${short}</div>
+            ${agentLine}
           </div>
           <div style="display:flex;align-items:center;gap:1rem;font-size:0.75rem;color:rgba(255,255,255,0.45)">
             <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
@@ -3235,6 +3263,72 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       if (d.ok) { showToast(id === 'vultisig' ? 'Vultisig vault is now the trading wallet' : 'Trading wallet updated', 'ok'); setTimeout(() => location.reload(), 800); }
       else showToast(d.error || 'Failed', 'err');
     }
+    // ── Hyperliquid trading-only key ──
+    function hlModal(html) {
+      let m = document.getElementById('hlAgentModal');
+      if (!m) {
+        m = document.createElement('div');
+        m.id = 'hlAgentModal';
+        m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:60;display:flex;align-items:center;justify-content:center;padding:1.5rem';
+        document.body.appendChild(m);
+      }
+      m.innerHTML = '<div style="background:#141414;border:1px solid rgba(255,255,255,0.15);border-radius:12px;max-width:600px;width:100%;max-height:85vh;overflow:auto;padding:1.5rem;font-size:0.86rem;line-height:1.55;color:rgba(255,255,255,0.88)">' + html + '</div>';
+      m.style.display = 'flex';
+    }
+    function hlModalClose() { const m = document.getElementById('hlAgentModal'); if (m) m.style.display = 'none'; }
+    const hlEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const hlShort = a => a.slice(0, 6) + '…' + a.slice(-4);
+    const hlBtns = (primary) => '<div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:1.2rem"><button class="btn" style="border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.75)" onclick="hlModalClose()">Cancel</button>' + (primary || '') + '</div>';
+
+    async function hlAgentPreview(walletId) {
+      hlModal('Checking your Hyperliquid account…');
+      const d = await fetch('/api/hl-agent/preview?wallet=' + encodeURIComponent(walletId)).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!d.ok) { hlModal('<span style="color:#f87171">' + hlEsc(d.error) + '</span>' + hlBtns()); return; }
+      const p = d.preview;
+      hlModal(
+        '<p class="section-label">Use a trading-only key for Hyperliquid</p>' +
+        '<p>Hyperliquid lets an account approve a second key that can <b>place and close trades</b> but <b>cannot withdraw or send funds</b>. This app would trade with that key, so the key to your wallet no longer needs to be here.</p>' +
+        '<p style="margin-top:0.7rem"><b>What happens when you continue</b></p>' +
+        '<ul style="margin:0.3rem 0 0 1.1rem;padding:0">' +
+          '<li>This app makes a new key on this Mac.</li>' +
+          '<li>Your wallet <b>' + hlEsc(p.wallet_name) + '</b> signs one message telling Hyperliquid to approve it for account ' + hlShort(p.account) + ', under the name "' + hlEsc(p.agent_name) + '". No funds move.</li>' +
+          '<li>The app checks that Hyperliquid lists the new key, then trades with it from now on.</li>' +
+          (p.replaces ? '<li style="color:#fbbf24">The key already approved under that name (' + hlShort(p.replaces) + ') stops working.</li>' : '') +
+        '</ul>' +
+        '<p style="margin-top:0.7rem"><b>What does not change yet</b></p>' +
+        '<ul style="margin:0.3rem 0 0 1.1rem;padding:0"><li>Your wallet key stays in this app until you remove it. Check that a trade works first, then remove it from this page.</li><li>Open positions and their stop orders are untouched.</li></ul>' +
+        '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Good to know: a stolen trading-only key still cannot take funds out, but it could place bad trades. Keep only what you are trading with in the Hyperliquid account. Hyperliquid may drop the key if the account is emptied; the app will tell you.</p>' +
+        hlBtns('<button class="btn btn-cyan" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentCreate(this, this.dataset.wallet)">Approve and switch</button>'));
+    }
+    async function hlAgentCreate(btn, walletId) {
+      btn.disabled = true; btn.textContent = 'Approving…';
+      const d = await fetch('/api/hl-agent/create', { method: 'POST', body: JSON.stringify({ wallet_id: walletId }) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (d.ok) {
+        hlModal('<p class="section-label">Done</p><p>This app now trades Hyperliquid account ' + hlShort(d.account) + ' with the trading-only key ' + hlShort(d.agent_address) + '.</p><p style="margin-top:0.6rem">Next: on the Strategies page, press <b>Run Now</b> on a strategy and check it completes. Then come back here to remove the wallet key from the app.</p><div style="display:flex;justify-content:flex-end;margin-top:1.2rem"><button class="btn btn-cyan" onclick="location.reload()">OK</button></div>');
+      } else {
+        hlModal('<span style="color:#f87171">' + hlEsc(d.error) + '</span><p style="margin-top:0.6rem;color:rgba(255,255,255,0.6)">Nothing in this app was changed.</p>' + hlBtns());
+      }
+    }
+    async function hlAgentRemoveMain(walletId) {
+      const d = await fetch('/api/hl-agent/preview?wallet=' + encodeURIComponent(walletId)).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!d.ok) { hlModal('<span style="color:#f87171">' + hlEsc(d.error) + '</span>' + hlBtns()); return; }
+      hlModal(
+        '<p class="section-label">Remove this wallet key from the app</p>' +
+        '<p><b style="color:#fbbf24">Make sure this key is saved somewhere else first</b> (your wallet app, a password manager). This app cannot show it again or get it back.</p>' +
+        '<p style="margin-top:0.7rem">Hyperliquid trading carries on with the trading-only key. These stop working from this app:</p>' +
+        '<ul style="margin:0.3rem 0 0 1.1rem;padding:0">' + d.without_main_key.map(x => '<li>' + hlEsc(x) + '</li>').join('') + '</ul>' +
+        '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Copies of this key that already exist in old backups of the files this app keeps are not removed by this. If that matters, move the funds to a new wallet.</p>' +
+        '<p style="margin-top:0.9rem">Type <b>REMOVE</b> to confirm: <input id="hlRemoveConfirm" style="margin-left:0.4rem;width:8rem" autocomplete="off" /></p>' +
+        hlBtns('<button class="btn btn-red" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentDoRemove(this, this.dataset.wallet)">Remove key</button>'));
+    }
+    async function hlAgentDoRemove(btn, walletId) {
+      const confirmText = document.getElementById('hlRemoveConfirm').value.trim();
+      btn.disabled = true;
+      const d = await fetch('/api/hl-agent/remove-main', { method: 'POST', body: JSON.stringify({ wallet_id: walletId, confirm: confirmText }) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (d.ok) { showToast('Wallet key removed from the app', 'ok'); setTimeout(() => location.reload(), 900); }
+      else { btn.disabled = false; showToast(d.error || 'Failed', 'err'); }
+    }
+
     async function setWalletFlag(id, flag, value) {
       const res = await fetch('/api/wallets/' + id, { method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ [flag]: value }) });
       const d = await res.json();
@@ -3478,6 +3572,7 @@ async function handleHlFundingInfo() {
 // sending address. Raw-key wallets sign via viem; the vault signs the tx digest
 // through MPC (signDigest) and we broadcast the raw tx ourselves.
 async function handleHlDeposit(body) {
+  if (getTradingWallet()?.hl_account) return { ok: false, error: TRADING_ONLY_FUNDS };
   const { amount } = JSON.parse(body);
   const amt = parseFloat(amount);
   if (!Number.isFinite(amt) || amt < HL_MIN_DEPOSIT_USD) return { ok: false, error: `Minimum deposit is $${HL_MIN_DEPOSIT_USD}` };
@@ -3530,6 +3625,7 @@ async function handleHlDeposit(body) {
 // Withdraw: HL signed action (withdraw3) to the trading wallet's own Arbitrum
 // address. HL deducts a flat $1 fee and bridges in ~5 min.
 async function handleHlWithdraw(body) {
+  if (getTradingWallet()?.hl_account) return { ok: false, error: TRADING_ONLY_FUNDS };
   const { amount } = JSON.parse(body);
   const amt = parseFloat(amount);
   if (!Number.isFinite(amt) || amt <= 1) return { ok: false, error: "Amount must exceed the $1 withdrawal fee" };
@@ -3574,6 +3670,7 @@ async function handleHlWithdraw(body) {
 // Move USDC between spot and perp without withdrawing. toPerp=true makes spot
 // USDC usable as perp trading margin; false parks free margin back in spot.
 async function handleHlSweep(body) {
+  if (getTradingWallet()?.hl_account) return { ok: false, error: TRADING_ONLY_FUNDS };
   const { amount, toPerp = true } = JSON.parse(body);
   const amt = parseFloat(amount);
   if (!Number.isFinite(amt) || amt <= 0) return { ok: false, error: "Enter an amount" };
@@ -5453,6 +5550,55 @@ const server = createServer(async (req, res) => {
       if (wallet.use_for_trading) return json({ ok: false, error: "Cannot delete the active trading wallet" }, 400);
       deleteWallet(id);
       return json({ ok: true });
+    }
+
+    // ── Hyperliquid trading-only key (agent-wallet.mjs; security-plan.md step 1) ──
+    // Each of these is started by the owner from Settings. None runs on a timer.
+    if (url.startsWith("/api/hl-agent/preview") && method === "GET") {
+      try {
+        const { previewTradingOnlyKey, WITHOUT_MAIN_KEY } = await import("./agent-wallet.mjs");
+        const id = new URL("http://x" + url).searchParams.get("wallet") ?? "";
+        return json({ ok: true, preview: await previewTradingOnlyKey(id), without_main_key: WITHOUT_MAIN_KEY });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    if (url === "/api/hl-agent/create" && method === "POST") {
+      try {
+        const { wallet_id } = JSON.parse(await readBody());
+        const { createTradingOnlyKey } = await import("./agent-wallet.mjs");
+        const out = await createTradingOnlyKey(String(wallet_id));
+        // The trading key changed: keep the env copy and the live binding in step,
+        // as choosing a trading wallet does. A raw-key signer turns the vault off.
+        const tw = getTradingWallet();
+        writeEnvValues({ AGENT_PRIVATE_KEY: tw.key, VAULT_ACTIVE: "false" });
+        process.env.AGENT_PRIVATE_KEY = tw.key;
+        PRIVATE_KEY = tw.key;
+        return json({ ok: true, agent_address: out.agent_address, account: out.account });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    if (url === "/api/hl-agent/remove-main" && method === "POST") {
+      try {
+        const { wallet_id, confirm } = JSON.parse(await readBody());
+        if (confirm !== "REMOVE") return json({ ok: false, error: "Type REMOVE to confirm" });
+        const { removeMainKey } = await import("./agent-wallet.mjs");
+        const removedKey = listWallets().find(w => w.id === String(wallet_id))?.key ?? null;
+        const out = await removeMainKey(String(wallet_id));
+        // No copy may be left in the env file either.
+        if (removedKey && getEnvValue("AGENT_PRIVATE_KEY") === removedKey) {
+          const tw = getTradingWallet();
+          writeEnvValues({ AGENT_PRIVATE_KEY: tw.key });
+          process.env.AGENT_PRIVATE_KEY = tw.key;
+          PRIVATE_KEY = tw.key;
+        }
+        const { compactDatabase } = await import("./db.mjs");
+        compactDatabase();          // so the deleted key does not linger in the database file
+        return json({ ok: true, ...out });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    if (url === "/api/hl-agent/status" && method === "GET") {
+      try {
+        const { checkTradingKey } = await import("./agent-wallet.mjs");
+        return json({ ok: true, status: await checkTradingKey() });
+      } catch (e) { return json({ ok: false, error: e.message }); }
     }
 
     if (url.startsWith("/api/wallets/") && method === "PATCH") {

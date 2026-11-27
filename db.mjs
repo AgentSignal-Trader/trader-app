@@ -524,6 +524,13 @@ export function insertWallet({ id, name, key, hl_account = null }) {
   `).run(id, name, key, shown, shown, hl_account ? String(hl_account).toLowerCase() : null);
 }
 
+/** Rewrite the database file so deleted rows (a removed key) do not linger in it or its journal. */
+export function compactDatabase() {
+  try { db.pragma("wal_checkpoint(TRUNCATE)"); } catch {}
+  try { db.exec("VACUUM"); } catch {}
+  try { db.pragma("wal_checkpoint(TRUNCATE)"); } catch {}
+}
+
 export function getWallet(id) {
   return db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null;
 }

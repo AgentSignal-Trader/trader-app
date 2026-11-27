@@ -3142,7 +3142,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
 
       <!-- Main content -->
       <div style="flex:1;min-width:0">
-        ${saved ? `<div style="color:#4ade80;font-size:0.82rem;margin-bottom:1.25rem;padding:0.6rem 0.85rem;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.2);border-radius:8px">✓ Settings saved. Restart the trader processes for key changes to take effect.</div>` : ""}
+        ${saved ? `<div style="color:#4ade80;font-size:0.82rem;margin-bottom:1.25rem;padding:0.6rem 0.85rem;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.2);border-radius:8px">✓ Settings saved. They apply from the next check; nothing needs restarting.</div>` : ""}
         ${schwabAuthorized ? `<div style="color:#fbbf24;font-size:0.82rem;margin-bottom:1.25rem;padding:0.6rem 0.85rem;background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.25);border-radius:8px">✓ Schwab authorized successfully. Tokens stored and ready.</div>` : ""}
         ${error ? `<div style="color:#f87171;font-size:0.82rem;margin-bottom:1.25rem">${error}</div>` : ""}
 

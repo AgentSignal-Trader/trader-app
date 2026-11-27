@@ -122,7 +122,13 @@ export async function getExchange(strategy) {
   }
   // The db trading wallet is the source of truth; the dashboard keeps
   // AGENT_PRIVATE_KEY in sync with it, so env is the fallback.
-  const key = getTradingWallet()?.key ?? process.env.AGENT_PRIVATE_KEY?.trim();
+  const tw = getTradingWallet();
+  // A trading-only key signs for the account in hl_account and reads that account.
+  if (tw?.hl_account) {
+    const { agentSigner } = await import("./hyperliquid.mjs");
+    return new HyperliquidExchange(agentSigner(tw.key, tw.hl_account));
+  }
+  const key = tw?.key ?? process.env.AGENT_PRIVATE_KEY?.trim();
   if (!key) throw new Error("No trading wallet set and AGENT_PRIVATE_KEY is unset — pick a wallet in the dashboard");
   return new HyperliquidExchange(key);
 }

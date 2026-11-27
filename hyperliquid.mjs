@@ -84,6 +84,60 @@ function isSpotAsset(asset) {
   return _spotIndexCache?.[upper] !== undefined && _assetIndexCache?.[upper] === undefined;
 }
 
+// ── API wallets (trading-only keys) ──────────────────────────────────────────
+// Hyperliquid lets an account approve an "API wallet" (agent): a separate key
+// that can place and cancel orders for the account but cannot withdraw or send
+// its funds elsewhere. The app can hold that key instead of the account's own.
+//
+// Two addresses are then in play and must not be mixed up:
+//   - the agent's address signs;
+//   - the ACCOUNT's address is the one to read. Reading the agent's address
+//     returns an empty account ("a common pitfall", Hyperliquid docs).
+// An agent signer here is a viem local account carrying `hlAccount`, the
+// address of the account it trades for.
+
+/** A signer for a trading-only key. `account` is the Hyperliquid account it trades for. */
+export function agentSigner(agentKey, account) {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(account ?? ""))) throw new Error("A trading-only key needs the address of the Hyperliquid account it trades for");
+  const local = privateKeyToAccount(agentKey);
+  if (local.address.toLowerCase() === String(account).toLowerCase()) throw new Error("That key is the account's own key, not a trading-only key");
+  return { ...local, hlAccount: account.toLowerCase() };
+}
+
+/** True for a signer made by agentSigner. */
+export const isAgentSigner = signer => typeof signer === "object" && signer !== null && typeof signer.hlAccount === "string";
+
+/** The Hyperliquid account a signer acts on: the account an agent trades for, else the signer's own address. */
+export function accountOf(signer) {
+  if (typeof signer === "string") return privateKeyToAccount(signer).address;
+  return signer?.hlAccount ?? signer?.address ?? null;
+}
+
+const FUNDS_REFUSAL = "This app holds a trading-only key for Hyperliquid. It can place and close trades but cannot move funds. Deposit, withdraw or transfer on app.hyperliquid.xyz with your main wallet.";
+
+/**
+ * Approve `agentAddress` to trade for the account that `accountSigner` controls.
+ * Signed by the ACCOUNT's own key (an agent cannot approve agents). A name makes
+ * it one of the account's named API wallets; approving the same name again
+ * replaces the old one.
+ */
+export async function approveAgent(accountSigner, agentAddress, agentName) {
+  if (isAgentSigner(accountSigner)) throw new Error("Approving a trading-only key needs the account's own key");
+  // The chain id that goes into the signed message is stated here (Arbitrum, the
+  // one Hyperliquid's own examples use). Left to the library it asks an Ethereum
+  // RPC node for it first, and the approval fails whenever that node does not answer.
+  const wallet = typeof accountSigner === "string" ? privateKeyToAccount(accountSigner) : accountSigner;
+  const exchange = new ExchangeClient({ transport, wallet, signatureChainId: "0xa4b1" });
+  return exchange.approveAgent({ agentAddress, agentName: agentName || null });
+}
+
+/** The API wallets currently approved for an account: [{ address, name, validUntil }]. */
+export async function getAgents(account) {
+  const info = new InfoClient({ transport });
+  const list = await info.extraAgents({ user: account });
+  return (Array.isArray(list) ? list : []).map(a => ({ address: String(a.address).toLowerCase(), name: a.name ?? null, validUntil: a.validUntil ?? null }));
+}
+
 // `signer` is either a 0x-prefixed private key string, or a viem-style local
 // account ({ address, signTypedData }) — e.g. a Vultisig MPC account. @nktkas
 // accepts a local account directly as `wallet`; a raw key is wrapped in a
@@ -371,8 +425,9 @@ export async function getLiquidationFills(address, sinceMs) {
  * Close all positions for an asset (reduce-only IOC).
  */
 export async function closePosition(privateKey, asset) {
-  const { exchange, wallet } = makeClients(privateKey);
-  const pos = await getPosition(wallet.address, asset);
+  const { exchange } = makeClients(privateKey);
+  // The account's address, not the signer's: for a trading-only key they differ.
+  const pos = await getPosition(accountOf(privateKey), asset);
 
   if (!pos || parseFloat(pos.szi ?? "0") === 0) {
     console.log(`[hyperliquid] No open position for ${asset}`);
@@ -426,6 +481,7 @@ export async function closePosition(privateKey, asset) {
  * `signer` is a raw key string or a viem-style MPC account (vault).
  */
 export async function withdrawFunds(signer, amount, destination) {
+  if (isAgentSigner(signer)) throw new Error(FUNDS_REFUSAL);   // refused here, before anything is sent
   const { exchange, wallet } = makeClients(signer);
   const dest = (destination ?? wallet.address).toLowerCase();
   const amt = new Decimal(String(amount)).toFixed(2);
@@ -464,6 +520,7 @@ export async function getSpotUsdc(address) {
  * `signer` is a raw key string or a viem-style MPC account (vault).
  */
 export async function transferSpotPerp(signer, amount, toPerp = true) {
+  if (isAgentSigner(signer)) throw new Error(FUNDS_REFUSAL);
   const { exchange } = makeClients(signer);
   const amt = new Decimal(String(amount)).toFixed(2);
   console.log(`[hyperliquid] usdClassTransfer ${amt} USDC ${toPerp ? "spot→perp" : "perp→spot"}`);

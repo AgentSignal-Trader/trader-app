@@ -510,11 +510,22 @@ export function listWallets() {
   return db.prepare("SELECT * FROM wallets ORDER BY created_at ASC").all();
 }
 
-export function insertWallet({ id, name, key }) {
+// A wallet whose key is a Hyperliquid trading-only key (API wallet): `hl_account`
+// is the address of the account it trades for. NULL for an ordinary wallet,
+// whose key is the account's own. See security-plan.md, step 1.
+try { db.exec("ALTER TABLE wallets ADD COLUMN hl_account TEXT"); } catch {}
+
+export function insertWallet({ id, name, key, hl_account = null }) {
+  // A trading-only key holds nothing itself, so it is kept off the portfolio and Uniswap views.
+  const shown = hl_account ? 0 : 1;
   db.prepare(`
-    INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap)
-    VALUES (?, ?, ?, 0, 1, 1)
-  `).run(id, name, key);
+    INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, hl_account)
+    VALUES (?, ?, ?, 0, ?, ?, ?)
+  `).run(id, name, key, shown, shown, hl_account ? String(hl_account).toLowerCase() : null);
+}
+
+export function getWallet(id) {
+  return db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) ?? null;
 }
 
 export function deleteWallet(id) {

@@ -21,11 +21,15 @@ import {
 export class HyperliquidExchange {
   // signer: 0x private-key string, OR a viem-style account ({ address, signTypedData })
   // such as a Vultisig MPC account from loadVultisigAccount().
+  // A trading-only key (hyperliquid.mjs agentSigner) carries `hlAccount`: the
+  // account it trades for. Everything read here must use that address; the
+  // key's own address is an empty account.
   constructor(signer) {
     this.signer = signer;
     this.address = typeof signer === "string"
       ? privateKeyToAccount(signer).address
-      : signer.address;
+      : (signer.hlAccount ?? signer.address);
+    this.tradingOnly = typeof signer === "object" && typeof signer?.hlAccount === "string";
   }
 
   get name() { return "Hyperliquid"; }

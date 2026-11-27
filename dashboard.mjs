@@ -2378,7 +2378,20 @@ async function strategiesPage() {
           '<label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.05em">Limit Price (USD)</label>' +
           '<input id="omLimitPrice" type="number" step="any" min="0" placeholder="0.00" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:0.5rem 0.75rem;color:#fafafa;font-size:0.9rem;outline:none">' +
         '</div>' +
-        '<p id="omTypeDesc" style="font-size:0.82rem;color:rgba(255,255,255,0.55);margin:0">Closes any existing position first, then places a <strong>market order immediately</strong>.</p>';
+        '<p id="omTypeDesc" style="font-size:0.82rem;color:rgba(255,255,255,0.55);margin:0">Closes any existing position first, then places a <strong>market order immediately</strong>.</p>' +
+        '<div id="omStop" style="margin-top:1rem;font-size:0.8rem;color:rgba(255,255,255,0.5)">Checking the stop-loss…</div>';
+      // What protects this position: the strategy stop, or none. Shown before the order is placed.
+      fetch('/api/open-advice?id=' + encodeURIComponent(id)).then(r => r.json()).then(d => {
+        const box = document.getElementById('omStop');
+        if (!box || !d.ok) { if (box) box.textContent = ''; return; }
+        const a = d.advice;
+        box.innerHTML =
+          (a.warning ? '<div style="padding:0.55rem 0.7rem;border:1px solid rgba(251,191,36,0.4);background:rgba(251,191,36,0.08);border-radius:8px;color:#fbbf24;line-height:1.45;margin-bottom:0.7rem">' + a.warning.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</div>' : '') +
+          '<label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.05em">Stop-loss for this position (%)</label>' +
+          '<input id="omStopPct" type="number" step="any" min="0" max="99" value="' + a.suggested_stop_pct + '" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fafafa;padding:0.45rem 0.6rem;font-size:0.9rem" />' +
+          '<div style="margin-top:0.35rem;font-size:0.72rem;color:rgba(255,255,255,0.4);line-height:1.4">Placed on the exchange as a stop order as soon as the position opens. For a limit order, when it fills. Empty or 0 means no stop.' +
+          (a.liquidation_pct ? ' Liquidation at ' + a.leverage + 'x is about ' + a.liquidation_pct + '% away.' : '') + '</div>';
+      }).catch(() => { const box = document.getElementById('omStop'); if (box) box.textContent = ''; });
       const confirmBtn = document.getElementById('openModalConfirm');
       confirmBtn.textContent = label;
       confirmBtn.className = confirmCls;
@@ -2392,6 +2405,9 @@ async function strategiesPage() {
         btn.textContent = 'Executing…'; btn.disabled = true;
         try {
           const payload = { id, side };
+          const stopEl = document.getElementById('omStopPct');
+          const stopVal = stopEl ? parseFloat(stopEl.value) : NaN;
+          if (stopVal > 0) payload.stopPct = stopVal;
           if (limitPrice) payload.limitPrice = limitPrice;
           const res = await fetch('/api/open', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
           const d = await res.json();
@@ -3786,7 +3802,7 @@ async function tradingHlExchange() {
 }
 
 async function handleOpen(body) {
-  const { id, side, limitPrice } = JSON.parse(body);
+  const { id, side, limitPrice, stopPct: stopPctIn } = JSON.parse(body);
   if (side !== "buy" && side !== "sell") return { ok: false, error: "side must be buy or sell" };
   if (limitPrice !== undefined && (typeof limitPrice !== "number" || limitPrice <= 0)) return { ok: false, error: "limitPrice must be a positive number" };
   const strategy = getStrategy(id);
@@ -3812,19 +3828,38 @@ async function handleOpen(body) {
   const position = await exch.getPosition(asset);
   const currentSize = parseFloat(position?.szi ?? "0");
 
+  const manual = await import("./manual-orders.mjs");
+  // A stop asked for in the dialog; otherwise the strategy's own, if it has one.
+  const stopPct = typeof stopPctIn === "number" && stopPctIn > 0 && stopPctIn < 100 ? stopPctIn : (strategy.sl_pct ?? null);
+
   if (currentSize !== 0) await exch.closePosition(asset);
   await exch.setLeverage(asset, leverage);
-  if (limitPrice) {
-    await exch.placeLimitOrder(asset, side, positionSize, limitPrice);
-  } else {
-    await exch.placeMarketOrder(asset, side, positionSize);
-  }
-  const orderType = limitPrice ? `limit @ $${limitPrice.toLocaleString()}` : `market @ ~$${midPrice.toLocaleString()}`;
-  const action = `${side === "buy" ? "ENTERED LONG" : "SHORTED"} ${positionSize} ${asset} (${orderType}, ${leverage}x) [manual]`;
 
+  if (limitPrice) {
+    // A limit order is not a position. Log it as placed and follow it; it is
+    // logged as entered (and its stop placed) when the exchange reports the fill.
+    const res = manual.readOrderResult(await exch.placeLimitOrder(asset, side, positionSize, limitPrice));
+    if (res.error) return { ok: false, error: `The exchange refused the order: ${res.error}` };
+    if (!res.filled) {
+      const action = manual.recordLimitOrder({ strategy, oid: res.oid, side, size: positionSize, limitPrice, leverage, stopPct });
+      return { ok: true, action, resting: true };
+    }
+    // Crossed the market and filled at once: it is a position now.
+    const action = `${side === "buy" ? "ENTERED LONG" : "SHORTED"} ${res.filled.size} ${asset} @ ~$${res.filled.price.toLocaleString()} (limit order filled, ${leverage}x) [manual]`;
+    const { insertTrade } = await import("./db.mjs");
+    insertTrade({ strategy_id: id, action, asset, size: res.filled.size, price: res.filled.price, leverage });
+    const guard = await manual.protectManualEntry({ strategy, exchange: exch, side, size: res.filled.size, price: res.filled.price, leverage, stopPct });
+    return { ok: true, action, stop: guard };
+  }
+
+  const res = manual.readOrderResult(await exch.placeMarketOrder(asset, side, positionSize));
+  if (res.error) return { ok: false, error: `The exchange refused the order: ${res.error}` };
+  const size = res.filled?.size ?? positionSize, price = res.filled?.price ?? midPrice;
+  const action = `${side === "buy" ? "ENTERED LONG" : "SHORTED"} ${size} ${asset} (market @ ~$${price.toLocaleString()}, ${leverage}x) [manual]`;
   const { insertTrade } = await import("./db.mjs");
-  insertTrade({ strategy_id: id, action, asset, size: positionSize, price: midPrice, leverage });
-  return { ok: true, action };
+  insertTrade({ strategy_id: id, action, asset, size, price, leverage });
+  const guard = await manual.protectManualEntry({ strategy, exchange: exch, side, size, price, leverage, stopPct });
+  return { ok: true, action, stop: guard };
 }
 
 async function handleAddToPosition(body) {
@@ -5261,6 +5296,15 @@ const server = createServer(async (req, res) => {
     if (url === "/api/add-to-position" && method === "POST") {
       const body = await readBody();
       return json(await handleAddToPosition(body).catch(e => ({ ok: false, error: e.message })));
+    }
+
+    if (url.startsWith("/api/open-advice") && method === "GET") {
+      try {
+        const strategy = getStrategy(new URL("http://x" + url).searchParams.get("id") ?? "");
+        if (!strategy) return json({ ok: false, error: "Strategy not found" });
+        const { stopAdvice } = await import("./manual-orders.mjs");
+        return json({ ok: true, advice: stopAdvice(strategy) });
+      } catch (e) { return json({ ok: false, error: e.message }); }
     }
 
     if (url === "/api/open" && method === "POST") {

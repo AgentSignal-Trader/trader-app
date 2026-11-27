@@ -376,6 +376,23 @@ app.whenReady().then(async () => {
   setTimeout(tradingKeyTick, 60_000);
   setInterval(tradingKeyTick, 30 * 60_000);
 
+  // Orders placed by hand that are still resting: log the entry when the
+  // exchange reports the fill and place the stop that was asked for with it.
+  const pendingOrdersTick = async () => {
+    try {
+      if (!net.isOnline()) return;
+      const manual = await import("../manual-orders.mjs");
+      const adopted = await manual.adoptRestingOrders(db.getStrategies());
+      if (adopted) console.log(`[app] now following ${adopted} resting order(s) placed before order tracking`);
+      for (const r of await manual.checkPendingOrders()) {
+        if (r.outcome !== "resting") console.log(`[app] order ${r.oid}: ${r.outcome}`);
+        if (r.outcome.startsWith("filled")) notify("Limit order filled", r.outcome);
+      }
+    } catch (e) { console.warn("[app] pending order check failed:", e.message); }
+  };
+  setTimeout(pendingOrdersTick, 20_000);
+  setInterval(pendingOrdersTick, 60_000);
+
   // After sleep, check straight away instead of waiting for the next tick
   // (after a short wait — the network is usually not back the instant the Mac wakes)
   powerMonitor.on("resume", () => { console.log("[app] woke from sleep"); setTimeout(() => scheduler.poke(), 15_000); });

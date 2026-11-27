@@ -415,7 +415,7 @@ export function insertLiquidationTrade(fill, strategyId) {
 export function getTradeHistory(strategy_id, limit = 30) {
   return db.prepare(`
     SELECT * FROM trades WHERE strategy_id = ?
-    ORDER BY created_at DESC LIMIT ?
+    ORDER BY created_at DESC, id DESC LIMIT ?
   `).all(strategy_id, limit);
 }
 
@@ -863,4 +863,60 @@ export function getTradesSince(strategy_id, sinceIso) {
   return db.prepare(`
     SELECT * FROM trades WHERE strategy_id = ? AND created_at >= ? ORDER BY created_at ASC
   `).all(strategy_id, sinceIso);
+}
+
+// ── Orders placed by hand that have not filled yet (see manual-orders.mjs) ───
+// A limit order is not a position. It is recorded here when placed and only
+// becomes an "ENTERED" trade when the exchange reports the fill.
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS pending_orders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    oid         TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    asset       TEXT NOT NULL,
+    side        TEXT NOT NULL,
+    size        REAL NOT NULL,
+    limit_price REAL NOT NULL,
+    leverage    INTEGER,
+    stop_pct    REAL,
+    status      TEXT NOT NULL DEFAULT 'resting',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    resolved_at TEXT
+  )
+`);
+
+export function insertPendingOrder({ oid, strategy_id, asset, side, size, limit_price, leverage, stop_pct = null }) {
+  const info = db.prepare(`
+    INSERT INTO pending_orders (oid, strategy_id, asset, side, size, limit_price, leverage, stop_pct)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(String(oid), strategy_id, asset, side, size, limit_price, leverage ?? null, stop_pct ?? null);
+  return Number(info.lastInsertRowid);
+}
+
+export function getRestingOrders() {
+  return db.prepare("SELECT * FROM pending_orders WHERE status = 'resting' ORDER BY id ASC").all();
+}
+
+export function getPendingOrderByOid(oid) {
+  return db.prepare("SELECT * FROM pending_orders WHERE oid = ? ORDER BY id DESC LIMIT 1").get(String(oid)) ?? null;
+}
+
+export function resolvePendingOrder(id, status) {
+  db.prepare("UPDATE pending_orders SET status = ?, resolved_at = datetime('now') WHERE id = ?").run(status, id);
+}
+
+/** Correct what a trade-log row says happened (used when an old row called a resting order "entered"). */
+export function setTradeAction(id, action) {
+  db.prepare("UPDATE trades SET action = ? WHERE id = ?").run(action, id);
+}
+
+/** Manual-order rows from the last few days whose text says a limit order was entered. */
+export function getLimitEntryTrades(days = 7) {
+  return db.prepare(`
+    SELECT * FROM trades
+    WHERE created_at >= datetime('now', ?) AND action LIKE '%(limit @%' AND action LIKE '%[manual]%'
+      AND (action LIKE 'ENTERED LONG%' OR action LIKE 'SHORTED%')
+    ORDER BY id DESC
+  `).all(`-${Number(days)} days`);
 }

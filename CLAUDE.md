@@ -201,5 +201,8 @@ Why: a NEAR scalper lost five positions in a row with a sell rule (RSI ≥ 80 AN
 Rules for this feature (do not regress):
 - **A review only reads.** It never places, changes or cancels an order, and never changes a rule or a setting. The tests assert `exchange.calls.length === 0`.
 - **It reports; it does not recommend.** Prompts and findings lay out what happened and what testing showed. "No variation beat the current rules in all three periods" is a normal, frequent result and is stated as such.
-- Changing rules happens on agentsignal.app (the page links to the builder). There is no "apply" in the app.
+- **Applying a variation (`review-apply.mjs`) happens only on the owner's click**, never on a timer and never by Claude. The page first shows a preview: what changes on agentsignal.app, what changes in this app, and what it means for an open position (a changed sell rule is checked against it at the next run; leverage, stop and take-profit apply from the next position). What it replaces is saved on the review (`applied`) and **Undo** puts it back. It updates the strategy on the site (PUT, as the owning account via `AGENT_API_KEY` or a signed wallet proof) and the matching settings here. It still never places, changes or cancels an order.
+- Apply is refused when: the app is not connected to the owning account (`owner.yours` from the site), the rules on the site changed since the review, a newer review exists, or a change from that review is already applied.
+- Each strategy shows which agentsignal.app account owns it (`facts.owner`, a short wallet address or masked email from `GET /api/strategy/[id]`).
+- New top-level modules must be added to `scripts/stage-app.mjs` or they are missing from the built app; `test/stage.test.mjs` checks this.
 - Reviews read fills only from Hyperliquid so far (`exchange.getFills`). Other exchanges get a review without positions.

@@ -25,7 +25,7 @@ const STAGE = resolve(ROOT, ".app-stage");
 
 const SOURCE_FILES = [
   "analyst.mjs", "dashboard.mjs", "db.mjs", "execution.mjs", "hyperliquid.mjs", "markets.mjs", "paths.mjs",
-  "review.mjs", "review-page.mjs",
+  "review.mjs", "review-page.mjs", "review-apply.mjs",
   "runlock.mjs", "scheduler.mjs", "uniswap-api.mjs", "vultisig-account.mjs", "vultisig-vault.mjs",
   "ecosystem.config.cjs",
 ];

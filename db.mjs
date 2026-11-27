@@ -754,12 +754,20 @@ db.exec(`
   )
 `);
 
+// A variation applied from this review: what changed, and what it replaced (for undo).
+try { db.exec("ALTER TABLE strategy_reviews ADD COLUMN applied TEXT"); } catch {}
+
 const parseReview = r => r && ({
   ...r,
   facts:    JSON.parse(r.facts),
   findings: JSON.parse(r.findings),
   snapshot: r.snapshot ? JSON.parse(r.snapshot) : null,
+  applied:  r.applied ? JSON.parse(r.applied) : null,
 });
+
+export function setReviewApplied(id, applied) {
+  db.prepare("UPDATE strategy_reviews SET applied = ? WHERE id = ?").run(applied ? JSON.stringify(applied) : null, id);
+}
 
 export function insertReview({ strategy_id, trigger = "manual", window_days, facts, findings, snapshot }) {
   const info = db.prepare(`

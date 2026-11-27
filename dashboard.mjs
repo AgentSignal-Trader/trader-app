@@ -2032,6 +2032,10 @@ async function strategiesPage() {
   const user = await getAgentSignalUser();
   const isAlpha = user?.valid && user.tier === "alpha";
   const strategies = getStrategies();
+  // Which agentsignal.app account each strategy belongs to, as last seen by a
+  // review (no network call here; run a review to fill or refresh it).
+  const { getLatestReview } = await import("./db.mjs");
+  const ownerOf = id => { try { return getLatestReview(id)?.facts?.owner ?? null; } catch { return null; } };
 
   const cards = strategies.length
     ? strategies.map(s => {
@@ -2094,6 +2098,9 @@ async function strategiesPage() {
                 ${subBadge}
               </div>
               <div style="margin-top:0.3rem;font-size:0.72rem;color:rgba(255,255,255,0.35);display:flex;gap:1rem;flex-wrap:wrap">
+                ${(() => { const o = ownerOf(s.id); return o && o.kind !== "none"
+                  ? `<span title="The agentsignal.app account this strategy belongs to${o.yours ? " (the one this app is connected to)" : " (not the one this app is connected to)"}">Account: <span style="color:${o.yours ? "rgba(255,255,255,0.6)" : "#fbbf24"}">${escHtml(o.label)}</span></span>`
+                  : ""; })()}
                 <span>${s.leverage}x leverage · ${size} · ${{ kraken: "Kraken", alpaca: "Alpaca", coinbase: "Coinbase" }[s.exchange] ?? "Hyperliquid"} · every ${s.interval_minutes >= 1440 ? "day" : s.interval_minutes + "min"}${s.tp_pct ? ` · TP ${s.tp_pct}% → trail ${s.trail_pct ?? 0.5}%` : ""}</span>
                 ${latest?.date ? `<span>Signal: ${latest.date}</span>` : ""}
                 <span style="font-family:monospace">${s.id.slice(0,8)}…
@@ -4950,6 +4957,7 @@ const server = createServer(async (req, res) => {
         : `${getSignalUrl()}/strategies/${encodeURIComponent(strategy.id)}`;
       return send(shell(`Review — ${escHtml(strategy.name)}`, renderReviewBody({
         strategy, review, history: listReviews(strategy.id, 12),
+        isLatest: !review || getLatestReview(strategy.id)?.id === review.id,
         reviewerOn: skillEnabled("strategy_reviewer"), claudeFound: claudeStatus().found, builderUrl,
       }), "strategies"));
     }
@@ -4960,6 +4968,38 @@ const server = createServer(async (req, res) => {
         const { reviewStrategy } = await import("./review.mjs");
         const review = await reviewStrategy(String(id), { trigger: "manual" });
         return json({ ok: true, review_id: review.id });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
+
+    // Applying a tested variation: only ever on the owner's click, after a preview
+    // of exactly what changes. See review-apply.mjs.
+    if (url.startsWith("/api/review/apply-preview") && method === "GET") {
+      try {
+        const q = new URL("http://x" + url).searchParams;
+        const { previewApply } = await import("./review-apply.mjs");
+        return json({ ok: true, preview: await previewApply(Number(q.get("review")), Number(q.get("row"))) });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
+
+    if (url === "/api/review/apply" && method === "POST") {
+      try {
+        const { review_id, index } = JSON.parse(await readBody());
+        const { applyVariation } = await import("./review-apply.mjs");
+        return json({ ok: true, applied: await applyVariation(Number(review_id), Number(index)) });
+      } catch (e) {
+        return json({ ok: false, error: e.message });
+      }
+    }
+
+    if (url === "/api/review/undo" && method === "POST") {
+      try {
+        const { review_id } = JSON.parse(await readBody());
+        const { undoApply } = await import("./review-apply.mjs");
+        return json({ ok: true, applied: await undoApply(Number(review_id)) });
       } catch (e) {
         return json({ ok: false, error: e.message });
       }

@@ -388,6 +388,25 @@ function trimSite(data) {
   };
 }
 
+// ── What a variation changes ─────────────────────────────────────────────────
+
+const canon = v => (Array.isArray(v) ? v.map(canon)
+  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])]))
+  : v ?? null);
+/** Equal as data, whatever order the keys come in (the site's database reorders them). */
+export const sameData = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+
+const RULE_KEYS = ["long_entry", "long_exit", "short_entry", "short_exit", "entry", "exit"];
+
+/** Pure. What `changed` differs from `base` in: whole rule sets, and single risk settings. */
+export function patchOf(base, changed) {
+  const patch = { rules: {}, risk: {} };
+  for (const k of RULE_KEYS) if (changed?.[k] && !sameData(base?.[k], changed[k])) patch.rules[k] = changed[k];
+  const a = base?.risk ?? {}, b = changed?.risk ?? {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!sameData(a[k], b[k])) patch.risk[k] = b[k] ?? null;
+  return patch;
+}
+
 // ── Since the last review ────────────────────────────────────────────────────
 
 /** Pure. What a later review compares against. */
@@ -642,6 +661,14 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
   const longExit = site ? (hasConds(site.long_exit) ? site.long_exit : site.exit) : null;
   const longEntry = site ? (hasConds(site.long_entry) ? site.long_entry : site.entry) : null;
   if (!def) facts.rules_error = "the strategy's rules could not be loaded from agentsignal.app";
+
+  // Which agentsignal.app account the strategy belongs to, and whether this app
+  // is connected to that account (asked with the app's own credentials).
+  if (deps.owner !== undefined) facts.owner = deps.owner;
+  else if (deps.def === undefined) {
+    try { facts.owner = (await (await import("./review-apply.mjs")).fetchOwned(strategy.id)).owner ?? null; }
+    catch { facts.owner = null; }
+  }
   facts.rules = site ? { buy: ruleText(longEntry), sell: ruleText(longExit), short_entry: ruleText(site.short_entry), short_exit: ruleText(site.short_exit) } : null;
   facts.take_profit_pct = num(strategy.tp_pct) ?? num(siteRisk.tp_pct);
   facts.stop_loss_pct = num(strategy.sl_pct_adaptive) ?? num(strategy.sl_pct) ?? num(siteRisk.sl_pct);
@@ -727,6 +754,11 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
     try {
       const raw = await (deps.siteCheck ?? (s => fetchSiteCheck(s, engine.getSignalUrl())))(asTraded);
       facts.site = trimSite(raw);
+      // What each variation changes, so one can be applied later (review-apply.mjs).
+      facts.site?.variations?.rows.forEach((row, i) => {
+        const changed = raw.variations?.variations?.[i]?.strategy;
+        if (changed) row.patch = patchOf(asTraded, changed);
+      });
       if (facts.site) facts.site.simulated_with = { leverage: asTraded.risk.leverage ?? null, stop_loss_pct: asTraded.risk.sl_pct ?? null, take_profit_pct: asTraded.risk.tp_pct ?? null, trail_pct: asTraded.risk.trail_pct ?? null };
     } catch (e) { facts.site_error = e.message; }
   }

@@ -94,27 +94,34 @@ function uptimeHtml(up) {
   </div>`;
 }
 
-function variationsHtml(site, builderUrl) {
+function variationsHtml(site, builderUrl, { reviewId = null, canApply = false } = {}) {
   const v = site?.variations;
   if (!v) return "";
+  const hasPatch = x => x.patch && (Object.keys(x.patch.rules ?? {}).length || Object.keys(x.patch.risk ?? {}).length);
+  const applyCell = (x, i) => (canApply && hasPatch(x)
+    ? `<td><button class="btn btn-cyan" style="font-size:0.72rem;padding:0.2rem 0.6rem;white-space:nowrap" onclick="openApply(${Number(reviewId)}, ${i})">Apply…</button></td>`
+    : "<td></td>");
   const head = v.periods.map(p => `<th title="${esc(p.from)} to ${esc(p.to)}">${esc(String(p.from).slice(0, 7))}</th>`).join("");
-  const row = (x, current) => `<tr${current ? ' style="background:rgba(255,255,255,0.03)"' : ""}>
+  const row = (x, current, i = -1) => `<tr${current ? ' style="background:rgba(255,255,255,0.03)"' : ""}>
       <td style="min-width:14rem">${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${x.small_sample ? `<br><span style="${muted}">small sample</span>` : ""}</td>
       <td>${esc(x.trades)}</td><td>${esc(x.win_rate)}%</td>
       <td style="${tone(x.total_trades_pct)}">${signed(x.total_trades_pct)}</td>
       <td style="${muted}">−${esc(x.max_drawdown_pct)}%</td>
       ${(x.period_returns_pct ?? []).map(r => `<td style="${tone(r)}">${signed(r)}</td>`).join("")}
       <td>${x.beat_current_in == null ? "" : `${esc(x.beat_current_in)} of 3`}</td>
+      ${current ? "<td></td>" : applyCell(x, i)}
     </tr>`;
   return `<div class="card">
     <p class="section-label">The same rules on past prices, ${esc(site.from)} to ${esc(site.to)} (simulated)</p>
     ${site.simulated_with ? `<div style="font-size:0.78rem;${muted};margin-bottom:0.7rem">Simulated with this app's settings: ${esc(site.simulated_with.leverage ?? 1)}x leverage, ${site.simulated_with.stop_loss_pct != null ? esc(site.simulated_with.stop_loss_pct) + "% stop-loss" : "no stop-loss"}${site.simulated_with.take_profit_pct != null ? `, +${esc(site.simulated_with.take_profit_pct)}% take-profit then ${esc(site.simulated_with.trail_pct ?? "—")}% trail` : ""}.</div>` : ""}
     <div style="overflow-x:auto"><table>
-      <thead><tr><th>Change</th><th>Trades</th><th>Won</th><th title="Every trade's result added up, as % of one trade's margin. Not compounded.">All trades</th><th>Worst fall</th>${head}<th title="Periods (of 3) in which this did better than the current rules">Better in</th></tr></thead>
-      <tbody>${row(v.current, true)}${v.rows.map(x => row(x, false)).join("")}</tbody>
+      <thead><tr><th>Change</th><th>Trades</th><th>Won</th><th title="Every trade's result added up, as % of one trade's margin. Not compounded.">All trades</th><th>Worst fall</th>${head}<th title="Periods (of 3) in which this did better than the current rules">Better in</th><th></th></tr></thead>
+      <tbody>${row(v.current, true)}${v.rows.map((x, i) => row(x, false, i)).join("")}</tbody>
     </table></div>
     <ul style="margin:0.8rem 0 0 1.1rem;padding:0;font-size:0.74rem;line-height:1.5;${muted}">${(v.caveats ?? []).map(c => `<li>${esc(c)}</li>`).join("")}</ul>
-    <div style="margin-top:0.8rem;font-size:0.82rem">To try one, <a href="${esc(builderUrl)}" target="_blank" rel="noreferrer" style="color:#A8F1F7">open this strategy in the builder on agentsignal.app ↗</a>, press <b>Test variations</b>, then <b>Load into builder</b>. Nothing changes until you save there.</div>
+    <div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5">${canApply
+      ? `<b>Apply…</b> shows exactly what would change and asks you to confirm. It updates the strategy on agentsignal.app and the matching settings in this app, and it can be undone from this page. It never places or closes a trade by itself, but a changed sell rule is checked against an open position at the next run.`
+      : `To change the rules by hand, <a href="${esc(builderUrl)}" target="_blank" rel="noreferrer" style="color:#A8F1F7">open this strategy in the builder on agentsignal.app ↗</a>.`}</div>
   </div>`;
 }
 
@@ -126,8 +133,9 @@ function variationsHtml(site, builderUrl) {
  * @param {boolean} o.reviewerOn     strategy reviewer skill switched on
  * @param {boolean} o.claudeFound    Claude Code installed
  * @param {string} o.builderUrl      where this strategy's rules are edited
+ * @param {boolean} o.isLatest       this is the newest review of the strategy
  */
-export function renderReviewBody({ strategy, review, history = [], reviewerOn = false, claudeFound = false, builderUrl }) {
+export function renderReviewBody({ strategy, review, history = [], reviewerOn = false, claudeFound = false, builderUrl, isLatest = true }) {
   const id = esc(strategy.id);
   const runBtn = `<button class="btn btn-cyan" id="runReviewBtn" onclick="runReview('${id}')">${review ? "Review again" : "Run review"}</button>`;
   const header = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem">
@@ -164,6 +172,58 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
       } catch (e) { showReviewError(e.message); }
       btn.disabled = false; btn.textContent = 'Summarise with Claude';
     }
+    const escT = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const shown = v => (v === null || v === undefined ? 'not set' : v);
+    let pendingApply = null;
+    async function openApply(reviewId, index) {
+      pendingApply = null;
+      document.getElementById('applyModal').style.display = 'flex';
+      document.getElementById('applyConfirm').style.display = 'none';
+      const body = document.getElementById('applyBody');
+      body.textContent = 'Checking what this would change…';
+      try {
+        const r = await fetch('/api/review/apply-preview?review=' + reviewId + '&row=' + index);
+        const d = await r.json();
+        if (!d.ok) { body.innerHTML = '<span style="color:#f87171">' + escT(d.error) + '</span>'; return; }
+        const p = d.preview;
+        const colors = { problem: '#f87171', caution: '#fbbf24', note: 'rgba(255,255,255,0.6)' };
+        const list = (title, rows) => rows.length
+          ? '<div style="margin-top:0.8rem"><b>' + title + '</b><ul style="margin:0.3rem 0 0 1.1rem;padding:0">' + rows.map(x =>
+              '<li>' + escT(x.what) + ('to' in x ? ': ' + escT(shown(x.from)) + ' → ' + escT(shown(x.to)) : ' (replaced)') + '</li>').join('') + '</ul></div>'
+          : '';
+        body.innerHTML =
+          '<div><b>' + escT(p.strategy) + '</b></div>' +
+          '<ul style="margin:0.4rem 0 0 1.1rem;padding:0">' + p.changes.map(c => '<li>' + escT(c) + '</li>').join('') + '</ul>' +
+          list('On agentsignal.app (' + escT(p.owner.label) + ')', p.site) +
+          list('In this app', p.app) +
+          '<div style="margin-top:0.9rem">' + p.effects.map(e => '<div style="margin-bottom:0.45rem;padding-left:0.7rem;border-left:2px solid ' + (colors[e.level] || colors.note) + '">' + escT(e.text) + '</div>').join('') + '</div>' +
+          (p.blocked ? '<div style="margin-top:0.9rem;color:#f87171">' + escT(p.blocked) + '</div>' : '');
+        if (p.can_apply) { pendingApply = { review_id: reviewId, index }; document.getElementById('applyConfirm').style.display = 'inline-flex'; }
+      } catch (e) { body.innerHTML = '<span style="color:#f87171">' + escT(e.message) + '</span>'; }
+    }
+    function closeApply() { document.getElementById('applyModal').style.display = 'none'; pendingApply = null; }
+    async function confirmApply(btn) {
+      if (!pendingApply) return;
+      btn.disabled = true; btn.textContent = 'Applying…';
+      try {
+        const r = await fetch('/api/review/apply', { method: 'POST', body: JSON.stringify(pendingApply) });
+        const d = await r.json();
+        if (d.ok) { location.reload(); return; }
+        document.getElementById('applyBody').insertAdjacentHTML('beforeend', '<div style="margin-top:0.9rem;color:#f87171">' + escT(d.error) + '</div>');
+      } catch (e) { showReviewError(e.message); }
+      btn.disabled = false; btn.textContent = 'Apply';
+    }
+    async function undoApply(btn, reviewId) {
+      if (!confirm('Put the strategy back to how it was before this change?')) return;
+      btn.disabled = true; btn.textContent = 'Undoing…';
+      try {
+        const r = await fetch('/api/review/undo', { method: 'POST', body: JSON.stringify({ review_id: reviewId }) });
+        const d = await r.json();
+        if (d.ok) { location.reload(); return; }
+        showReviewError(d.error);
+      } catch (e) { showReviewError(e.message); }
+      btn.disabled = false; btn.textContent = 'Undo this change';
+    }
     function showReviewError(msg) {
       const el = document.getElementById('reviewError');
       el.textContent = msg || 'Something went wrong'; el.style.display = 'block';
@@ -179,6 +239,23 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
   }
 
   const f = review.facts;
+  const owner = f.owner ?? null;
+  const ownerLine = owner
+    ? `<div style="font-size:0.8rem;margin-bottom:1rem;color:rgba(255,255,255,0.7)">On agentsignal.app this strategy belongs to <b>${esc(owner.label)}</b>${owner.kind === "none" ? "" : owner.yours
+        ? ` <span style="color:#4ade80">— the account this app is connected to</span>`
+        : ` <span style="color:#fbbf24">— not the account this app is connected to. Sign in to that account on agentsignal.app to edit its rules.</span>`}</div>`
+    : "";
+  const applied = review.applied ?? null;
+  const active = applied && !applied.undone_at;
+  const appliedHtml = applied
+    ? `<div class="card" style="border-color:${active ? "rgba(168,241,247,0.4)" : "rgba(255,255,255,0.12)"}">
+         <p class="section-label">${active ? "Applied from this review" : "Applied, then undone"}</p>
+         <div style="font-size:0.86rem;line-height:1.5">${applied.changes.map(esc).join("<br>")}</div>
+         <div style="font-size:0.76rem;${muted};margin-top:0.4rem">Applied ${esc(applied.at)} UTC${applied.undone_at ? ` · undone ${esc(applied.undone_at)} UTC` : ""}. ${active ? "The next review will show how trading went since." : ""}</div>
+         ${active ? `<button class="btn" style="margin-top:0.7rem;border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8)" onclick="undoApply(this, ${Number(review.id)})">Undo this change</button>` : ""}
+       </div>`
+    : "";
+  const canApply = !!owner?.yours && isLatest && !active;
   const summary = review.summary
     ? `<div class="card" style="border-left:2px solid #A8F1F7;border-radius:0 12px 12px 0">
          <p class="section-label">Summary, written by your Claude Code from the figures below</p>
@@ -201,13 +278,25 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
     : "";
 
   return `<div class="container">${header}
-    <div style="font-size:0.78rem;${muted};margin-bottom:1rem">Reviewed ${esc(review.created_at)} UTC · the last ${esc(review.window_days)} days · ${esc(TRIGGER[review.trigger] ?? review.trigger)}</div>
+    <div style="font-size:0.78rem;${muted};margin-bottom:0.5rem">Reviewed ${esc(review.created_at)} UTC · the last ${esc(review.window_days)} days · ${esc(TRIGGER[review.trigger] ?? review.trigger)}</div>
+    ${ownerLine}
+    ${appliedHtml}
     ${summary}
     <div style="margin-bottom:1.5rem">${findingsHtml(review.findings)}</div>
     ${positionsHtml(f.positions)}
     ${rulesHtml(f)}
     ${uptimeHtml(f.uptime)}
-    ${variationsHtml(f.site, builderUrl)}
+    ${variationsHtml(f.site, builderUrl, { reviewId: review.id, canApply })}
     ${historyHtml}
+  </div>
+  <div id="applyModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:50;align-items:center;justify-content:center;padding:1.5rem">
+    <div style="background:#141414;border:1px solid rgba(255,255,255,0.15);border-radius:12px;max-width:620px;width:100%;max-height:85vh;overflow:auto;padding:1.5rem">
+      <p class="section-label">Apply this change?</p>
+      <div id="applyBody" style="font-size:0.86rem;line-height:1.55;color:rgba(255,255,255,0.88)">Checking…</div>
+      <div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:1.2rem">
+        <button class="btn" style="border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.75)" onclick="closeApply()">Cancel</button>
+        <button class="btn btn-cyan" id="applyConfirm" style="display:none" onclick="confirmApply(this)">Apply</button>
+      </div>
+    </div>
   </div>${script}`;
 }

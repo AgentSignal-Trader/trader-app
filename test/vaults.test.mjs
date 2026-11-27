@@ -188,14 +188,14 @@ test("a Secure Vault's pairing test signs a transaction the other device can sho
     Object.assign(seen, { vultPath: ctx.vultPath, address: ctx.address, hasSignal: !!ctx.signal });
     await ctx.onQRCodeReady("vultisig://vultisig.com?type=SignTransaction&jsonData=tx");
     ctx.onDeviceJoined("iPhone-7C", 2, 2);
-    return { address: ctx.address, sent: false };
+    return { address: ctx.address, sent_by: "the other device" };
   };
   const loadAccount = async () => { throw new Error("a Secure Vault must not be asked to sign a bare digest"); };
   const job = startPairingTest({ id }, { signTest, loadAccount, qrSvg: async p => `<svg>${p.length}</svg>` });
   assert.equal(job.message, TEST_TRANSACTION);
   assert.match(TEST_TRANSACTION, /1 wei\) on Base from this vault to itself/);
   const done = await until(job.id, j => j.status === "done");
-  assert.deepEqual(done.result, { address: v.address, sent: false });   // no signature leaves the signer: nothing to broadcast
+  assert.deepEqual(done.result, { address: v.address, sent_by: "the other device" });   // no signature leaves this app; the device that approved sends
   assert.deepEqual([seen.vultPath, seen.address, seen.hasSignal], [resolve(VAULTS_DIR, id + ".vult"), v.address, true]);
   assert.deepEqual([done.joined, done.required], [2, 2]);
 

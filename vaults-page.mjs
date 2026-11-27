@@ -162,7 +162,7 @@ function vaultsClient(root) {
     const box = dialog("<h3>Test signing with " + esc(btn.dataset.name) + "</h3>"
       + (secure
           ? "<p>The app prepares the smallest possible transaction: <strong>1 wei of ETH on Base, from this vault to itself</strong> (far less than a cent). You approve it on <strong>" + esc(other) + "</strong>.</p>"
-            + "<p><strong>The app does not send it.</strong> The signature is checked against the vault's address and thrown away, so nothing moves and no fee is paid. It has to be a real transaction because that is the only thing the other device can display and sign.</p>"
+            + "<p><strong>It is a real transaction and it will be sent.</strong> Once both have signed, the Vultisig app on " + esc(other) + " sends it: 1 wei goes from the vault back to the vault, and the vault pays the network fee, a small fraction of a cent. It has to be a real transaction because that is the only thing the other device can display and sign.</p>"
           : "<p>The app and Vultisig's server sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>")
       + (needsPw ? '<label>' + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vsTestPw" autocomplete="off"></label>' : "")
       + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsTestGo">Start</button></div>');
@@ -185,7 +185,7 @@ function vaultsClient(root) {
       if (j.status === "done") {
         dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? esc(other) : "Vultisig's server") + " signed together, and the signature is this vault's:</p>"
           + "<dl><dt>Address</dt><dd>" + esc(j.result.address) + "</dd><dt>Signed</dt><dd>" + esc(j.message) + "</dd></dl>"
-          + "<p>Pairing works. " + (secure ? "The transaction was <strong>not sent</strong>: the signature was checked and thrown away." : "Nothing was moved.") + "</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
+          + "<p>Pairing works. " + (secure ? "The Vultisig app on " + esc(other) + " sends the transaction it approved: 1 wei from the vault to itself, plus a network fee of a fraction of a cent. This app sent nothing." : "Nothing was moved.") + "</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
         return;
       }
       if (j.status === "failed" || j.status === "cancelled") {
@@ -206,7 +206,7 @@ function vaultsClient(root) {
             + '<ol class="vs-steps"><li>Open the Vultisig app on <strong>' + esc(other) + "</strong> and choose <strong>" + esc(name) + "</strong>.</li><li>Tap scan and point it at this code.</li><li>It should show: <strong>send 0.000000000000000001 ETH on Base to this vault's own address</strong>. If it shows anything else, do not approve.</li></ol>"
             + '<div class="vs-qr">' + j.qr_svg + "</div>"
             + '<p class="vs-status" id="vsStatus"></p>'
-            + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">The app will not send this transaction. The request is dropped if nothing is approved in 5 minutes.</p>'
+            + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">Approving sends this transaction from ' + esc(other) + '. The request is dropped if nothing is approved in 5 minutes.</p>'
             + '<div class="vs-actions">' + closeBtn() + "</div>");
         }
         const st = shade && shade.querySelector("#vsStatus");

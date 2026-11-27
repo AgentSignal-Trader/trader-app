@@ -30,6 +30,14 @@
  * the QR code then carries the transaction and the phone shows it. So anything
  * a Secure Vault signs here must be a transaction the SDK can describe, never
  * a bare digest. That is also what makes the phone's approval mean something.
+ *
+ * THE OTHER DEVICE SENDS THE TRANSACTION. Seen on the owner's first successful
+ * pairing (2026-11-27, on Base): this app signed, checked and discarded
+ * the signature and broadcast nothing, and the transaction was on chain within
+ * seconds. The Vultisig phone app broadcasts once both parties have signed. So
+ * for a Secure Vault, approving on the phone IS sending. Code that signs a real
+ * transaction here must expect it to be on chain already, find it by its hash
+ * or nonce, and never broadcast a second copy with a new nonce.
  * (The older single "Vultisig vault" in Settings, kept in data/vault.vult and
  * able to trade unattended, is separate and unchanged.)
  */
@@ -222,11 +230,13 @@ export function startSigning({ id, password, digest = null, purpose, message = n
 export const TEST_TRANSACTION = "Send 0.000000000000000001 ETH (1 wei) on Base from this vault to itself";
 
 /**
- * Sign, and never send, the smallest possible transaction: 1 wei on Base from
- * the vault to its own address. It has to be a real transaction because that
- * is the only thing the other device can be shown and asked to sign (see the
- * note at the top of this file). The signature is checked against the vault's
- * address and thrown away here: it is not returned, stored or broadcast.
+ * Sign the smallest possible transaction: 1 wei on Base from the vault to its
+ * own address. It has to be a real transaction because that is the only thing
+ * the other device can be shown and asked to sign (see the notes at the top of
+ * this file). This app checks the signature against the vault's address and
+ * discards it; it does not broadcast. The other device does: the transaction
+ * goes out, moving 1 wei from the vault to itself and paying a network fee
+ * (about 0.0000001 ETH when first run).
  */
 async function signTestTransaction({ vultPath, password, address, signal, onQRCodeReady, onDeviceJoined }) {
   const { Vultisig, MemoryStorage, Chain } = await import("@vultisig/sdk");
@@ -243,7 +253,7 @@ async function signTestTransaction({ vultPath, password, address, signal, onQRCo
   const sig = await vault.sign({ transaction, chain, messageHashes }, { signal, onQRCodeReady, onDeviceJoined });
   const { toCheckedEvmSignature } = await import("./vultisig-account.mjs");
   await toCheckedEvmSignature(sig, "0x" + String(messageHashes[0]).replace(/^0x/, ""), address);     // throws unless it is this vault's signature
-  return { address, sent: false };                              // the signature stops here
+  return { address, sent_by: "the other device" };              // this app broadcasts nothing; the device that approved does
 }
 
 /**

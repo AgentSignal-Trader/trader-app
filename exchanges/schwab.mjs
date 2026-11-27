@@ -14,8 +14,12 @@ import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const TOKENS_PATH = resolve(__dirname, "../data/schwab-tokens.json");
+import { DATA_DIR } from "../paths.mjs";
+// In the trader's data folder (paths.mjs), where `node schwab-auth.mjs` writes it.
+// This used to be worked out from this file's own location, which inside the
+// desktop app is the app bundle: the app never found the tokens and showed
+// "Schwab not yet authorized" however often the sign-in was completed.
+const TOKENS_PATH = resolve(DATA_DIR, "schwab-tokens.json");
 
 const BASE      = "https://api.schwabapi.com";
 const AUTH_URL  = BASE + "/v1/oauth/authorize";
@@ -31,7 +35,7 @@ function loadTokens() {
 }
 
 function saveTokens(tokens) {
-  mkdirSync(resolve(__dirname, "../data"), { recursive: true });
+  mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(TOKENS_PATH, JSON.stringify({ ...tokens, saved_at: Date.now() }, null, 2));
 }
 

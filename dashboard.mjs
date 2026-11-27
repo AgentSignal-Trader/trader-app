@@ -1259,7 +1259,7 @@ async function portfolioPage() {
 
   // ── Schwab account data ─────────────────────────────────────────────────────
   const schwab = getSchwabClient();
-  let schwabAccounts = [], schwabTotalUsd = 0;
+  let schwabAccounts = [], schwabTotalUsd = 0, schwabError = null;
   if (schwab?.isAuthorized()) {
     try {
       const raw = await schwab.getAccounts(true);
@@ -1268,7 +1268,10 @@ async function portfolioPage() {
         const eq = parseFloat(a.securitiesAccount?.currentBalances?.liquidationValue ?? a.securitiesAccount?.currentBalances?.totalCash ?? 0);
         return s + eq;
       }, 0);
-    } catch {}
+    } catch (e) {
+      console.error("[dashboard] Schwab accounts:", e.message);
+      schwabError = e.message;       // a failed read is not "no accounts"
+    }
     // Schwab open orders
     try {
       const nums = await schwab.getAccountNumbers();
@@ -1544,7 +1547,9 @@ async function portfolioPage() {
           "<span>Cash: <strong style='color:#fafafa'>$" + cashBal.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) + "</strong></span>" +
           "<span>Total: <strong style='color:#fbbf24'>$" + liqValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) + "</strong></span>" +
           "</div></div>";
-      }).join("") : `<p class="hint">No Schwab accounts found or credentials not configured.</p>`}
+      }).join("") : schwabError
+        ? `<p class="hint" style="color:#f87171">Schwab could not be read: ${escHtml(schwabError)}. Its balances are missing from Total Value until this is fixed.</p>`
+        : `<p class="hint">No Schwab accounts found or credentials not configured.</p>`}
     </div>
 
     <div id="ppane-uni" style="display:none">

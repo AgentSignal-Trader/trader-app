@@ -4922,8 +4922,10 @@ async function doCollect(e, tokenId) {
       btn.style.color = '#f87171';
       btn.style.borderColor = 'rgba(248,113,113,0.4)';
     } else {
-      const swapNote = data.swapHash ? ' + swapped ' + data.wethSwapped.toFixed(4) + ' WETH' : '';
-      btn.textContent = '✓ $' + data.usdcTotal.toFixed(2) + ' USDC' + swapNote;
+      const swapNote = data.swapHash ? ' (swapped ' + data.wethSwapped.toFixed(4) + ' WETH to USDC)' : '';
+      const got = [[data.collected0, data.sym0], [data.collected1, data.sym1]].filter(x => x[0] > 0).map(x => (+x[0].toPrecision(4)) + ' ' + x[1]).join(' + ');
+      btn.textContent = '✓ ' + (data.valueUsd != null ? '$' + data.valueUsd.toFixed(2) : 'value unknown') + ' collected: ' + got + swapNote;
+      if (data.swapNote) { if (typeof showToast === 'function') showToast(data.swapNote, 'err'); else btn.title = data.swapNote; }
       btn.style.color = '#4ade80';
       btn.style.borderColor = 'rgba(74,222,128,0.4)';
       setTimeout(() => loadPositions(), 4000);
@@ -6110,10 +6112,12 @@ const server = createServer(async (req, res) => {
           strategy_id: 'uniswap',
           action: 'COLLECT FEES',
           asset: result.pool,
-          size: result.usdcTotal,
+          // Dollar value of everything collected, swapped or not. NULL when nothing could be priced:
+          // an unknown amount must not show as $0.00.
+          size: result.valueUsd ?? 0,
           price: 1,
           leverage: 1,
-          pnl: result.usdcTotal,
+          pnl: result.valueUsd,
           result: {
             tokenId,
             collectHash: result.collectHash,
@@ -6124,6 +6128,10 @@ const server = createServer(async (req, res) => {
             sym1: result.sym1,
             wethSwapped: result.wethSwapped,
             usdcFromSwap: result.usdcFromSwap,
+            valueUsd: result.valueUsd,
+            unpriced: result.unpriced,
+            swapNote: result.swapNote,
+            failedSwapHash: result.failedSwapHash,
             directUsdc: result.directUsdc,
             usdcTotal: result.usdcTotal,
           },

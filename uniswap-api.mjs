@@ -908,7 +908,34 @@ export async function getPnl(params) {
 
 // ── Collect Fees + Auto-Swap WETH→USDC ───────────────────────────────────────
 
-const SWAP_ROUTER    = '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45';
+// Uniswap's SwapRouter02 ON BASE. Until 2026-11-27 this was 0x68b3…Fc45, which
+// is SwapRouter02 on Ethereum; on Base that address is some other contract that
+// accepts the call and does nothing, so the "swap" succeeded, moved no tokens,
+// and the collection was recorded as $0.00. Checked on chain: this one's
+// factory() is FACTORY_ADDRESS and its WETH9() is WETH_BASE.
+const SWAP_ROUTER    = '0x2626664c2603336E57B271c5C0b26F421741e481';
+// How far below the quoted price a fee swap may fill before it is refused.
+const SWAP_MAX_SLIPPAGE = 0.015;
+
+/**
+ * Pure. What a fee collection was worth in dollars.
+ * A token that was swapped counts as the USDC it fetched; anything still held
+ * counts at its price; a token with no price is listed, not counted as zero.
+ */
+export function collectionValue({ collected0, collected1, addr0, addr1, sym0, sym1, prices = {}, swappedAddr = null, usdcFromSwap = 0 }) {
+  const usdc = USDC_BASE.toLowerCase();
+  let valueUsd = 0, priced = 0;
+  const unpriced = [];
+  for (const [amount, addr, sym] of [[collected0, addr0, sym0], [collected1, addr1, sym1]]) {
+    if (!(amount > 0)) continue;
+    const a = String(addr ?? "").toLowerCase();
+    if (swappedAddr && a === swappedAddr.toLowerCase()) { valueUsd += usdcFromSwap; priced++; continue; }
+    const price = a === usdc ? 1 : prices[a];
+    if (price > 0) { valueUsd += amount * price; priced++; }
+    else unpriced.push(sym);
+  }
+  return { valueUsd: priced ? valueUsd : null, unpriced };
+}
 const USDC_BASE      = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const WETH_USDC_FEE  = 500; // 0.05% canonical WETH/USDC pool on Base
 
@@ -988,8 +1015,16 @@ export async function collectAndSwap(tokenId, recipientAddress, privateKey, toke
 
   let swapHash = null;
   let usdcFromSwap = 0;
+  let swapNote = null;               // why WETH was collected but not turned into USDC
 
-  if (wethAmount > 0n) {
+  // Dollar prices for what was collected: to value it, and to refuse a bad swap fill.
+  const prices = await getDeFiLlamaPrices([addr0, addr1].filter(Boolean));
+  const wethPrice = prices[WETH_BASE.toLowerCase()];
+  if (wethAmount > 0n && !(wethPrice > 0)) swapNote = "WETH was not swapped: no price was available to check the fill against.";
+
+  if (wethAmount > 0n && wethPrice > 0) {
+    const expectedUsdc = parseFloat(formatUnits(wethAmount, wethDecimals)) * wethPrice;
+    const minOut = BigInt(Math.floor(expectedUsdc * (1 - SWAP_MAX_SLIPPAGE) * 1e6));
     // Approve WETH to SwapRouter if needed
     const allowance = await client.readContract({
       address: WETH_BASE,
@@ -1007,7 +1042,8 @@ export async function collectAndSwap(tokenId, recipientAddress, privateKey, toke
       await client.waitForTransactionReceipt({ hash: approveHash });
     }
 
-    // Swap WETH → USDC (amountOutMinimum=0 is safe for small fee amounts on deep pool)
+    // Swap WETH → USDC, refused by the router if it would fill worse than the limit above
+    try {
     swapHash = await walletClient.writeContract({
       address: SWAP_ROUTER,
       abi: SWAP_ROUTER_ABI,
@@ -1018,11 +1054,15 @@ export async function collectAndSwap(tokenId, recipientAddress, privateKey, toke
         fee: WETH_USDC_FEE,
         recipient,
         amountIn: wethAmount,
-        amountOutMinimum: 0n,
+        amountOutMinimum: minOut,
         sqrtPriceLimitX96: 0n,
       }],
     });
-    const swapReceipt = await client.waitForTransactionReceipt({ hash: swapHash });
+    } catch (e) {
+      // The fees are already collected and in the wallet. Say the swap did not happen; do not fail the collection.
+      swapNote = `WETH was not swapped: ${String(e.shortMessage ?? e.message).slice(0, 140)}`;
+    }
+    const swapReceipt = swapHash ? await client.waitForTransactionReceipt({ hash: swapHash }) : { logs: [] };
 
     // Read USDC received from Transfer event (simpler than parsing swap return)
     const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -1037,21 +1077,32 @@ export async function collectAndSwap(tokenId, recipientAddress, privateKey, toke
         break;
       }
     }
+    // A swap that paid out nothing is not a swap, whatever its status says.
+    if (swapHash && !(usdcFromSwap > 0)) swapNote = "The swap transaction went through but no USDC arrived. The WETH is still in the wallet.";
   }
+  const swapped = usdcFromSwap > 0;
 
   // 4. Tally total USDC equivalent
   const isUsdc1 = addr1 === USDC_BASE.toLowerCase();
   const isUsdc0 = addr0 === USDC_BASE.toLowerCase();
   const directUsdc = isUsdc1 ? collected1 : isUsdc0 ? collected0 : 0;
   const usdcTotal = directUsdc + usdcFromSwap;
+  // What it was all worth, whether or not anything was swapped
+  const { valueUsd, unpriced } = collectionValue({
+    collected0, collected1, addr0, addr1, sym0, sym1, prices,
+    swappedAddr: swapped ? WETH_BASE : null, usdcFromSwap,
+  });
 
   return {
     collectHash,
-    swapHash,
+    swapHash: swapped ? swapHash : null,
+    failedSwapHash: !swapped ? swapHash : null,
+    swapNote,
+    valueUsd, unpriced,
     collected0,
     collected1,
     sym0, sym1,
-    wethSwapped: parseFloat(formatUnits(wethAmount, wethDecimals)),
+    wethSwapped: swapped ? parseFloat(formatUnits(wethAmount, wethDecimals)) : 0,
     usdcFromSwap,
     directUsdc,
     usdcTotal,

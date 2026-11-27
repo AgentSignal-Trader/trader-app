@@ -29,7 +29,7 @@ const SOURCE_FILES = [
   "runlock.mjs", "scheduler.mjs", "uniswap-api.mjs", "vultisig-account.mjs", "vultisig-vault.mjs",
   "ecosystem.config.cjs",
 ];
-const SOURCE_DIRS = ["exchanges", "public", "electron"];
+const SOURCE_DIRS = ["exchanges", "evm", "public", "electron"];
 
 const rootPkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
 const electronVersion = JSON.parse(

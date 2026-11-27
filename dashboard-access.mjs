@@ -64,12 +64,16 @@ export function accessDecision({ url = "/", headers = {}, port, token }) {
     return { allow: false, status: 403, message: "Requests from other sites are not accepted." };
   }
 
-  if (same(cookieValue(headers.cookie, ACCESS_COOKIE), token)) return { allow: true };
-
-  // First visit from a link that carries the token (the standalone dashboard prints one):
-  // keep it as a cookie and drop it from the address.
   const u = new URL(url, `http://127.0.0.1:${port}`);
-  if (same(u.searchParams.get("t"), token)) {
+  const carried = u.searchParams.get("t");
+  // The cookie is enough. A link that ALSO carries the token is still sent on
+  // without it: the pages match on the exact path, so "/portfolio?t=…" would
+  // otherwise open the wrong page, and the token should not sit in the address.
+  if (same(cookieValue(headers.cookie, ACCESS_COOKIE), token) && !same(carried, token)) return { allow: true };
+
+  // A link that carries the token (the app's first load, or the link the standalone
+  // dashboard prints): keep it as a cookie and drop it from the address.
+  if (same(carried, token)) {
     u.searchParams.delete("t");
     return {
       allow: false,

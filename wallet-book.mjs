@@ -29,7 +29,7 @@
 
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, deleteWallet,
+  listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, setWalletOrder, deleteWallet,
   getTradingWallet, setTradingWallet,
 } from "./db.mjs";
 
@@ -215,6 +215,25 @@ export async function findSmartWallets({ links, env = process.env } = {}) {
   return { added, failed };
 }
 
+/** Give a wallet a new name. Works for wallets with a key and for watched addresses. */
+export function renameWallet(id, name, { env = process.env } = {}) {
+  const e = findEntry(id, env);
+  if (e.source !== "wallets") throw new Error(`${e.name} is named in its own section of Settings.`);
+  const clean = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!clean) throw new Error("A wallet needs a name.");
+  setWalletMeta(id, { name: clean });
+  return { id, name: clean };
+}
+
+/** Save the owner's order for the list. `ids` is the new order; anything not a wallet row is ignored. */
+export function reorderWallets(ids, { env = process.env } = {}) {
+  const valid = new Set(walletBook({ env }).filter(e => e.source === "wallets").map(e => e.id));
+  const order = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter(id => valid.has(id));
+  if (!order.length) throw new Error("No wallets to order.");
+  setWalletOrder(order);
+  return { order };
+}
+
 /** Stop watching an address. Refuses anything the app holds a key for: that has its own, guarded, removal. */
 export function removeWatched(id, { env = process.env } = {}) {
   const e = findEntry(id, env);
@@ -241,6 +260,56 @@ export function countedUsd(portfolio, { lpCountedElsewhere = false } = {}) {
     }
   }
   return usd;
+}
+
+const EVM_CHAIN_IDS = new Set([1, 8453, 4663]);
+const POOL_KINDS = new Set(["lp-v2", "lp-v3", "lp-v4"]);
+const STAKING_KINDS = new Set(["staked", "bonded"]);
+
+/**
+ * The key a holding is merged under when wallets are combined (same rule as
+ * toknwrks). ETH on three chains is one asset. EVM tokens merge by contract
+ * only, because anyone can deploy a token with a familiar symbol. Staked and
+ * liquid stay apart. A Uniswap V3/V4 position is one NFT, never merged.
+ */
+export function mergeKey(h, wallet) {
+  if (h.kind === "lp-v3" || h.kind === "lp-v4") return `${wallet}:${h.id}`;
+  const bySymbol = h.kind === "native" || !EVM_CHAIN_IDS.has(h.chainId);
+  if (!bySymbol || h.kind === "bonded") return h.id;
+  return `asset:${String(h.symbol).toUpperCase()}:${h.kind === "staked" ? "staked" : "liquid"}`;
+}
+
+/**
+ * Pure. Every holding across the given wallets, the same asset combined into
+ * one row that remembers who holds it. `wallets` is [{ address, portfolio }].
+ * Returns { asset, pools, staking }: rows largest first.
+ */
+export function mergeHoldings(wallets) {
+  const merged = new Map();
+  for (const { address, portfolio } of wallets) {
+    for (const chain of portfolio?.chains ?? []) {
+      for (const h of chain.holdings ?? []) {
+        const key = mergeKey(h, address);
+        const holder = { address, chainId: h.chainId, amount: h.amount, usdValue: h.usdValue };
+        const row = merged.get(key);
+        if (!row) { merged.set(key, { ...h, parts: h.parts?.map(p => ({ ...p })), rowKey: key, wallets: [holder] }); continue; }
+        row.wallets.push(holder);
+        if (row.chainId !== h.chainId) {
+          // One asset on several networks: no single contract, name or note describes it.
+          row.contract = null; row.note = undefined; row.parts = undefined; row.chainId = -1;
+          row.name = row.kind === "staked" ? `Staked ${row.symbol}` : row.symbol;
+        }
+        row.amount = row.amount != null && h.amount != null ? row.amount + h.amount : null;
+        row.usdValue = row.usdValue != null && h.usdValue != null ? row.usdValue + h.usdValue : row.usdValue ?? h.usdValue;
+        row.parts = row.parts?.map((part, i) => {
+          const other = h.parts?.[i];
+          return other ? { symbol: part.symbol, amount: part.amount + other.amount, usdValue: part.usdValue != null && other.usdValue != null ? part.usdValue + other.usdValue : null } : part;
+        });
+      }
+    }
+  }
+  const asset = [...merged.values()].sort((a, b) => (b.usdValue ?? -1) - (a.usdValue ?? -1));
+  return { asset, pools: asset.filter(r => POOL_KINDS.has(r.kind)), staking: asset.filter(r => STAKING_KINDS.has(r.kind)) };
 }
 
 const FRESH_MS = 3 * 60_000;         // served as is

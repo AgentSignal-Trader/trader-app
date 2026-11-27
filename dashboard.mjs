@@ -363,22 +363,6 @@ th:last-child, td:last-child { padding-right: 0.25rem; }
 th.num, td.num { text-align: right; }
 td.dim { color: rgba(255,255,255,0.5); }
 
-/* Accordion: one row that opens. Used for each wallet on the Portfolio. */
-details.fold { border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; background: rgba(255,255,255,0.025); margin-bottom: 0.5rem; overflow: hidden; }
-details.fold[open] { background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.14); }
-details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.75rem; padding: 0.85rem 1.1rem; user-select: none; }
-details.fold > summary::-webkit-details-marker { display: none; }
-details.fold > summary:hover { background: rgba(255,255,255,0.03); }
-details.fold .chev { flex: none; width: 0.6rem; color: rgba(255,255,255,0.35); transition: transform 0.15s; font-size: 0.7rem; }
-details.fold[open] .chev { transform: rotate(90deg); }
-details.fold .fold-title { font-size: 0.9rem; font-weight: 600; color: #fafafa; white-space: nowrap; }
-details.fold .fold-sub { font-size: 0.72rem; color: rgba(255,255,255,0.4); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-details.fold .fold-total { margin-left: auto; font-weight: 600; font-size: 0.92rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-details.fold .fold-body { padding: 0.2rem 1.1rem 1rem 2.45rem; border-top: 1px solid rgba(255,255,255,0.07); }
-.fold-group { display: flex; align-items: baseline; gap: 0.6rem; margin: 1rem 0 0.15rem; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: rgba(255,255,255,0.5); }
-.fold-group .fold-group-total { margin-left: auto; color: rgba(255,255,255,0.7); font-variant-numeric: tabular-nums; }
-.fold-group .fold-group-note { font-weight: 400; text-transform: none; letter-spacing: 0; color: rgba(255,255,255,0.3); }
-.badge { font-size: 0.66rem; border: 1px solid currentColor; border-radius: 4px; padding: 0.05rem 0.4rem; white-space: nowrap; }
 strong { color: #fafafa; }
 .stat-row { display: flex; gap: 0.85rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
 .stat { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 0.85rem 1.25rem; min-width: 130px; }
@@ -462,54 +446,8 @@ input:focus, select:focus { border-color: rgba(168,241,247,0.4); }
 #toast.toast-err { border-color:rgba(248,113,113,0.35); color:#f87171; }
 `;
 
-// One wallet on the Portfolio's Wallets tab: what it holds, chain by chain.
-const WALLET_CHAIN_NAMES = { 1: "Ethereum", 8453: "Base", 4663: "Robinhood Chain" };
-const HOLDING_KIND_LABEL = { native: "", token: "", vault: "vault", staked: "staked", bonded: "bonded", "lp-v2": "liquidity", "lp-v3": "liquidity", "lp-v4": "liquidity" };
+// Role badges, shared by Settings and the Wallets tab (wallets-page.mjs has its own copy for the page it renders).
 const ROLE_BADGE = { watch: ["Watch", "rgba(255,255,255,0.45)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
-function walletCardHtml({ e, h, lpElsewhere, counted }, { open = false } = {}) {
-  const usd = v => "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const amt = v => v == null ? "" : Number(v) >= 1000 ? Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(+Number(v).toPrecision(5));
-  const [roleText, roleColour] = ROLE_BADGE[e.role] ?? [e.role, "#fff"];
-  const kindText = e.kind === "scw" ? "Smart wallet" + (e.controller ? ` of ${escHtml(e.controller_name ?? e.controller.slice(0, 6) + "…" + e.controller.slice(-4))}` : "") : e.kind === "address" ? "Address only" : "Wallet key";
-  const data = h?.data ?? null;
-  const chains = data ? data.chains.filter(c => c.holdings.length || c.error) : [];
-  // Closed, the row still says where the money is: "Base $7,419 · Ethereum $3,656"
-  const where = chains.filter(c => c.totalUsd >= 0.25).sort((x, y) => y.totalUsd - x.totalUsd).map(c => `${WALLET_CHAIN_NAMES[c.chainId] ?? "Chain " + c.chainId} ${usd(c.totalUsd)}`).join("  ·  ");
-  const summary = `<summary>
-      <span class="chev">▶</span>
-      <span class="fold-title">${escHtml(e.name)}</span>
-      <span style="font-family:monospace;font-size:0.72rem;color:rgba(255,255,255,0.38)">${e.address.slice(0, 6)}…${e.address.slice(-4)}</span>
-      <span class="badge" style="color:${roleColour}">${roleText}</span>
-      <span class="fold-sub">${kindText}${where ? "  ·  " + where : ""}</span>
-      <span class="fold-total" style="${data && data.totalUsd < 0.25 ? "color:rgba(255,255,255,0.35)" : ""}">${data ? usd(data.totalUsd) : h?.error ? `<span style="color:#f87171;font-weight:400;font-size:0.78rem">could not be read</span>` : "…"}</span>
-    </summary>`;
-  let body;
-  if (!data) {
-    body = `<p class="hint" style="margin-top:0.9rem;${h?.error ? "color:#f87171" : ""}">${h?.error ? "Could not be read: " + escHtml(h.error) : "Still loading. Reload the page in a moment."}</p>`;
-  } else if (!chains.length) {
-    body = `<p class="hint" style="margin-top:0.9rem">Nothing worth $0.25 or more on Ethereum, Base or Robinhood Chain.</p>`;
-  } else {
-    body = chains.map(c => {
-      const rows = c.holdings.map(x => {
-        const label = HOLDING_KIND_LABEL[x.kind] ?? x.kind;
-        const elsewhere = lpElsewhere && label === "liquidity";
-        return `<tr>
-          <td>${escHtml(x.symbol)}${label ? ` <span style="font-size:0.7rem;color:rgba(255,255,255,0.35)">${label}</span>` : ""}</td>
-          <td class="num dim">${x.amount != null ? amt(x.amount) : (x.parts ?? []).map(p => amt(p.amount) + " " + escHtml(p.symbol)).join(" + ")}</td>
-          <td class="num">${x.usdValue != null ? usd(x.usdValue) : `<span style="color:rgba(255,255,255,0.35)">no price</span>`}${elsewhere ? `<div style="font-size:0.66rem;color:rgba(255,255,255,0.35)">counted on the Uniswap tab</div>` : ""}</td>
-        </tr>`;
-      }).join("");
-      const left = [c.dustHidden ? `${c.dustHidden} under $0.25` : "", c.unpricedHidden ? `${c.unpricedHidden} with no price` : ""].filter(Boolean).join(", ");
-      return `<div class="fold-group"><span>${WALLET_CHAIN_NAMES[c.chainId] ?? "Chain " + c.chainId}</span>${left ? `<span class="fold-group-note">${left} left out</span>` : ""}<span class="fold-group-total">${usd(c.totalUsd)}</span></div>
-        ${c.error ? `<p class="hint" style="margin-top:0.4rem;color:#f87171">This chain could not be read: ${escHtml(c.error)}</p>` : ""}
-        ${rows ? `<table style="table-layout:fixed"><colgroup><col style="width:42%"><col style="width:34%"><col style="width:24%"></colgroup><tbody>${rows}</tbody></table>` : ""}
-        ${(c.warnings ?? []).length ? `<p class="hint" style="margin-top:0.4rem;color:#fbbf24">${c.warnings.map(escHtml).join(" · ")}</p>` : ""}`;
-    }).join("");
-    if (lpElsewhere && counted < data.totalUsd - 0.01) body += `<p class="hint" style="margin-top:0.9rem">${usd(counted)} of this is added to Total Value here; its liquidity positions are counted on the Uniswap tab.</p>`;
-    if (h.loading) body += `<p class="hint" style="margin-top:0.9rem">Figures from ${Math.max(1, Math.round((Date.now() - h.at) / 60000))} min ago; newer ones are loading.</p>`;
-  }
-  return `<details class="fold"${open ? " open" : ""}>${summary}<div class="fold-body">${body}</div></details>`;
-}
 
 function escHtml(v) {
   return String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -1415,6 +1353,17 @@ async function portfolioPage() {
     console.error("[dashboard] wallets on chain:", e.message);
     walletsError = e.message;
   }
+  let walletsPane = { html: "", script: "" }, walletsCss = "";
+  if (walletCards.length || walletsError) {
+    try {
+      const wp = await import("./wallets-page.mjs");
+      walletsPane = wp.renderWalletsPane({ cards: walletCards, error: walletsError });
+      walletsCss = wp.WALLETS_CSS;
+    } catch (e) {
+      console.error("[dashboard] wallets tab:", e.message);
+      walletsPane = { html: `<p class="hint" style="color:#f87171">The Wallets tab could not be drawn: ${escHtml(e.message)}</p>`, script: "" };
+    }
+  }
 
   // ── Summary calculations ────────────────────────────────────────────────────
   const cbTotalUsd = Object.values(coinbaseUsdValues).reduce((s, v) => s + (v ?? 0), 0);
@@ -1733,15 +1682,10 @@ async function portfolioPage() {
     </div>` : ""}
 
     <div id="ppane-wal" style="display:none">
-      ${walletsError ? `<p class="hint" style="color:#f87171">Wallets could not be read: ${escHtml(walletsError)}. Their holdings are missing from Total Value until this is fixed.</p>` : ""}
-      ${walletCards.length ? `<div style="display:flex;align-items:baseline;gap:0.75rem;margin:0 0.2rem 0.75rem">
-        <span class="section-label" style="margin:0">${walletCards.length} wallet${walletCards.length === 1 ? "" : "s"} on chain</span>
-        <span style="font-size:0.72rem;color:rgba(255,255,255,0.35)">largest first</span>
-        <a href="#" onclick="document.querySelectorAll('#ppane-wal details.fold').forEach(d => d.open = !this.dataset.open); this.dataset.open = this.dataset.open ? '' : '1'; this.textContent = this.dataset.open ? 'Close all' : 'Open all'; return false" style="margin-left:auto;font-size:0.72rem;color:#A8F1F7">Open all</a>
-      </div>` : ""}
-      ${[...walletCards].sort((x, y) => (y.h?.data?.totalUsd ?? -1) - (x.h?.data?.totalUsd ?? -1)).map(c => walletCardHtml(c)).join("")}
-      ${walletCards.length ? `<p class="hint" style="margin-top:0.9rem">Read on Ethereum, Base and Robinhood Chain. Holdings under $0.25 and tokens no price source knows are left out. Add or remove wallets in Settings → Wallets.</p>` : ""}
+      <style>${walletsCss}</style>
+      ${walletsPane.html}
     </div>
+    ${walletsPane.script ? `<script>${walletsPane.script}</script>` : ""}
 
     <div id="ppane-orders" style="display:none">
       ${openOrders.length > 0 ? `<div class="card"><table>
@@ -5939,6 +5883,8 @@ const server = createServer(async (req, res) => {
         const body = method === "POST" ? JSON.parse((await readBody()) || "{}") : {};
         if (url === "/api/wallet-book/role") return json({ ok: true, ...wb.setRole(String(body.id), String(body.role)) });
         if (url === "/api/wallet-book/remove") return json({ ok: true, ...wb.removeWatched(String(body.id)) });
+        if (url === "/api/wallet-book/rename") return json({ ok: true, ...wb.renameWallet(String(body.id), body.name) });
+        if (url === "/api/wallet-book/order") return json({ ok: true, ...wb.reorderWallets(body.ids) });
         if (url === "/api/wallet-book/watch" || url === "/api/wallet-book/find-smart") {
           if (!process.env.ALCHEMY_API_KEY) return json({ ok: false, error: "An Alchemy API key is needed to read wallets on chain. Add it in Settings first." });
           const { fetchSmartWalletLinks } = await import("./evm/smart-wallets.mjs");

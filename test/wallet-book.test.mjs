@@ -166,3 +166,86 @@ test("holdings are reused while fresh, refreshed behind an old answer, and a slo
   assert.ok(Date.now() - started < 1000);
   assert.deepEqual([r.get(A("9")).data, r.get(A("9")).loading], [null, true]);
 });
+
+test("a wallet can be renamed and the list put in the owner's order", async () => {
+  fresh();
+  const { renameWallet, reorderWallets } = await import("../wallet-book.mjs");
+  await addWatchAddresses(A("7"), { label: "Cold", env });
+  const cold = walletBook({ env }).find(e => e.address === A("7"));
+
+  assert.deepEqual(renameWallet("other", "  Liquidity   wallet  ", { env }), { id: "other", name: "Liquidity wallet" });
+  assert.equal(renameWallet(cold.id, "x".repeat(60), { env }).name.length, 40);
+  assert.equal(entry("other").name, "Liquidity wallet");
+  assert.throws(() => renameWallet("other", "   ", { env }), /needs a name/);
+  assert.throws(() => renameWallet("vultisig", "V", { env: { VAULT_ADDRESS: A("ab") } }), /its own section of Settings/);
+  assert.equal(db.getWallet("other").name, "Liquidity wallet");       // one name, wherever the wallet is shown
+
+  assert.deepEqual(walletBook({ env }).map(e => e.id), ["main", "other", "agent", cold.id]);
+  reorderWallets([cold.id, "other", "nope", "other"], { env });         // unknown and repeated ids are ignored
+  assert.deepEqual(walletBook({ env }).map(e => e.id), [cold.id, "other", "main", "agent"]);   // the rest keep their place after
+  reorderWallets(["agent", "main", "other", cold.id], { env });
+  assert.deepEqual(walletBook({ env }).map(e => e.id), ["agent", "main", "other", cold.id]);
+  assert.throws(() => reorderWallets(["nope"], { env }), /No wallets to order/);
+  assert.equal(db.getTradingWallet().id, "agent");                    // order never changes who trades
+});
+
+test("combined views: the same asset is one row, tokens merge by contract only, positions never merge", async () => {
+  const { mergeHoldings, mergeKey } = await import("../wallet-book.mjs");
+  const h = (chainId, kind, symbol, amount, usdValue, contract = null, extra = {}) => ({ id: `${chainId}:${kind}:${contract ?? "native"}${extra.tokenId ? ":" + extra.tokenId : ""}`, chainId, kind, symbol, name: symbol, amount, usdValue, priceUsd: 1, contract, manual: false, ...extra });
+  const wallets = [
+    { address: A("1"), portfolio: { chains: [
+      { holdings: [h(1, "native", "ETH", 1, 2000), h(1, "token", "USDC", 50, 50, A("c"))] },
+      { holdings: [h(8453, "native", "ETH", 0.5, 1000), h(8453, "token", "USDC", 5, 5, A("d")), h(8453, "lp-v3", "WETH/VVV", null, 7000, A("e"), { tokenId: "9", parts: [{ symbol: "WETH", amount: 1, usdValue: 2000 }] })] },
+    ] } },
+    { address: A("2"), portfolio: { chains: [
+      { holdings: [h(1, "token", "USDC", 20, 20, A("c")), h(1, "token", "USDC", 999, null, A("f")), h(1, "staked", "IMD", 10, 100, A("5"))] },
+      { holdings: [h(8453, "lp-v3", "WETH/VVV", null, 30, A("e"), { tokenId: "9" })] },
+    ] } },
+    { address: A("3"), portfolio: null },
+  ];
+  const m = mergeHoldings(wallets);
+  const row = (sym, contract) => m.asset.find(r => r.symbol === sym && (contract === undefined || r.wallets.length && r.rowKey.includes(contract)));
+
+  const eth = m.asset.find(r => r.symbol === "ETH");
+  assert.deepEqual([eth.amount, eth.usdValue, eth.chainId, eth.wallets.length], [1.5, 3000, -1, 2]);    // one asset across two chains
+  const usdc = m.asset.filter(r => r.symbol === "USDC");
+  assert.equal(usdc.length, 3);                                        // three contracts, three rows: a look-alike is never added in
+  assert.deepEqual(usdc.find(r => r.contract === A("c")).wallets.map(w => w.address), [A("1"), A("2")]);
+  assert.equal(usdc.find(r => r.contract === A("c")).usdValue, 70);
+  assert.equal(m.pools.length, 2);                                     // the same position id in two wallets stays two rows
+  assert.deepEqual(m.staking.map(r => r.symbol), ["IMD"]);
+  assert.deepEqual(m.asset.map(r => r.usdValue).slice(0, 3), [7000, 3000, 100]);   // largest first
+  assert.equal(m.asset.at(-1).usdValue, null);                         // unpriced last
+  assert.notEqual(mergeKey(wallets[0].portfolio.chains[1].holdings[2], A("1")), mergeKey(wallets[1].portfolio.chains[1].holdings[0], A("2")));
+});
+
+test("the Wallets tab draws every wallet, and its page script is valid", async () => {
+  const { renderWalletsPane, WALLETS_CSS } = await import("../wallets-page.mjs");
+  const e = (id, name, address, over = {}) => ({ id, name, address, kind: "address", role: "watch", controller: null, ...over });
+  const data = { address: A("1"), totalUsd: 2050, chains: [{ chainId: 1, totalUsd: 2050, dustHidden: 2, unpricedHidden: 7, warnings: ["prices delayed"], holdings: [
+    { id: "1:native:native", chainId: 1, kind: "native", symbol: "ETH", name: "Ether", amount: 1, priceUsd: 2000, usdValue: 2000, contract: null, manual: false },
+    { id: "1:token:c", chainId: 1, kind: "token", symbol: "<b>X</b>", name: "Odd", amount: 50, priceUsd: 0.000123, usdValue: 50, contract: A("c"), manual: false },
+  ] }] };
+  const cards = [
+    { e: e("w1", "Cold & <safe>", A("1")), h: { data, at: Date.now(), loading: false, error: null }, lpElsewhere: false, counted: 2050 },
+    { e: e("w2", "Smart", A("2"), { kind: "scw", controller: A("1"), controller_name: "Cold & <safe>" }), h: { data: null, at: 0, loading: false, error: "rpc down" }, lpElsewhere: false, counted: 0 },
+    { e: e("w3", "Slow", A("3"), { role: "manual" }), h: { data: null, at: 0, loading: true, error: null }, lpElsewhere: false, counted: 0 },
+  ];
+  const { html, script } = renderWalletsPane({ cards });
+  assert.equal((html.match(/class="wl-card"/g) ?? []).length, 3);
+  assert.match(html, /value="Cold &amp; &lt;safe&gt;"/);                // names are escaped, in the field and everywhere else
+  assert.doesNotMatch(html, /<b>X<\/b>/);
+  assert.match(html, /\$2,050\.00/);
+  assert.match(html, /\$0\.000123/);
+  assert.match(html, /Could not be read/);
+  assert.match(html, /Loading…/);
+  assert.match(html, /controlled by Cold &amp; &lt;safe&gt;/);
+  assert.match(html, /Left out: 2 holdings under \$0\.25 and 7 tokens with no known price/);
+  assert.match(html, /Cold &amp; &lt;safe&gt;, Ethereum: prices delayed/);
+  assert.match(html, /etherscan\.io\/address\/0xcccc/);
+  for (const v of ["wallet", "asset", "pools", "staking"]) assert.match(html, new RegExp(`data-pane="${v}"`));
+  new Function("document", "localStorage", "fetch", script);            // parses
+  assert.ok(WALLETS_CSS.includes(".wl-card"));
+
+  assert.match(renderWalletsPane({ cards: [], error: "no Alchemy key" }).html, /could not be read: no Alchemy key/);
+});

@@ -541,7 +541,8 @@ function storeKey(id, key) {
 // Everything that returns wallets for SIGNING (listWallets, getTradingWallet)
 // leaves watched rows out, so no caller is ever handed a row without a key.
 export const KEY_NONE = "none";
-for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT"]) {
+//   sort_order  the owner's order for the list (drag to reorder); NULL = after the ordered ones, oldest first
+for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT", "sort_order INTEGER"]) {
   try { db.exec(`ALTER TABLE wallets ADD COLUMN ${col}`); } catch {}
 }
 
@@ -553,7 +554,13 @@ export function listWalletRowsRaw() {
 /** Every row, watched ones included, with the key column left out. For the wallet list. */
 export function listWalletBookRows() {
   return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at,
-                            (key != ?) AS has_key FROM wallets ORDER BY created_at ASC`).all(KEY_NONE);
+                            (key != ?) AS has_key FROM wallets ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC`).all(KEY_NONE);
+}
+
+/** Save the owner's order for the wallet list: the ids, first to last. Ids not given keep their place after these. */
+export function setWalletOrder(ids) {
+  const set = db.prepare("UPDATE wallets SET sort_order = ? WHERE id = ?");
+  db.transaction(() => { ids.forEach((id, i) => set.run(i, id)); })();
 }
 
 /** An address the app only watches. No key is stored for it. */

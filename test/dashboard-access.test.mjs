@@ -45,3 +45,12 @@ test("a link carrying the token sets the cookie and drops the token from the add
   assert.match(first.setCookie, new RegExp(`^${ACCESS_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict$`));
   assert.equal(accessDecision({ url: "/?t=wrong", port, token, headers: { host: "127.0.0.1:4100" } }).status, 401);
 });
+
+test("a link carrying the token is cleaned even when the cookie is already held", () => {
+  // The desktop app sets the cookie and also puts the token on its first address.
+  const d = ask({ url: `/portfolio?t=${token}` });
+  assert.equal(d.allow, false);
+  assert.equal(d.redirect, "/portfolio");                       // the pages match on the exact path
+  assert.deepEqual(ask({ url: "/portfolio" }), { allow: true });
+  assert.deepEqual(ask({ url: "/review?id=abc&t=stale" }), { allow: true });   // someone else's or an old token: the cookie still decides
+});

@@ -126,7 +126,11 @@ export function shareInfo(id) {
 
 /** Every vault share in the wallet list, with what is known about each. */
 export function listShares() {
-  return listWalletBookRows().filter(r => r.is_vault).map(r => ({ id: r.id, name: r.name, address: r.address, kind: r.kind, ...(shareInfo(r.id) ?? { file_present: false }) }));
+  return listWalletBookRows().filter(r => r.is_vault).map(r => ({
+    id: r.id, name: r.name, address: r.address, kind: r.kind,
+    show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
+    ...(shareInfo(r.id) ?? { file_present: false }),
+  }));
 }
 
 /** Take a share out of the app. The owner's own copy of the file, and the vault itself, are untouched. */

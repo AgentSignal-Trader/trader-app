@@ -2934,6 +2934,10 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         <input type="checkbox" ${b.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${escHtml(b.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />
         Portfolio
       </label>
+      <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;font-size:0.75rem;color:rgba(255,255,255,0.45)" title="Show this wallet's Uniswap positions on the Yield page">
+        <input type="checkbox" ${b.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${escHtml(b.id)}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />
+        Uniswap
+      </label>
       <button type="button" data-wallet="${escHtml(b.id)}" onclick="removeWatched(this)" style="background:none;border:1px solid rgba(248,113,113,0.3);color:#f87171;border-radius:6px;padding:0.2rem 0.55rem;font-size:0.72rem;cursor:pointer">Remove</button>
     </div>`).join("");
   const watchedSection = `
@@ -4722,12 +4726,34 @@ function renderUniswapPage() {
 .uni-loading-row td { text-align: center; padding: 3rem; color: rgba(255,255,255,0.4); font-size: 0.85rem; }
 .uni-chevron { color: rgba(255,255,255,0.3); transition: transform 0.2s; display: inline-block; font-size: 0.7rem; }
 .uni-chevron.open { transform: rotate(180deg); }
+/* 2026-11-27: the same look as the Portfolio's Wallets tab. No outlines, rows parted by one faint line. */
+.uni-stat { border: 0; background: rgba(255,255,255,0.045); }
+.uni-table th { background: none; border: 0; font-weight: 500; font-size: 0.66rem; letter-spacing: 0.08em; color: rgba(255,255,255,0.38); }
+.uni-table td { border: 0; border-top: 1px solid rgba(255,255,255,0.06); font-variant-numeric: tabular-nums; }
+.uni-table th:first-child, .uni-table td:first-child { padding-left: 1rem; }
+.uni-table th:last-child, .uni-table td:last-child { padding-right: 1rem; }
+.uni-table tbody tr:hover td { background: rgba(255,255,255,0.03); }
+.uni-expand-row td { border-top: 0; }
+.uni-fees-box { border: 0; background: rgba(255,255,255,0.04); }
+.uni-wallet { display: inline-block; margin-left: 0.45rem; border-radius: 999px; background: rgba(255,255,255,0.07); padding: 0.04rem 0.45rem; font-size: 0.62rem; color: rgba(255,255,255,0.55); }
+.yl-chain { background: rgba(255,255,255,0.045); border-radius: 10px; margin-bottom: 0.65rem; overflow: hidden; }
+.yl-chain > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.75rem; padding: 0.8rem 1rem; user-select: none; }
+.yl-chain > summary::-webkit-details-marker { display: none; }
+.yl-chain > summary:hover { background: rgba(255,255,255,0.025); }
+.yl-chain .yl-chev { flex: none; width: 0.8rem; color: rgba(255,255,255,0.4); font-size: 0.7rem; transition: transform 0.15s; }
+.yl-chain[open] .yl-chev { transform: rotate(90deg); }
+.yl-chain .yl-name { font-size: 0.92rem; font-weight: 600; color: #fff; }
+.yl-chain .yl-meta { font-size: 0.72rem; color: rgba(255,255,255,0.4); }
+.yl-chain .yl-fees { margin-left: auto; font-size: 0.74rem; color: #A8F1F7; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yl-chain .yl-total { min-width: 7.5rem; text-align: right; font-size: 1.02rem; font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yl-chain .yl-total.zero { color: rgba(255,255,255,0.3); font-weight: 500; }
+.yl-chain .yl-body { border-top: 1px solid rgba(255,255,255,0.07); }
 </style>
 
 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem">
   <div>
     <h1 style="font-size:1.5rem;font-weight:700;color:#fafafa;letter-spacing:-0.03em">Yield</h1>
-    <p id="uniWalletLine" style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-top:0.25rem">V3 + V4 · Base</p>
+    <p id="uniWalletLine" style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-top:0.25rem">Uniswap V3 + V4</p>
   </div>
   <a href="${getSignalUrl()}/lp-backtest" target="_blank" rel="noopener"
     title="Test rotating a pool position into a long on a pullback, on past prices"
@@ -4755,23 +4781,27 @@ function renderUniswapPage() {
   ⚠ <span id="uniErrorMsg"></span>
 </div>
 
-<div id="uniTableWrap" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:12px;overflow:hidden">
-  <table class="uni-table">
-    <thead>
-      <tr>
-        <th style="text-align:left">Pair</th>
-        <th style="text-align:left">Status</th>
-        <th>Liquidity</th>
-        <th>Fees</th>
-        <th>Return</th>
-        <th style="width:2rem"></th>
-      </tr>
-    </thead>
-    <tbody id="uniTableBody">
-      <tr class="uni-loading-row"><td colspan="6">Loading positions…</td></tr>
-    </tbody>
-  </table>
-</div>
+<details class="yl-chain" id="ychain-base" open>
+  <summary><span class="yl-chev">▶</span><span class="yl-name">Base</span><span class="yl-meta" id="ymeta-base">V3 + V4 · loading…</span><span class="yl-fees" id="yfees-base"></span><span class="yl-total zero" id="ytotal-base">…</span></summary>
+  <div class="yl-body" id="uniTableWrap">
+    <table class="uni-table">
+      <thead>
+        <tr>
+          <th style="text-align:left">Pair</th>
+          <th style="text-align:left">Status</th>
+          <th>Liquidity</th>
+          <th>Fees</th>
+          <th>Return</th>
+          <th style="width:2rem"></th>
+        </tr>
+      </thead>
+      <tbody id="uniTableBody">
+        <tr class="uni-loading-row"><td colspan="6">Loading positions…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+<div id="yOtherChains"></div>
 
 <script>
 const _uniPositions = [];
@@ -4799,6 +4829,45 @@ function uVersionBadge(v) {
   return v === 'v4' ? '<span class="uni-badge-v4">v4</span>' : '<span class="uni-badge-v3">v3</span>';
 }
 
+// One line per chain in its accordion header, and the tiles above add every chain together.
+const _chainTotals = {};
+const yUsd = n => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function ySetChain(chain, positions, note) {
+  const liq = positions.reduce((s, p) => s + (p.totalLiquidityUsd ?? 0), 0);
+  const fees = positions.reduce((s, p) => s + (p.totalFeesUsd ?? 0), 0);
+  const inRange = positions.filter(p => p.inRange).length;
+  _chainTotals[chain] = { count: positions.length, inRange, liq, fees, priced: positions.some(p => p.totalLiquidityUsd !== null) };
+  const meta = document.getElementById('ymeta-' + chain), total = document.getElementById('ytotal-' + chain), feesEl = document.getElementById('yfees-' + chain);
+  if (meta) meta.textContent = note || (positions.length ? positions.length + ' position' + (positions.length > 1 ? 's' : '') + ' · ' + inRange + ' in range' : 'No positions');
+  if (total) { total.textContent = positions.length ? yUsd(liq) : '$0.00'; total.classList.toggle('zero', !positions.length); }
+  if (feesEl) feesEl.textContent = fees > 0.005 ? '+' + yUsd(fees) + ' fees' : '';
+  const all = Object.values(_chainTotals);
+  const count = all.reduce((s, c) => s + c.count, 0);
+  document.getElementById('sumCount').textContent = count;
+  document.getElementById('sumInRange').textContent = all.reduce((s, c) => s + c.inRange, 0);
+  document.getElementById('sumLiquidity').textContent = all.some(c => c.priced) ? yUsd(all.reduce((s, c) => s + c.liq, 0)) : '—';
+  document.getElementById('sumFees').textContent = all.some(c => c.priced) ? yUsd(all.reduce((s, c) => s + c.fees, 0)) : '—';
+  if (count) document.getElementById('uniSummary').style.display = 'grid';
+}
+
+// Which wallet a position belongs to, by the name it has in Settings
+let _walletNames = null;
+async function yLoadWalletNames() {
+  if (_walletNames) return;
+  _walletNames = {};
+  try {
+    const d = await fetch('/api/wallet-book').then(r => r.json());
+    for (const w of (d.wallets || [])) if (w.address) _walletNames[w.address.toLowerCase()] = { name: w.name, canKey: w.signs_with === 'key', signsWith: w.signs_with };
+  } catch {}
+}
+function uWallet(address) {
+  if (!address) return '';
+  const w = _walletNames && _walletNames[String(address).toLowerCase()];
+  const label = w ? w.name : String(address).slice(0, 6) + '…' + String(address).slice(-4);
+  const span = document.createElement('span'); span.className = 'uni-wallet'; span.textContent = label; span.title = address;
+  return span.outerHTML;
+}
+
 // A position is worth showing while it holds liquidity or has uncollected fees.
 // Closed positions (liquidity withdrawn, nothing owed) stay in the wallet as
 // empty NFTs forever — those are hidden.
@@ -4815,6 +4884,7 @@ async function loadPositions() {
   document.getElementById('uniTableBody').innerHTML = '<tr class="uni-loading-row"><td colspan="6">Loading positions…</td></tr>';
 
   try {
+    await yLoadWalletNames();
     const [v3Res, v4Res] = await Promise.allSettled([
       fetch('/uniswap/positions').then(r => r.json()),
       fetch('/uniswap/v4/positions').then(r => r.json()),
@@ -4834,29 +4904,22 @@ async function loadPositions() {
       const addrs = addrData.addresses || (addrData.address ? [addrData.address] : []);
       _uniAddress = addrs[0] || '';
       const walletLabel = addrs.length > 1 ? addrs.length + ' wallets' : addrs[0] ? addrs[0].slice(0,6) + '…' + addrs[0].slice(-4) : '';
-      document.getElementById('uniWalletLine').textContent = 'V3 + V4 · Base' + (walletLabel ? ' · ' + walletLabel : '');
+      document.getElementById('uniWalletLine').textContent = 'Uniswap V3 + V4' + (walletLabel ? ' · ' + walletLabel : '');
     } catch {}
 
     if (allPositions.length === 0) {
       const noAlchemy = v4Res.status === 'fulfilled' && v4Res.value.noAlchemy;
       document.getElementById('uniTableBody').innerHTML =
         '<tr><td colspan="6" style="text-align:center;padding:3rem;color:rgba(255,255,255,0.35);font-size:0.85rem">' +
-        'No Uniswap positions found on Base' +
+        'No Uniswap positions on Base' +
         (noAlchemy ? '<br><span style="font-size:0.72rem;color:rgba(255,255,255,0.25)">Add ALCHEMY_API_KEY to .env to also check V4 positions</span>' : '') +
         '</td></tr>';
+      ySetChain('base', []);
       return;
     }
 
-    // Summary tiles
-    const totalLiq = allPositions.reduce((s, p) => s + (p.totalLiquidityUsd ?? 0), 0);
-    const totalFees = allPositions.reduce((s, p) => s + (p.totalFeesUsd ?? 0), 0);
-    const inRangeCount = allPositions.filter(p => p.inRange).length;
-    const hasPrices = allPositions.some(p => p.totalLiquidityUsd !== null);
-    document.getElementById('sumCount').textContent = allPositions.length;
-    document.getElementById('sumInRange').textContent = inRangeCount;
-    document.getElementById('sumLiquidity').textContent = hasPrices ? uFmt(totalLiq) : '—';
-    document.getElementById('sumFees').textContent = hasPrices ? uFmt(totalFees) : '—';
-    document.getElementById('uniSummary').style.display = 'grid';
+    // Header of the Base accordion, and the tiles above (every chain added together)
+    ySetChain('base', allPositions);
 
     // Render table
     renderUniTable(allPositions);
@@ -4897,7 +4960,7 @@ function renderUniTable(positions) {
       '<div class="pos-avatar" style="background:' + avatarBg1 + '">' + p.token1.symbol.slice(0,2).toUpperCase() + '</div>' +
       '</div>' +
       '<div><div style="font-weight:600;color:#fafafa">' + p.token0.symbol + '/' + p.token1.symbol + uVersionBadge(p.version) + '</div>' +
-      '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + '</div></div>' +
+      '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + uWallet(p.walletAddress) + '</div></div>' +
       '</div></td>' +
       '<td>' + uStatusBadge(p) + '</td>' +
       '<td style="text-align:right"><div style="color:#fafafa;font-weight:500">' + liqVal + '</div>' + liqSub + '</td>' +
@@ -4930,6 +4993,18 @@ function toggleUniRow(tokenId) {
   }
 }
 
+// The app can collect only for a wallet whose key it holds. A vault or a watched address is shown, not signed for.
+function yCanCollect(pos) {
+  const w = _walletNames && pos.walletAddress && _walletNames[String(pos.walletAddress).toLowerCase()];
+  return !w || w.canKey;
+}
+function yWhyNoCollect(pos) {
+  const w = _walletNames && pos.walletAddress && _walletNames[String(pos.walletAddress).toLowerCase()];
+  if (!w || w.canKey || !pos.hasFees) return '';
+  const why = w.signsWith === 'phone' ? 'Collecting with a vault that signs on another device is not built yet.' : w.signsWith === 'password' ? 'Collecting with this vault is not built yet.' : 'This wallet is watched: the app holds no key for it.';
+  return '<div style="font-size:0.7rem;color:rgba(255,255,255,0.4);margin:0.2rem 0 0.4rem">' + why + '</div>';
+}
+
 function renderExpandedRow(pos) {
   const container = document.getElementById('uexpbody-' + pos.tokenId);
   container.innerHTML =
@@ -4950,9 +5025,9 @@ function renderExpandedRow(pos) {
     '<div class="uni-detail-section">' +
     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.5rem">' +
     '<div class="dlabel">Uncollected Fees</div>' +
-    (pos.hasFees && pos.version === 'v3' ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="doCollect(event,this.dataset.tid)" title="Collect fees on-chain using AGENT_PRIVATE_KEY">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="doCollect(event,this.dataset.tid)" title="Collect fees on-chain using AGENT_PRIVATE_KEY">Collect fees</button>' : '') +
     (pos.hasFees && pos.version === 'v4' ? '<a href="https://app.uniswap.org/positions/v4/base/' + pos.tokenId + '" target="_blank" rel="noopener noreferrer" class="uni-collect-btn" style="text-decoration:none;display:inline-block">Collect fees ↗</a>' : '') +
-    '</div>' +
+    '</div>' + yWhyNoCollect(pos) +
     '<div class="uni-detail-row"><span>' + pos.token0.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees0).toFixed(4) + (pos.fees0Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees0Usd) + ')</span>' : '') + '</span></div>' +
     '<div class="uni-detail-row"><span>' + pos.token1.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees1).toFixed(4) + (pos.fees1Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees1Usd) + ')</span>' : '') + '</span></div>' +
     '</div>' +
@@ -5103,30 +5178,7 @@ document.head.appendChild(_uniStyle);
 loadPositions();
 </script>
 
-<!-- ── Arbitrum + Ethereum V3 ─────────────────────────────────────────────── -->
-<div style="margin-top:2.5rem">
-  ${["arbitrum","ethereum"].map(chain => `
-    <details id="chain-section-${chain}" style="margin-bottom:1.5rem">
-      <summary style="list-style:none;display:flex;align-items:center;gap:0.65rem;cursor:pointer;padding:0.6rem 0.9rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:8px;font-size:0.82rem;font-weight:600;color:rgba(255,255,255,0.7);user-select:none">
-        <span style="font-size:0.75rem;background:${chain==="arbitrum"?"rgba(100,160,250,0.15)":"rgba(150,120,250,0.15)"};color:${chain==="arbitrum"?"#64a0fa":"#967cfa"};border:1px solid ${chain==="arbitrum"?"rgba(100,160,250,0.3)":"rgba(150,120,250,0.3)"};border-radius:4px;padding:0.1rem 0.45rem">${chain==="arbitrum"?"Arbitrum":"Ethereum"}</span>
-        Uniswap V3 Positions
-        <span id="${chain}-count" style="font-size:0.72rem;color:rgba(255,255,255,0.35);font-weight:400;margin-left:auto"></span>
-      </summary>
-      <div style="margin-top:0.75rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden">
-        <table class="uni-table">
-          <thead><tr>
-            <th style="text-align:left">Pair</th>
-            <th style="text-align:left">Status</th>
-            <th>Liquidity</th>
-            <th>Fees</th>
-            <th></th>
-          </tr></thead>
-          <tbody id="${chain}-tbody"><tr class="uni-loading-row"><td colspan="5">Loading…</td></tr></tbody>
-        </table>
-      </div>
-    </details>
-  `).join("")}
-</div>
+<!-- The other chains are drawn into #yOtherChains, under Base, by the script further down. -->
 
 <!-- ── Staking Contracts ──────────────────────────────────────────────────── -->
 <div style="margin-top:2.5rem">
@@ -5141,7 +5193,7 @@ loadPositions();
       const CHAIN_LABELS = { base: 'Base', arbitrum: 'Arbitrum', ethereum: 'Ethereum' };
       const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#64a0fa', ethereum: '#967cfa' };
       return contracts.map(c => `
-        <div id="staking-row-${c.id}" style="display:flex;align-items:center;gap:0.75rem;padding:0.7rem 0.9rem;border:1px solid rgba(255,255,255,0.08);border-radius:8px;margin-bottom:0.5rem;background:rgba(255,255,255,0.02)">
+        <div id="staking-row-${c.id}" style="display:flex;align-items:center;gap:0.75rem;padding:0.75rem 1rem;border-radius:10px;margin-bottom:0.5rem;background:rgba(255,255,255,0.045)">
           <span style="font-size:0.7rem;background:rgba(255,255,255,0.06);color:${CHAIN_COLORS[c.chain]||'#A8F1F7'};border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:0.1rem 0.45rem;flex-shrink:0">${CHAIN_LABELS[c.chain]||c.chain}</span>
           <div style="flex:1;min-width:0">
             <div style="font-size:0.82rem;font-weight:600;color:#fafafa">${c.name}${c.token_symbol ? ` <span style="color:rgba(255,255,255,0.4);font-weight:400">(${c.token_symbol})</span>` : ''}</div>
@@ -5156,43 +5208,47 @@ loadPositions();
 </div>
 
 <script>
-// ── Arbitrum + Ethereum position loader ──────────────────────────────────────
-async function loadChainPositions(chain) {
-  const tbody = document.getElementById(chain + '-tbody');
-  const countEl = document.getElementById(chain + '-count');
+// ── Arbitrum, Ethereum and Robinhood Chain: the same accordion as Base ───────
+const Y_OTHER = [
+  { key: 'arbitrum', name: 'Arbitrum', note: 'V3', app: 'arbitrum' },
+  { key: 'ethereum', name: 'Ethereum', note: 'V3', app: 'ethereum' },
+  { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4', app: null },
+];
+document.getElementById('yOtherChains').innerHTML = Y_OTHER.map(c =>
+  '<details class="yl-chain" id="ychain-' + c.key + '">' +
+  '<summary><span class="yl-chev">▶</span><span class="yl-name">' + c.name + '</span><span class="yl-meta" id="ymeta-' + c.key + '">' + c.note + ' · loading…</span><span class="yl-fees" id="yfees-' + c.key + '"></span><span class="yl-total zero" id="ytotal-' + c.key + '">…</span></summary>' +
+  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th style="width:5rem"></th></tr></thead>' +
+  '<tbody id="' + c.key + '-tbody"><tr class="uni-loading-row"><td colspan="5">Loading…</td></tr></tbody></table></div></details>').join('');
+
+async function loadChainPositions(c) {
+  const tbody = document.getElementById(c.key + '-tbody');
+  const cell = (html, style) => '<tr class="uni-loading-row"><td colspan="5"' + (style ? ' style="' + style + '"' : '') + '>' + html + '</td></tr>';
   try {
-    const walletData = await fetch('/uniswap/wallet').then(r => r.json());
-    const addresses = walletData.addresses || (walletData.address ? [walletData.address] : []);
-    if (!addresses.length) { tbody.innerHTML = '<tr class="uni-loading-row"><td colspan="5">No wallet configured.</td></tr>'; return; }
-    const res = await fetch('/uniswap/' + chain + '/positions');
-    const data = await res.json();
-    const positions = (data.positions ?? []).filter(uniHasValue);
-    countEl.textContent = positions.length ? positions.length + ' position' + (positions.length > 1 ? 's' : '') : 'none';
-    if (!positions.length) {
-      tbody.innerHTML = '<tr class="uni-loading-row"><td colspan="5">No V3 positions on ' + (chain === 'arbitrum' ? 'Arbitrum' : 'Ethereum') + '.</td></tr>';
-      return;
-    }
+    await yLoadWalletNames();
+    const data = await fetch('/uniswap/' + c.key + '/positions').then(r => r.json());
+    if (data.error) { tbody.innerHTML = cell(data.error, 'color:#f87171'); ySetChain(c.key, [], 'Could not be read'); return; }
+    const positions = (data.positions ?? []).filter(uniHasValue).sort((a, b) => (b.totalLiquidityUsd ?? 0) - (a.totalLiquidityUsd ?? 0));
+    ySetChain(c.key, positions);
+    if (!positions.length) { tbody.innerHTML = cell('No positions on ' + c.name + '.'); return; }
     tbody.innerHTML = positions.map(p => {
-      const pair = p.token0.symbol + '/' + p.token1.symbol + ' · ' + p.feeDisplay;
-      const liq = p.totalLiquidityUsd !== null ? '$' + p.totalLiquidityUsd.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
-      const fees = p.totalFeesUsd !== null ? '$' + p.totalFeesUsd.toFixed(2) : '—';
-      const status = !p.hasLiquidity ? '<span class="uni-badge-closed">Closed</span>' : p.inRange ? '<span class="uni-badge-inrange">In Range</span>' : '<span class="uni-badge-outrange">Out of Range</span>';
-      const chainLabel = chain === 'arbitrum' ? 'arbitrum' : 'ethereum';
-      const manageUrl = 'https://app.uniswap.org/positions/v3/' + chainLabel + '/' + p.tokenId;
-      return '<tr><td>' + pair + '</td><td>' + status + '</td><td style="text-align:right">' + liq + '</td><td style="text-align:right;color:#A8F1F7">' + fees + '</td><td style="text-align:right"><a href="' + manageUrl + '" target="_blank" rel="noopener" style="font-size:0.7rem;color:rgba(168,241,247,0.6)">Manage ↗</a></td></tr>';
+      const liq = p.totalLiquidityUsd !== null ? uFmt(p.totalLiquidityUsd) : '—';
+      const liqSub = p.totalLiquidityUsd !== null && (p.amount0 > 0 || p.amount1 > 0)
+        ? '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.1rem">' + p.amount0.toFixed(3) + ' ' + p.token0.symbol + ' + ' + p.amount1.toFixed(3) + ' ' + p.token1.symbol + '</div>' : '';
+      const fees = p.totalFeesUsd !== null && p.totalFeesUsd !== undefined ? uFmt(p.totalFeesUsd) : '—';
+      const manage = c.app ? '<a href="https://app.uniswap.org/positions/' + (p.version === 'v4' ? 'v4' : 'v3') + '/' + c.app + '/' + p.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none">Manage ↗</a>' : '';
+      return '<tr style="cursor:default"><td><div style="font-weight:600;color:#fafafa">' + p.token0.symbol + '/' + p.token1.symbol + uVersionBadge(p.version || 'v3') + '</div>' +
+        '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + uWallet(p.walletAddress) + '</div></td>' +
+        '<td style="text-align:left">' + uStatusBadge(p) + '</td>' +
+        '<td><div style="color:#fafafa;font-weight:500">' + liq + '</div>' + liqSub + '</td>' +
+        '<td style="color:' + (p.hasFees ? '#A8F1F7' : 'rgba(255,255,255,0.3)') + '">' + fees + '</td>' +
+        '<td>' + manage + '</td></tr>';
     }).join('');
-  } catch(e) {
-    tbody.innerHTML = '<tr class="uni-loading-row"><td colspan="5" style="color:#f87171">Error: ' + e.message + '</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = cell('Error: ' + e.message, 'color:#f87171');
+    ySetChain(c.key, [], 'Could not be read');
   }
 }
-
-// Auto-load when section is opened
-['arbitrum','ethereum'].forEach(chain => {
-  let loaded = false;
-  document.getElementById('chain-section-' + chain).addEventListener('toggle', function() {
-    if (this.open && !loaded) { loaded = true; loadChainPositions(chain); }
-  });
-});
+Y_OTHER.forEach(c => loadChainPositions(c));
 
 // ── Staking balance loader ────────────────────────────────────────────────────
 async function loadStakingBalances() {
@@ -6229,6 +6285,15 @@ const server = createServer(async (req, res) => {
       if (getEnvValue("VAULT_SHOW_ON_UNISWAP") === "true" && va && !list.some(e => e.address.toLowerCase() === va.toLowerCase())) {
         list.push({ address: va, key: null });
       }
+      // Vault shares and watched addresses with "Uniswap" ticked (wallet-book.mjs): their
+      // positions are shown. The app holds no key for them, so `key` is null.
+      try {
+        const { walletBook } = await import("./wallet-book.mjs");
+        for (const e of walletBook()) {
+          if (e.source !== "wallets" || !e.address || !e.show_on_uniswap || e.kind === "hl_agent") continue;
+          if (!list.some(x => x.address.toLowerCase() === e.address)) list.push({ address: e.address, key: null });
+        }
+      } catch (e) { console.error("[dashboard] uniswap wallets:", e.message); }
       return list;
     }
 
@@ -6277,6 +6342,20 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ error: e.message }, 500); }
     }
 
+    if (url === "/uniswap/robinhood/positions" && method === "GET") {
+      try {
+        const addresses = await getUniswapAddresses();
+        if (!addresses.length) return json({ error: "No wallets configured" }, 400);
+        if (!process.env.ALCHEMY_API_KEY) return json({ error: "An Alchemy API key is needed to read Robinhood Chain (Settings)" }, 400);
+        const { fetchV3Positions, fetchV4Positions } = await import("./evm/uniswap.mjs");
+        const all = await Promise.all(addresses.map(async ({ address }) => {
+          const [v3, v4] = await Promise.all([fetchV3Positions(4663, address).catch(() => []), fetchV4Positions(4663, address).catch(() => [])]);
+          return [...v3.map(x => ({ ...x, version: "v3" })), ...v4.map(x => ({ ...x, version: "v4" }))].map(x => ({ ...x, walletAddress: address }));
+        }));
+        return json({ positions: all.flat() });
+      } catch (e) { return json({ error: e.message }, 500); }
+    }
+
     if (url === "/uniswap/v4/positions" && method === "GET") {
       try {
         const addresses = await getUniswapAddresses();
@@ -6308,6 +6387,9 @@ const server = createServer(async (req, res) => {
         if (walletAddress && wallets.length) {
           const match = wallets.find(w => { try { return privateKeyToAccount(w.key).address.toLowerCase() === walletAddress.toLowerCase(); } catch { return false; } });
           if (match) useKey = match.key;
+          // The position's owner is not a wallet the app holds a key for. Falling back to the
+          // trading key here would sign as the wrong wallet.
+          else return json({ error: "This position belongs to a wallet the app holds no key for (a vault or a watched address). It cannot be collected from here yet." }, 400);
         }
         if (!useKey) return json({ error: "No wallet key found" }, 400);
         const { address } = privateKeyToAccount(useKey);

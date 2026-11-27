@@ -53,6 +53,8 @@ export function renderVaultsSection(shares) {
           <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
             ${s.file_present === false ? `<br><span class="vs-bad">The share file is missing from this computer. Remove this entry and add the share again.</span>` : ""}</div>
         </div>
+        <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)"><input type="checkbox" ${s.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />Portfolio</label>
+        <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="Show this vault's Uniswap positions on the Yield page"><input type="checkbox" ${s.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />Uniswap</label>
         <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" data-other="${esc(others.join(", "))}" data-mine="${esc(s.localPartyId ?? "")}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
         <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
       </div>`;

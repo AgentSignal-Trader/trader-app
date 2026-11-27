@@ -116,7 +116,7 @@ export function walletBook({ env = process.env } = {}) {
       id: "vultisig", name: "Vultisig vault", kind: "fast_vault", role: active ? "automated" : "manual",
       address: lower(env.VAULT_ADDRESS), controller: null, trades_for: null, can_sign: true, key_missing: false,
       is_trading: active, show_on_portfolio: env.VAULT_SHOW_ON_PORTFOLIO === "true", show_on_uniswap: env.VAULT_SHOW_ON_UNISWAP === "true",
-      roles: [active ? "automated" : "manual"], source: "vault",
+      roles: [active ? "automated" : "manual"], source: "vault", signs_with: "password",
     });
   }
   const exchanges = [

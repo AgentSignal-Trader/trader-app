@@ -66,7 +66,7 @@ const b64 = bytes => Buffer.from(bytes).toString("base64");
  * What sending `messages` would cost. Signs nothing.
  * `signer` here needs only { address, pubkey, chain }.
  */
-export async function estimate(signer, messages, { fetcher = fetch, memo = "", priceUsd = null } = {}) {
+export async function estimate(signer, messages, { fetcher = fetch, memo = "", priceUsd = null, feeToken = null } = {}) {
   const { chain } = signer;
   const info = await rest(fetcher, chain, "/cosmos/base/tendermint/v1beta1/node_info");
   const network = info?.default_node_info?.network;
@@ -80,12 +80,14 @@ export async function estimate(signer, messages, { fetcher = fetch, memo = "", p
   const used = Number(sim?.gas_info?.gas_used);
   if (!(used > 0)) throw new Error(`${chain.name} did not say how much gas this needs.`);
   const gas = Math.ceil(used * GAS_MARGIN);
-  const price = await gasPrice(chain, { fetcher });
-  const feeUnits = Math.ceil(gas * price);
-  const fee = feeUnits / 10 ** chain.decimals;
-  const feeUsd = priceUsd != null ? fee * priceUsd : null;
+  // The fee is paid in the chain's own token at its published price, unless the caller names another
+  // token the chain accepts for fees: feeToken = { denom, decimals, symbol, priceUsd, gasPrice(gas) }
+  const pay = feeToken ?? { denom: chain.denom, decimals: chain.decimals, symbol: chain.symbol, priceUsd, gasPrice: () => gasPrice(chain, { fetcher }) };
+  const feeUnits = Math.ceil(gas * await pay.gasPrice(gas));
+  const fee = feeUnits / 10 ** pay.decimals;
+  const feeUsd = pay.priceUsd != null ? fee * pay.priceUsd : null;
   if (feeUsd != null && feeUsd > MAX_FEE_USD) throw new Error(`The fee works out at $${feeUsd.toFixed(2)}, above the $${MAX_FEE_USD} limit for this kind of transaction. Nothing was signed.`);
-  return { ...account, gas, feeUnits, fee, feeUsd, feeSymbol: chain.symbol, body, memo };
+  return { ...account, gas, feeUnits, fee, feeUsd, feeSymbol: pay.symbol, feeDenom: pay.denom, body, memo };
 }
 
 // Cosmos chains accept only the lower of the two equivalent `s` values
@@ -102,7 +104,7 @@ export function lowS(sig) {
 /** Sign what `estimate` priced, send it, and wait for the chain's verdict. */
 export async function signAndSend(signer, est, { fetcher = fetch, waitMs = 60_000, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const { chain } = signer;
-  const auth = authBytes(signer.pubkey, est.sequence, [{ denom: chain.denom, amount: String(est.feeUnits) }], est.gas);
+  const auth = authBytes(signer.pubkey, est.sequence, [{ denom: est.feeDenom ?? chain.denom, amount: String(est.feeUnits) }], est.gas);
   const doc = makeSignDoc(est.body, auth, chain.chainId, est.accountNumber);
   const docBytes = SignDoc.encode(doc).finish();
   const signature = lowS(Uint8Array.from(await signer.sign(docBytes)));

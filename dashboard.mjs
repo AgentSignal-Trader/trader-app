@@ -1339,10 +1339,11 @@ async function portfolioPage() {
           const { claimableChains } = await import("./cosmos/actions.mjs");
           const { movable } = await import("./cosmos/ibc.mjs");
           const { VAULT_COSMOS_CHAINS } = await import("./cosmos/vault-signer.mjs");
-          const { renderClaimButtons, renderMoveButtons } = await import("./cosmos-page.mjs");
-          for (const c of keyed) c.actionsHtml = renderClaimButtons(c.e.id, claimableChains(c.h.data)) + renderMoveButtons(c.e.id, movable(c.h.data));
-          // The vault signs on fewer chains than a key does
-          for (const c of vaulted) c.actionsHtml = renderMoveButtons(c.e.id, movable(c.h.data, { chains: Object.keys(VAULT_COSMOS_CHAINS) }));
+          const { swappable } = await import("./cosmos/swap.mjs");
+          const { renderClaimButtons, renderMoveButtons, renderSwapButtons } = await import("./cosmos-page.mjs");
+          for (const c of keyed) c.actionsHtml = renderClaimButtons(c.e.id, claimableChains(c.h.data)) + renderMoveButtons(c.e.id, movable(c.h.data)) + renderSwapButtons(c.e.id, swappable(c.h.data));
+          // The vault signs on fewer chains than a key does (Osmosis is one of them)
+          for (const c of vaulted) c.actionsHtml = renderMoveButtons(c.e.id, movable(c.h.data, { chains: Object.keys(VAULT_COSMOS_CHAINS) })) + renderSwapButtons(c.e.id, swappable(c.h.data));
         }
       } catch (e) { console.error("[dashboard] cosmos actions:", e.message); }
       walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
@@ -6060,6 +6061,23 @@ const server = createServer(async (req, res) => {
             });
           } catch (e) { console.error("[cosmos] could not record the transfer:", e.message); }
           return json({ ok: true, done, confirmed: out.confirmed, arrived: out.arrived, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
+        }
+        if (url === "/api/cosmos/swap-preview" || url === "/api/cosmos/swap") {
+          const swap = await import("./cosmos/swap.mjs");
+          const ask = { denom: String(body.denom), amount: String(body.amount ?? "") };
+          const signer = await signerFor(String(body.wallet), "osmosis");
+          if (url === "/api/cosmos/swap-preview") return json({ ok: true, ...(await swap.previewSwap(signer, ask)) });
+          if (body.confirm !== "SWAP") return json({ ok: false, error: "Not confirmed." });
+          const out = await swap.swapToUsdc(signer, ask);
+          const done = out.confirmed && out.ok;
+          if (done) try {
+            const got = out.received ?? out.receive;
+            insertTrade({
+              strategy_id: "cosmos", action: "SWAP TO USDC", asset: out.symbol, size: out.amount, price: out.amount > 0 ? got / out.amount : 0, leverage: 1, pnl: null,
+              result: { chain: "Osmosis", wallet: out.wallet, hash: out.hash, receivedUsdc: out.received, quotedUsdc: out.receive, minUsdc: out.receive_min, pools: out.pools, fee: out.fee, feeSymbol: out.fee_symbol, feeUsd: out.fee_usd ?? null, signedWith: out.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
+            });
+          } catch (e) { console.error("[cosmos] could not record the swap:", e.message); }
+          return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol, received: out.received, receive: out.receive });
         }
         if (url === "/api/cosmos/claim-preview" || url === "/api/cosmos/claim") {
           const actions = await import("./cosmos/actions.mjs");

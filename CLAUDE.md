@@ -300,3 +300,12 @@ A key exported from Keplr can be added in Settings → Wallets → "Cosmos walle
 - Routes: `POST /api/cosmos/{ibc-preview,ibc}` (confirm "SEND"). History row IBC SEND.
 - **Vault signing on Cosmos has not been run against the real vault**: only against a stand-in. The first real transfer is the test; a wrong signature is refused locally and nothing is sent.
 - Not built: sending to another address or an exchange, secure (phone) vault shares on Cosmos, swap on Osmosis, unstake.
+
+## Cosmos: swap to USDC on Osmosis (2026-11-28)
+`cosmos/swap.mjs`. Any listed token a signing wallet holds on Osmosis → **Noble USDC** (`ibc/498A…`), which stays in the wallet on Osmosis.
+- Before signing, Osmosis must say that USDC denom is `uusdc` arriving through a channel whose light client is `noble-1`.
+- Route and expected amount from Osmosis' router (SQS, single route). The message carries a floor 1% under the quote; a quote that moves the price more than 3% is refused. Quoted again at signing. The USDC received is read from the wallet afterwards, not taken from the quote.
+- `MsgSwapExactAmountIn` is written field by field (`swapMessage`): cosmjs-types has no Osmosis messages. The chain decoded it in a read-only simulation on 2026-11-28.
+- Fee: OSMO when the wallet has enough; otherwise from the token being sold when Osmosis takes fees in it and it has a dollar price (base fee ×2 ÷ Osmosis' own spot price for it). `estimate()` in tx.mjs takes a `feeToken` for this. Moving a token home from Osmosis (ibc.mjs) still needs OSMO.
+- Routes `POST /api/cosmos/{swap-preview,swap}` (confirm "SWAP"). History row SWAP TO USDC. Works with a key wallet or the vault (wallet id `vultisig`).
+- **Not run for real yet**: no swap has been signed and sent. Not built: sending the USDC on to an exchange, split routes, tokens other than USDC as the output.

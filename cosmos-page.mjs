@@ -96,15 +96,22 @@ export function renderMoveButtons(walletId, options) {
   return `<div class="ca-row">${options.map(o => `<button type="button" class="ca-move" data-wallet="${esc(walletId)}" data-from="${esc(o.from)}" data-to="${esc(o.to)}" data-symbol="${esc(o.symbol)}" data-from-name="${esc(o.from_name)}" data-to-name="${esc(o.to_name)}">Move ${esc(o.symbol)} <span>${amount(o.amount)} on ${esc(o.from_name)}</span> → ${esc(o.to_name)}</button>`).join("")}</div>`;
 }
 
+/** "Swap … to USDC" buttons for what a signing wallet holds on Osmosis. `options` from swappable() in cosmos/swap.mjs. */
+export function renderSwapButtons(walletId, options) {
+  if (!options.length) return "";
+  const amount = n => (n >= 100 ? n.toFixed(1) : n >= 1 ? n.toFixed(3) : +n.toPrecision(3));
+  return `<div class="ca-row">${options.map(o => `<button type="button" class="ca-swap" data-wallet="${esc(walletId)}" data-denom="${esc(o.denom)}" data-symbol="${esc(o.symbol)}">Swap ${esc(o.symbol)} <span>${amount(o.amount)} on Osmosis</span> → USDC</button>`).join("")}</div>`;
+}
+
 export const COSMOS_ACTIONS_CSS = `
 .ca-row { display: flex; gap: 0.5rem; flex-wrap: wrap; padding: 0.75rem 1rem 0.9rem; border-top: 1px solid rgba(255,255,255,0.06); }
-.ca-btn, .ca-move { background: rgba(168,241,247,0.06); border: 1px solid rgba(168,241,247,0.25); color: #A8F1F7; border-radius: 7px; padding: 0.35rem 0.75rem; font-size: 0.76rem; cursor: pointer; }
-.ca-btn:hover, .ca-move:hover { background: rgba(168,241,247,0.12); }
+.ca-btn, .ca-move, .ca-swap { background: rgba(168,241,247,0.06); border: 1px solid rgba(168,241,247,0.25); color: #A8F1F7; border-radius: 7px; padding: 0.35rem 0.75rem; font-size: 0.76rem; cursor: pointer; }
+.ca-btn:hover, .ca-move:hover, .ca-swap:hover { background: rgba(168,241,247,0.12); }
 .ca-move { border-color: rgba(255,255,255,0.2); color: #e4e4e7; background: rgba(255,255,255,0.04); }
 .ca-amount { display: flex; gap: 0.5rem; align-items: center; margin: 0 0 0.9rem; }
 .ca-amount input { flex: 1; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.15); border-radius: 7px; color: #fff; font-size: 0.9rem; padding: 0.45rem 0.6rem; font-variant-numeric: tabular-nums; }
 .ca-amount button { background: transparent; border: 1px solid rgba(255,255,255,0.2); color: rgba(255,255,255,0.75); border-radius: 7px; padding: 0.4rem 0.7rem; font-size: 0.76rem; cursor: pointer; }
-.ca-btn span, .ca-move span { color: rgba(255,255,255,0.45); margin-left: 0.3rem; }
+.ca-btn span, .ca-move span, .ca-swap span { color: rgba(255,255,255,0.45); margin-left: 0.3rem; }
 .ca-back { position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 300; display: flex; align-items: center; justify-content: center; }
 .ca-box { background: #111113; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 1.5rem; width: min(440px, 92vw); font-size: 0.84rem; color: #e4e4e7; }
 .ca-box h3 { font-size: 1rem; font-weight: 600; color: #fafafa; margin-bottom: 0.9rem; }
@@ -126,7 +133,7 @@ function actionsScript() {
   const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
   const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const num = n => (n >= 100 ? n.toFixed(2) : n >= 1 ? n.toFixed(4) : String(+n.toPrecision(4)));
-  const usd = v => (v == null ? "" : " ($" + (v < 0.01 ? "under 0.01" : v.toFixed(2)) + ")");
+  const usd = v => (v == null ? "" : v < 0.01 ? " (under $0.01)" : " ($" + v.toFixed(2) + ")");
 
   async function open(wallet, chain) {
     const back = node("div", "ca-back"), box = node("div", "ca-box");
@@ -233,7 +240,73 @@ function actionsScript() {
     }
   }
 
+  // Swap a token on Osmosis to USDC
+  function openSwap(d) {
+    const back = node("div", "ca-back"), box = node("div", "ca-box");
+    back.appendChild(box);
+    document.body.appendChild(back);
+    const close = () => back.remove();
+    const button = (parent, label, cls, fn) => { const b = node("button", cls, label); b.type = "button"; b.addEventListener("click", fn); parent.appendChild(b); return b; };
+    box.appendChild(node("h3", "", "Swap " + d.symbol + " to USDC on Osmosis"));
+    box.appendChild(node("p", "", "The USDC stays in this wallet on Osmosis."));
+    const line = node("div", "ca-amount");
+    line.style.marginTop = "0.8rem";
+    const input = node("input");
+    input.value = "max"; input.setAttribute("aria-label", "Amount of " + d.symbol); input.spellcheck = false;
+    line.appendChild(input);
+    line.appendChild(node("span", "", d.symbol));
+    button(line, "Max", "", () => { input.value = "max"; reset(); });
+    box.appendChild(line);
+    const area = node("div");
+    box.appendChild(area);
+    const acts = node("div", "ca-acts");
+    box.appendChild(acts);
+    button(acts, "Cancel", "", close);
+    const check = button(acts, "Get a quote", "go", step);
+    let shown = false;
+    const reset = () => { area.textContent = ""; check.textContent = "Get a quote"; check.disabled = false; shown = false; };
+    input.addEventListener("input", reset);
+    const ask = { wallet: d.wallet, denom: d.denom };
+
+    async function step() {
+      if (shown) return send();
+      check.disabled = true; check.textContent = "Asking Osmosis…";
+      const p = await post("/api/cosmos/swap-preview", { ...ask, amount: input.value });
+      check.disabled = false;
+      area.textContent = "";
+      if (!p.ok) { check.textContent = "Get a quote"; area.appendChild(node("p", "ca-err", p.error || "Could not prepare the swap.")); return; }
+      const dl = node("dl");
+      const row = (k, v) => { dl.appendChild(node("dt", "", k)); dl.appendChild(node("dd", "", v)); };
+      row("Wallet", p.wallet);
+      row("You sell", num(p.amount) + " " + p.symbol);
+      row("You receive about", p.receive.toFixed(2) + " USDC");
+      row("At least", p.receive_min.toFixed(2) + " USDC, or the swap is refused");
+      row("Rate", "1 " + p.symbol + " = " + num(p.rate) + " USDC");
+      if (p.price_impact != null) row("Moves the price by", (p.price_impact * 100).toFixed(2) + "%");
+      row("Fee", num(p.fee) + " " + p.fee_symbol + usd(p.fee_usd));
+      area.appendChild(dl);
+      for (const n of p.notes || []) area.appendChild(node("p", "ca-note", n));
+      if (p.signs_with === "vault") area.appendChild(node("p", "ca-note", "Signed by the vault with its server. This can take up to a minute."));
+      area.appendChild(node("p", "", "The price is quoted again at the moment of signing."));
+      shown = true;
+      check.textContent = "Sign and swap";
+    }
+    async function send() {
+      check.disabled = true; input.disabled = true; check.textContent = "Signing and swapping…";
+      const r = await post("/api/cosmos/swap", { ...ask, amount: input.value, confirm: "SWAP" });
+      acts.textContent = "";
+      area.textContent = "";
+      if (!r.ok) area.appendChild(node("p", "ca-err", r.error || "The swap failed."));
+      else if (r.confirmed && r.done) area.appendChild(node("p", "ca-ok", "Swapped " + num(r.amount) + " " + r.symbol + " for " + (r.received != null ? r.received.toFixed(2) : "about " + r.receive.toFixed(2)) + " USDC. Transaction " + r.hash));
+      else if (r.confirmed) area.appendChild(node("p", "ca-err", "The chain refused the swap, so nothing changed hands: " + (r.error || "no reason given") + ". Transaction " + r.hash));
+      else area.appendChild(node("p", "ca-note", "Sent, but not confirmed within a minute. Do not swap again yet: look up transaction " + r.hash + " first."));
+      button(acts, "Close", "", () => { close(); if (r.ok && r.done) location.reload(); });
+    }
+  }
+
   document.addEventListener("click", e => {
+    const sw = e.target.closest(".ca-swap");
+    if (sw) return openSwap({ wallet: sw.dataset.wallet, denom: sw.dataset.denom, symbol: sw.dataset.symbol });
     const btn = e.target.closest(".ca-btn");
     if (btn) return open(btn.dataset.wallet, btn.dataset.chain);
     const mv = e.target.closest(".ca-move");

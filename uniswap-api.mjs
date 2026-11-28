@@ -179,7 +179,7 @@ function getPoolId(currency0, currency1, fee, tickSpacing, hooks) {
 
 // ── Pricing ───────────────────────────────────────────────────────────────────
 
-async function getDeFiLlamaPrices(addrs) {
+export async function getDeFiLlamaPrices(addrs) {
   const keys = [...new Set(addrs.map(a => `base:${a.toLowerCase()}`))];
   try {
     const res = await fetch(`https://coins.llama.fi/prices/current/${keys.join(',')}`);

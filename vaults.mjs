@@ -151,6 +151,7 @@ const publicJob = j => ({
   id: j.id, vault_id: j.vault_id, status: j.status, purpose: j.purpose,
   qr_svg: j.status === "waiting" || j.status === "joined" ? j.qr_svg : null,      // useless once signing is over
   joined: j.joined, required: j.required, message: j.message,
+  stage: j.stage ?? null,                 // set once both have signed and the app is waiting to see the transaction on chain
   result: j.result, error: j.error, started_at: j.started_at,
 });
 
@@ -162,7 +163,8 @@ export function getJob(id) {
 export function cancelJob(id) {
   const j = jobs.get(id);
   if (!j) return null;
-  if (!["done", "failed", "cancelled"].includes(j.status)) { j.status = "cancelled"; j.abort.abort(); }
+  // After both have signed there is nothing left to cancel: the transaction is on its way.
+  if (!["done", "failed", "cancelled"].includes(j.status) && !j.stage) { j.status = "cancelled"; j.abort.abort(); }
   return publicJob(j);
 }
 
@@ -204,6 +206,7 @@ export function startSigning({ id, password, digest = null, purpose, message = n
           catch (e) { job.error = `The QR code could not be drawn: ${e.message}`; }
         },
         onDeviceJoined: (_device, total, required) => { job.joined = total; job.required = required; if (job.status === "waiting" || job.status === "starting") job.status = "joined"; },
+        setStage: text => { job.stage = String(text); },
       };
       let result;
       if (run) {
@@ -215,7 +218,8 @@ export function startSigning({ id, password, digest = null, purpose, message = n
         // signDigest only returns a signature that recovers to the vault's address.
         result = { signature: await account.signDigest(digest, callbacks), address: row.address };
       }
-      if (job.status === "cancelled" || job.status === "failed") return;
+      // Once both have signed (a stage is set), the outcome is reported even if the owner closed the dialog.
+      if ((job.status === "cancelled" || job.status === "failed") && !job.stage) return;
       job.result = result;
       job.status = "done";
     } catch (e) {

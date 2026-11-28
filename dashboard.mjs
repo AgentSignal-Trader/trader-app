@@ -82,6 +82,7 @@ function parseSchedules() {
 const SCHEDULES = parseSchedules();
 
 import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
+import { VAULT_DIALOG_CSS, vaultDialogScript } from "./vault-dialog.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
   getStrategies, getStrategy, upsertStrategy, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
@@ -4748,6 +4749,7 @@ function renderUniswapPage() {
 .yl-chain .yl-total { min-width: 7.5rem; text-align: right; font-size: 1.02rem; font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .yl-chain .yl-total.zero { color: rgba(255,255,255,0.3); font-weight: 500; }
 .yl-chain .yl-body { border-top: 1px solid rgba(255,255,255,0.07); }
+${VAULT_DIALOG_CSS}
 </style>
 
 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem">
@@ -4803,6 +4805,7 @@ function renderUniswapPage() {
 </details>
 <div id="yOtherChains"></div>
 
+<script>${vaultDialogScript()}</script>
 <script>
 const _uniPositions = [];
 let _uniAddress = '';
@@ -4857,7 +4860,7 @@ async function yLoadWalletNames() {
   _walletNames = {};
   try {
     const d = await fetch('/api/wallet-book').then(r => r.json());
-    for (const w of (d.wallets || [])) if (w.address) _walletNames[w.address.toLowerCase()] = { name: w.name, canKey: w.signs_with === 'key', signsWith: w.signs_with };
+    for (const w of (d.wallets || [])) if (w.address) _walletNames[w.address.toLowerCase()] = { name: w.name, canKey: w.signs_with === 'key', signsWith: w.signs_with, isShare: !!w.is_vault };
   } catch {}
 }
 function uWallet(address) {
@@ -5011,8 +5014,45 @@ function ySwapChoice(pos) {
 function yWhyNoCollect(pos) {
   const w = _walletNames && pos.walletAddress && _walletNames[String(pos.walletAddress).toLowerCase()];
   if (!w || w.canKey || !pos.hasFees) return '';
-  const why = w.signsWith === 'phone' ? 'Collecting with a vault that signs on another device is not built yet.' : w.signsWith === 'password' ? 'Collecting with this vault is not built yet.' : 'This wallet is watched: the app holds no key for it.';
+  // A vault share added in Settings (it has an id of its own) can collect a V3 position with its other device
+  if (w.isShare && pos.version === 'v3') {
+    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="yVaultCollect(event,this.dataset.tid)">Collect with ' + (w.signsWith === 'phone' ? 'your other device' : 'the vault') + '…</button></div>';
+  }
+  const why = w.isShare ? 'Collecting a V4 position with a vault is not built yet.' : w.signsWith === 'password' ? 'This is the older vault from Settings; collecting with it is not built.' : 'This wallet is watched: the app holds no key for it.';
   return '<div style="font-size:0.7rem;color:rgba(255,255,255,0.4);margin:0.2rem 0 0.4rem">' + why + '</div>';
+}
+
+// Collect a position's fees with the vault that owns it: preview, QR code, the other device approves and sends.
+async function yVaultCollect(e, tokenId) {
+  e.stopPropagation();
+  const pos = _uniPositions.find(p => p.tokenId === tokenId);
+  if (!pos) return;
+  const btn = e.currentTarget || e.target;
+  btn.disabled = true; const was = btn.textContent; btn.textContent = 'Checking…';
+  const ask = { walletAddress: pos.walletAddress, tokenId, token0: { address: pos.token0.address, symbol: pos.token0.symbol, decimals: pos.token0.decimals }, token1: { address: pos.token1.address, symbol: pos.token1.symbol, decimals: pos.token1.decimals } };
+  const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json()).catch(err => ({ ok: false, error: err.message }));
+  const d = await post('/api/vaults/collect-preview', ask);
+  btn.disabled = false; btn.textContent = was;
+  if (!d.ok) { if (typeof showToast === 'function') showToast(d.error || 'Could not prepare the collection', 'err'); else alert(d.error); return; }
+  const p = d.preview, num = n => String(+Number(n).toPrecision(4));
+  const txt = v => { const s = document.createElement('span'); s.textContent = v; return s.innerHTML; };
+  const parts = [[p.amount0, p.sym0], [p.amount1, p.sym1]].filter(x => x[0] > 0).map(x => num(x[0]) + ' ' + txt(x[1])).join(' + ');
+  const short = a => a.slice(0, 6) + '…' + a.slice(-4);
+  vaultSign({
+    title: 'Collect fees with ' + p.share.name,
+    intro: '<dl><dt>Position</dt><dd>' + txt(p.pool) + ' #' + txt(p.token_id) + ' on Base</dd><dt>Fees now</dt><dd>' + parts + '</dd><dt>Paid to</dt><dd>' + txt(p.share.name) + ' (' + short(p.recipient) + ')</dd></dl>'
+      + '<p>The fees stay as they are collected. Nothing is swapped.</p>',
+    expect: 'It should show a <strong>contract call on Base to ' + short(p.contract) + '</strong> (the Uniswap position manager), sending <strong>0 ETH</strong>. If it shows a transfer of funds, or any other address, do not approve.',
+    share: p.share,
+    start: password => post('/api/vaults/collect', Object.assign({ password }, ask)),
+    result: j => j.result.seen
+      ? '<h3 class="vd-good">Fees collected</h3><dl><dt>Received</dt><dd>' + [[j.result.collected0, j.result.sym0], [j.result.collected1, j.result.sym1]].filter(x => x[0] > 0).map(x => num(x[0]) + ' ' + txt(x[1])).join(' + ') + '</dd>'
+        + '<dt>Worth</dt><dd>' + (j.result.value_usd != null ? '$' + j.result.value_usd.toFixed(2) : 'no price available') + '</dd>'
+        + '<dt>Transaction</dt><dd><a href="https://basescan.org/tx/' + j.result.tx_hash + '" target="_blank" rel="noopener noreferrer" style="color:#A8F1F7">' + short(j.result.tx_hash) + ' ↗</a></dd>'
+        + '<dt>Sent by</dt><dd>' + txt(j.result.sent_by) + '</dd></dl><p>It is in the trade history.</p>'
+      : '<h3 class="vd-warn">Signed, not yet seen on chain</h3><p>' + txt(j.result.note) + '</p>',
+    onDone: () => loadPositions(),
+  });
 }
 
 function renderExpandedRow(pos) {
@@ -5993,6 +6033,14 @@ const server = createServer(async (req, res) => {
         if (url === "/api/vaults/remove") return json({ ok: true, ...v.removeShare(String(body.id)) });
         if (url === "/api/vaults/test") return json({ ok: true, job: v.startPairingTest({ id: String(body.id), password: String(body.password ?? "") }) });
         if (url === "/api/vaults/cancel") return json({ ok: true, job: v.cancelJob(String(body.id)) });
+        if (url === "/api/vaults/collect-preview" || url === "/api/vaults/collect") {
+          // Collect a Uniswap position's fees with a vault and its other device (vault-actions.mjs)
+          const a = await import("./vault-actions.mjs");
+          const ask = { walletAddress: String(body.walletAddress ?? ""), tokenId: String(body.tokenId ?? ""), token0: body.token0 ?? null, token1: body.token1 ?? null };
+          if (!/^[0-9]+$/.test(ask.tokenId)) return json({ ok: false, error: "tokenId required" });
+          if (url === "/api/vaults/collect-preview") return json({ ok: true, preview: await a.previewCollect(ask) });
+          return json({ ok: true, job: await a.startCollectFees({ ...ask, password: String(body.password ?? "") }) });
+        }
         return json({ ok: false, error: "Not found" }, 404);
       } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }); }
     }

@@ -119,6 +119,43 @@ function holdingsTable(rows, { merged, nameOf, pillOf, empty }) {
 }
 
 /**
+ * Every liquidity position (Uniswap V2, V3 and V4) across the wallets, for the
+ * Portfolio's Pools tab. `extra` are positions read another way (the displayed
+ * address when it is not a listed wallet), already in this row shape.
+ */
+export function poolRows(cards, extra = []) {
+  const rows = [...extra];
+  for (const c of cards) {
+    for (const ch of c.h?.data?.chains ?? []) {
+      for (const x of ch.holdings) {
+        if (!String(x.kind).startsWith("lp")) continue;
+        rows.push({
+          pool: x.symbol, version: x.kind.slice(3).toUpperCase(), chain: chainName(ch.chainId), wallet: c.e.name,
+          value: x.usdValue, title: x.name && x.name !== x.symbol ? x.name : "", note: x.note ?? "",
+          parts: (x.parts ?? []).map(p => `${amount(p.amount)} ${p.symbol}`).join(" + "),
+        });
+      }
+    }
+  }
+  return rows.sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+}
+
+export function renderPoolsTable(rows) {
+  if (!rows.length) return `<div class="wl-note">No liquidity positions in these wallets.</div>`;
+  return `<div class="wl-panel"><div style="overflow-x:auto"><table class="wl-table">
+      <thead><tr><th>Pool</th><th>Chain</th><th>Wallet</th><th>Status</th><th class="r">Value</th></tr></thead>
+      <tbody>${rows.map(r => `<tr class="wl-row">
+        <td><span class="wl-sym">${esc(r.pool)}</span><span class="wl-kind">${esc(r.version)}</span>
+          ${r.title ? `<div class="wl-sub">${esc(r.title)}</div>` : ""}${r.parts ? `<div class="wl-sub">${esc(r.parts)}</div>` : ""}</td>
+        <td style="white-space:nowrap;color:rgba(255,255,255,0.5)">${esc(r.chain)}</td>
+        <td style="font-size:0.78rem;color:rgba(255,255,255,0.6)">${esc(r.wallet)}</td>
+        <td style="font-size:0.76rem;color:${/out of range/i.test(r.note) ? "#f87171" : /in range/i.test(r.note) ? "#4ade80" : "rgba(255,255,255,0.5)"}">${esc(r.note) || "—"}</td>
+        <td class="r" style="font-weight:600;color:#fff">${r.value == null ? `<span style="font-weight:400;color:rgba(255,255,255,0.35)">No price</span>` : usd(r.value)}</td>
+      </tr>`).join("")}</tbody>
+    </table></div></div>`;
+}
+
+/**
  * `cards`: [{ e, h, lpElsewhere, counted }] in the owner's order, where `e` is a
  * wallet-book entry and `h` is { data, at, loading, error } from holdingsFor.
  */

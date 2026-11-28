@@ -340,6 +340,16 @@ header { background: #09090b; border-bottom: 1px solid rgba(255,255,255,0.07); p
 .nav-links { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; }
 .nav-link { font-size: 0.8rem; color: rgba(255,255,255,0.5); padding: 0.3rem 0.75rem; border-radius: 6px; border: 1px solid transparent; transition: all 0.15s; cursor: pointer; background: none; }
 .nav-link:hover, .nav-link.active { color: #A8F1F7; border-color: rgba(168,241,247,0.2); background: rgba(168,241,247,0.05); }
+.nav-menu { position: relative; margin-left: 0.4rem; }
+.nav-gear { display: flex; align-items: center; justify-content: center; padding: 0.35rem 0.5rem; line-height: 0; }
+.nav-gear.open { color: #A8F1F7; border-color: rgba(168,241,247,0.2); background: rgba(168,241,247,0.05); }
+.nav-drop { position: absolute; right: 0; top: calc(100% + 0.45rem); min-width: 11.5rem; background: #161618; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 0.35rem; box-shadow: 0 12px 32px rgba(0,0,0,0.55); z-index: 200; }
+.nav-drop[hidden] { display: none; }
+.nav-drop a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.45rem 0.7rem; border-radius: 6px; font-size: 0.8rem; color: rgba(255,255,255,0.75); text-decoration: none; white-space: nowrap; }
+.nav-drop a:hover, .nav-drop a:focus-visible { background: rgba(255,255,255,0.07); color: #fff; outline: none; }
+.nav-drop a.active { color: #A8F1F7; background: rgba(168,241,247,0.07); }
+.nav-drop .ext { color: rgba(255,255,255,0.35); font-size: 0.72rem; }
+.nav-drop-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 0.3rem 0.3rem; }
 .container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
 .section-label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: rgba(255,255,255,0.5); margin-bottom: 0.85rem; }
 details.accordion { margin-bottom: 1.5rem; }
@@ -367,6 +377,13 @@ td.dim { color: rgba(255,255,255,0.5); }
 strong { color: #fafafa; }
 .stat-row { display: flex; gap: 0.85rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
 .stat { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 0.85rem 1.25rem; min-width: 130px; }
+/* Portfolio's top row: every card on one line, equal widths; wraps again on a narrow window */
+.stat-line { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.stat-line .stat { min-width: 0; padding: 0.85rem 1rem; }
+.stat-line .stat .value { white-space: nowrap; font-size: clamp(0.85rem, 1.45vw, 1.15rem); }
+.stat-line .stat .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-line .stat .sub { font-size: 0.66rem; color: rgba(255,255,255,0.35); margin-top: 0.2rem; line-height: 1.35; }
+@media (max-width: 900px) { .stat-line { display: flex; } .stat-line .stat { min-width: 130px; } }
 .stat .label { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255,255,255,0.45); margin-bottom: 0.35rem; }
 .stat .value { font-size: 1.15rem; font-weight: 700; color: #fafafa; letter-spacing: -0.02em; }
 .green { color: #4ade80; } .red { color: #f87171; } .cyan { color: #A8F1F7; }
@@ -517,16 +534,38 @@ function shell(title, body, active = "") {
       <a class="nav-link ${active === "portfolio" ? "active" : ""}" href="/portfolio">Portfolio</a>
       <a class="nav-link ${active === "positions" ? "active" : ""}" href="/positions">Positions</a>
       <a class="nav-link ${active === "strategies" ? "active" : ""}" href="/strategies">Strategies</a>
-      <a class="nav-link ${active === "signals" ? "active" : ""}" href="/signals">Signals</a>
-      <a class="nav-link ${active === "history" ? "active" : ""}" href="/history">History</a>
       ${process.env.AGENT_API_KEY ? `<a class="nav-link ${active === "premium-fade" ? "active" : ""}" href="/premium-fade">Premium Fade</a>` : ""}
       <a class="nav-link ${active === "uniswap" ? "active" : ""}" href="/uniswap">Yield</a>
-      <a class="nav-link ${active === "settings" ? "active" : ""}" href="/settings">Settings</a>
-      <a class="nav-link" href="${getSignalUrl()}/navigator" target="_blank">Navigator ↗</a>
       <span id="traderStatus" style="font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:999px;border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);margin-left:0.5rem">checking…</span>
       <button id="traderStartBtn" onclick="startTrader()" style="display:none;font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);background:rgba(168,241,247,0.08);color:#A8F1F7;cursor:pointer">▶ Start Trader</button>
+      <div class="nav-menu">
+        <button type="button" id="navGear" class="nav-link nav-gear ${["settings", "history", "signals", "cash"].includes(active) ? "active" : ""}" aria-haspopup="true" aria-expanded="false" aria-label="More" title="Settings and more">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <div class="nav-drop" id="navDrop" role="menu" hidden>
+          <a role="menuitem" class="${active === "settings" ? "active" : ""}" href="/settings">Settings</a>
+          <a role="menuitem" class="${active === "history" ? "active" : ""}" href="/history">History</a>
+          <a role="menuitem" class="${active === "signals" ? "active" : ""}" href="/signals">Signals</a>
+          <a role="menuitem" class="${active === "cash" ? "active" : ""}" href="/cash" title="What it would take to move everything to cash">To cash</a>
+          <div class="nav-drop-sep"></div>
+          <a role="menuitem" href="${getSignalUrl()}/navigator" target="_blank" rel="noopener">Navigator <span class="ext">↗</span></a>
+          <a role="menuitem" href="${getSignalUrl()}/scalper" target="_blank" rel="noopener">Scalper <span class="ext">↗</span></a>
+        </div>
+      </div>
     </div>
   </header>
+  <script>
+  // The gear menu: opens on click, closes on a click elsewhere, on Escape, and when an item is chosen.
+  (function () {
+    const gear = document.getElementById('navGear'), drop = document.getElementById('navDrop');
+    if (!gear || !drop) return;
+    const set = open => { drop.hidden = !open; gear.setAttribute('aria-expanded', open ? 'true' : 'false'); gear.classList.toggle('open', open); };
+    gear.addEventListener('click', e => { e.stopPropagation(); set(drop.hidden); if (!drop.hidden) { const first = drop.querySelector('a'); if (first) first.focus(); } });
+    document.addEventListener('click', e => { if (!drop.hidden && !drop.contains(e.target)) set(false); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !drop.hidden) { set(false); gear.focus(); } });
+    drop.addEventListener('click', e => { if (e.target.closest('a')) set(false); });
+  })();
+  </script>
   <script>
   async function checkTraderStatus() {
     try {
@@ -1124,6 +1163,7 @@ async function portfolioPage() {
   let hlData = null, spotData = null, coinbaseAccounts = [], coinbaseUsdValues = {}, krakenBalances = {}, krakenUsdValues = {}, openOrders = [];
   let hlAddress = null;
   let krakenError = null;      // shown on the Kraken tab: a failed request is not "no balances"
+  let coinbaseError = null, vaultError = null;
 
   try {
     // Prefer the Vultisig vault address when it's the active signer or toggled on.
@@ -1246,6 +1286,7 @@ async function portfolioPage() {
       } catch (e) { console.error("[dashboard] Coinbase open orders:", e.message); }
     } catch (e) {
       console.error("[dashboard] Coinbase accounts fetch error:", e.message);
+      coinbaseError = e.message;
     }
   }
 
@@ -1312,8 +1353,21 @@ async function portfolioPage() {
   }
 
   // ── Uniswap positions ───────────────────────────────────────────────────────
-  const uniData = hlAddress ? (await getV3Positions(hlAddress).catch(() => ({ positions: [] }))) : { positions: [] };
-  const uniOpen = uniData.positions.filter(p => p.hasLiquidity);
+  // The address shown above is read here only when it is not one of the listed wallets (the older
+  // vault, for one). A listed wallet's positions come with the rest of its holdings below, on every
+  // chain, so reading them here too would count them twice or only on Base. V3 and V4: until
+  // 2026-11-27 this read V3 alone, so V4 liquidity was missing from Total Value.
+  let hlListed = false;
+  try { hlListed = !!hlAddress && (await import("./wallet-book.mjs")).walletBook().some(e => e.source === "wallets" && e.show_on_portfolio && e.address === hlAddress.toLowerCase()); } catch {}
+  const uniOpen = [];
+  if (hlAddress && !hlListed) {
+    const [v3, v4] = await Promise.all([
+      getV3Positions(hlAddress).catch(() => ({ positions: [] })),
+      getV4Positions(hlAddress).catch(() => ({ positions: [] })),
+    ]);
+    uniOpen.push(...(v3.positions ?? []).map(p => ({ ...p, version: "v3" })), ...(v4.positions ?? []).map(p => ({ ...p, version: "v4" })));
+  }
+  for (let i = uniOpen.length - 1; i >= 0; i--) if (!uniOpen[i].hasLiquidity) uniOpen.splice(i, 1);
 
   // ── Vultisig vault balances ──────────────────────────────────────────────────
   const vaultDisplayAddr = getEnvValue("VAULT_ADDRESS");
@@ -1325,7 +1379,7 @@ async function portfolioPage() {
       for (const c of Object.values(vaultChainBalances)) {
         vaultTotalUsd += c.nativeUsd + c.tokens.reduce((s, t) => s + t.usd, 0);
       }
-    } catch {}
+    } catch (e) { vaultError = e.message; }
   }
   const uniswapLiqUsd  = uniOpen.reduce((s, p) => s + (p.totalLiquidityUsd ?? 0), 0);
   const uniswapFeesUsd = uniOpen.reduce((s, p) => s + (p.totalFeesUsd ?? 0), 0);
@@ -1344,8 +1398,8 @@ async function portfolioPage() {
       const got = await holdingsFor(shown.map(e => e.address), { fetcher: a => fetchWalletPortfolio(a, []) });
       walletCards = shown.map(e => {
         const h = got.get(e.address);
-        // Liquidity of the address shown on the Uniswap tab is already in the total.
-        const lpElsewhere = !!hlAddress && e.address === hlAddress.toLowerCase();
+        // A listed wallet's liquidity is counted here, with the rest of what it holds (see above).
+        const lpElsewhere = false;
         return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
       });
       walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
@@ -1353,6 +1407,25 @@ async function portfolioPage() {
   } catch (e) {
     console.error("[dashboard] wallets on chain:", e.message);
     walletsError = e.message;
+  }
+  // Pools tab: every liquidity position, V2, V3 and V4, in every listed wallet and for the address shown above
+  let poolsHtml = "", poolCount = 0, poolsUsd = uniswapLiqUsd;
+  try {
+    const wp = await import("./wallets-page.mjs");
+    const shownName = hlAddress && getEnvValue("VAULT_ADDRESS")?.toLowerCase() === hlAddress.toLowerCase() ? "Vultisig vault" : hlAddress ? hlAddress.slice(0, 6) + "…" + hlAddress.slice(-4) : "";
+    const extra = uniOpen.map(p => ({
+      pool: `${p.token0.symbol}/${p.token1.symbol}`, version: String(p.version).toUpperCase(), chain: "Base", wallet: shownName, value: p.totalLiquidityUsd,
+      title: `${p.feeDisplay} #${p.tokenId}`,
+      note: [p.inRange === null ? "" : p.inRange ? "In range" : "Out of range", p.totalFeesUsd > 0.005 ? `$${p.totalFeesUsd.toFixed(2)} uncollected fees` : ""].filter(Boolean).join(" · "),
+      parts: [[p.amount0, p.token0.symbol], [p.amount1, p.token1.symbol]].filter(x => x[0] > 0).map(x => `${+Number(x[0]).toPrecision(4)} ${x[1]}`).join(" + "),
+    }));
+    const rows = wp.poolRows(walletCards, extra);
+    poolCount = rows.length;
+    poolsUsd = rows.reduce((s, r) => s + (r.value ?? 0), 0);
+    poolsHtml = `<style>${wp.WALLETS_CSS}</style>${wp.renderPoolsTable(rows)}`;
+  } catch (e) {
+    console.error("[dashboard] pools tab:", e.message);
+    poolsHtml = `<p class="hint" style="color:#f87171">Pools could not be listed: ${escHtml(e.message)}</p>`;
   }
   let walletsPane = { html: "", script: "" }, walletsCss = "";
   if (walletCards.length || walletsError) {
@@ -1431,9 +1504,42 @@ async function portfolioPage() {
 
   const equityCurveHtml = renderEquityCurve(getSnapshots(90), hlPositionValue, usdcSpot);
 
+  // ── All tab: the split by venue, and the whole over time ────────────────────
+  // The parts add up to Total Value above. A point is saved for the chart only
+  // when every venue was read: a venue that failed would draw a fall that never happened.
+  let overviewHtml = "";
+  try {
+    const po = await import("./portfolio-overview.mjs");
+    const { insertPortfolioValue, getPortfolioValues } = await import("./db.mjs");
+    const shortAddr = a => a.slice(0, 6) + "…" + a.slice(-4);
+    const venues = [
+      { name: "Hyperliquid", usd: hlTotalValue },
+      { name: "Coinbase", usd: cbTotalUsd },
+      { name: "Kraken", usd: krTotalUsd },
+      { name: "Schwab", usd: schwabTotalUsd },
+      { name: "Vultisig vault", usd: vaultTotalUsd },
+      { name: hlAddress ? `Pools, ${shortAddr(hlAddress)}` : "Pools", usd: uniswapLiqUsd },
+      ...walletCards.map(c => ({ name: c.e.name, usd: c.counted })),
+    ];
+    const failed = [
+      hlAddress && (!hlData || !spotData) ? "Hyperliquid" : "",
+      coinbaseError ? "Coinbase" : "",
+      krakenError ? "Kraken" : "",
+      schwabError ? "Schwab" : "",
+      vaultError ? "Vultisig vault" : "",
+      walletsError ? "Wallets on chain" : "",
+      ...walletCards.filter(c => !c.h?.data || (c.h.data.chains ?? []).some(x => x.error)).map(c => c.e.name),
+    ].filter(Boolean);
+    if (!failed.length) insertPortfolioValue({ total: totalValue, venues: venues.filter(v => v.usd >= 0.01) });
+    overviewHtml = po.renderOverview({ venues, failed, points: getPortfolioValues() });
+  } catch (e) {
+    console.error("[dashboard] all tab:", e.message);
+    overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;
+  }
+
   return shell("Portfolio", `
     ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
-    <div class="stat-row" style="margin-bottom:2rem">
+    <div class="stat-row stat-line" style="margin-bottom:2rem">
       <div class="stat">
         <div class="label">Total Value</div>
         <div class="value">$${totalValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
@@ -1444,18 +1550,18 @@ async function portfolioPage() {
       </div>
       <div class="stat">
         <div class="label">YTD P&amp;L</div>
-        <div class="value ${ytdPnl >= 0 ? "green" : "red"}">${ytdSign}$${Math.abs(ytdPnl).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})} <span style="font-size:0.75em;opacity:0.7">(${ytdSign}${Math.abs(ytdPct).toFixed(1)}%)</span></div>
-        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem;max-width:16rem;line-height:1.35">Realised this year, ${escHtml(ytdSource)}. Open positions are not included.</div>
+        <div class="value ${ytdPnl >= 0 ? "green" : "red"}">${ytdSign}$${Math.abs(ytdPnl).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="sub" title="${escHtml(ytdSource)}. Open positions are not included.">${ytdSign}${Math.abs(ytdPct).toFixed(1)}% · realised this year <span style="cursor:help">ⓘ</span></div>
       </div>
-      ${uniswapLiqUsd > 0.01 ? `<div class="stat">
-        <div class="label">Uniswap LP</div>
-        <div class="value" style="color:#a78bfa">$${uniswapLiqUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        ${uniswapFeesUsd > 0.001 ? `<div style="font-size:0.7rem;color:rgba(167,139,250,0.6);margin-top:0.15rem">+$${uniswapFeesUsd.toFixed(2)} fees</div>` : ""}
+      ${poolsUsd > 0.01 ? `<div class="stat">
+        <div class="label">Liquidity pools</div>
+        <div class="value" style="color:#a78bfa">$${poolsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="sub" title="V3 and V4. Part of the figures beside it, not added again.">${poolCount} position${poolCount === 1 ? "" : "s"} <span style="cursor:help">ⓘ</span></div>
       </div>` : ""}
       ${walletsUsd > 0.01 ? `<div class="stat">
-        <div class="label">Wallets on chain</div>
+        <div class="label">Wallets</div>
         <div class="value" style="color:#A8F1F7">$${walletsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem">${walletCards.length} wallet${walletCards.length === 1 ? "" : "s"}</div>
+        <div class="sub">${walletCards.length} wallet${walletCards.length === 1 ? "" : "s"}</div>
       </div>` : ""}
       ${schwabTotalUsd > 0.01 ? `<div class="stat">
         <div class="label">Schwab</div>
@@ -1463,17 +1569,22 @@ async function portfolioPage() {
       </div>` : ""}
     </div>
     <div style="display:flex;gap:0.25rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:0.2rem;margin-bottom:1.25rem">
-      <button id="ptab-hl"     onclick="switchPTab('hl')"     style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:#A8F1F7;color:#000">Hyperliquid</button>
+      <button id="ptab-all"    onclick="switchPTab('all')"    style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:#A8F1F7;color:#000">All</button>
+      <button id="ptab-hl"     onclick="switchPTab('hl')"     style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Hyperliquid</button>
       ${process.env.COINBASE_API_KEY ? `<button id="ptab-cb" onclick="switchPTab('cb')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Coinbase</button>` : ""}
       ${process.env.KRAKEN_API_KEY   ? `<button id="ptab-kr" onclick="switchPTab('kr')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Kraken</button>` : ""}
       ${schwab ? `<button id="ptab-schwab" onclick="switchPTab('schwab')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Schwab</button>` : ""}
-      ${uniOpen.length > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Uniswap (${uniOpen.length})</button>` : ""}
+      ${poolCount > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Pools (${poolCount})</button>` : ""}
       ${vaultDisplayAddr ? `<button id="ptab-vult" onclick="switchPTab('vult')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">🔐 Vultisig${vaultTotalUsd > 0.01 ? " $" + vaultTotalUsd.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : ""}</button>` : ""}
       ${walletCards.length || walletsError ? `<button id="ptab-wal" onclick="switchPTab('wal')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Wallets (${walletCards.length})</button>` : ""}
       <button id="ptab-orders" onclick="switchPTab('orders')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Orders${openOrders.length > 0 ? ` (${openOrders.length})` : ""}</button>
     </div>
 
-    <div id="ppane-hl">
+    <div id="ppane-all">
+      ${overviewHtml}
+    </div>
+
+    <div id="ppane-hl" style="display:none">
       ${equityCurveHtml}
       ${accountValue > 0.01 || usdcSpot > 0.001 ? `<div class="card"><table>
         <thead><tr><th>Asset</th><th>Value (USD)</th></tr></thead>
@@ -1608,20 +1719,8 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-uni" style="display:none">
-      ${uniOpen.length > 0 ? `<div class="card"><table>
-        <thead><tr><th>Pair</th><th>Status</th><th>Liquidity</th><th>Uncollected Fees</th></tr></thead>
-        <tbody>${uniOpen.map(p => {
-          const inRangeBadge = p.inRange === null ? '<span class="badge-flat">Unknown</span>' :
-            p.inRange ? '<span class="badge-active">In Range</span>' : '<span class="badge-inactive">Out of Range</span>';
-          const liq = p.totalLiquidityUsd !== null ? "$" + p.totalLiquidityUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—";
-          const fees = p.totalFeesUsd !== null && p.totalFeesUsd > 0.0001
-            ? "<span style='color:#A8F1F7'>$" + p.totalFeesUsd.toFixed(3) + "</span>" : "—";
-          const ver = p.version === "v4" ? " <span style='font-size:0.65rem;color:#a78bfa;font-weight:700'>V4</span>" : "";
-          return "<tr><td style='font-weight:600'>" + p.token0.symbol + "/" + p.token1.symbol + ver + "<div style='font-size:0.68rem;color:rgba(255,255,255,0.35)'>" + p.feeDisplay + " · #" + p.tokenId + "</div></td><td>" + inRangeBadge + "</td><td>" + liq + "</td><td>" + fees + "</td></tr>";
-        }).join("")}</tbody>
-      </table></div>
-      <p style="margin-top:0.75rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">View full positions + P&L →</a></p>`
-      : `<p class="hint">No open Uniswap V3 positions on Base.</p><p style="margin-top:0.5rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">Go to Uniswap →</a></p>`}
+      ${poolsHtml}
+      <p style="margin-top:0.75rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">Fees, returns and collecting are on the Yield page →</a></p>
     </div>
 
     ${vaultDisplayAddr ? `<div id="ppane-vult" style="display:none">
@@ -1716,7 +1815,7 @@ async function portfolioPage() {
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
-        ['hl','cb','kr','schwab','uni','vult','wal','orders'].forEach(t => {
+        ['all','hl','cb','kr','schwab','uni','vult','wal','orders'].forEach(t => {
           const pane = document.getElementById('ppane-' + t);
           const btn  = document.getElementById('ptab-' + t);
           if (pane) pane.style.display = t === tab ? '' : 'none';
@@ -2634,8 +2733,18 @@ async function strategiesPage() {
   `, "strategies");
 }
 
-function signalsPage() {
+async function signalsPage() {
   const signals = getRecentSignalEvents(48);
+  // Today's COMPASS, RADAR and Crypto RADAR, from the site's free endpoints
+  let marketHtml = "";
+  try {
+    const ms = await import("./market-signals.mjs");
+    const base = getSignalUrl();
+    marketHtml = ms.renderSignalCards(await ms.fetchMarketSignals({ base }), { base });
+  } catch (e) {
+    console.error("[dashboard] market signals:", e.message);
+    marketHtml = `<p class="hint" style="color:#f87171">The current signals could not be shown: ${escHtml(e.message)}</p>`;
+  }
 
   function timeAgo(createdAt) {
     const diffMs = Date.now() - new Date(createdAt + "Z").getTime();
@@ -2673,6 +2782,8 @@ function signalsPage() {
     : `<div style="color:rgba(255,255,255,0.25);font-style:italic;padding:1.5rem 0;text-align:center;font-size:0.82rem">No signals in the last 48 hours</div>`;
 
   return shell("Signals", `
+    <p class="section-label">Current signals</p>
+    ${marketHtml}
     <p class="section-label">Signal Feed — Last 48 Hours</p>
     <div class="notif-feed">${feed}</div>
   `, "signals");
@@ -5262,7 +5373,7 @@ loadPositions();
 // ── Arbitrum, Ethereum and Robinhood Chain: the same accordion as Base ───────
 const Y_OTHER = [
   { key: 'arbitrum', name: 'Arbitrum', note: 'V3', app: 'arbitrum' },
-  { key: 'ethereum', name: 'Ethereum', note: 'V3', app: 'ethereum' },
+  { key: 'ethereum', name: 'Ethereum', note: 'V3 + V4', app: 'ethereum' },
   { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4', app: null },
 ];
 document.getElementById('yOtherChains').innerHTML = Y_OTHER.map(c =>
@@ -5467,7 +5578,7 @@ const server = createServer(async (req, res) => {
     if (url === "/portfolio") return send(await portfolioPage());
     if (url === "/positions") return send(await positionsPage());
     if (url === "/strategies") return send(await strategiesPage());
-    if (url === "/signals") return send(signalsPage());
+    if (url === "/signals") return send(await signalsPage());
     if (url === "/history") return send(await historyPage());
 
     // ── Strategy review (review.mjs reads; it never trades or changes a rule) ──
@@ -6375,6 +6486,16 @@ const server = createServer(async (req, res) => {
     }
     if (url === "/uniswap" && method === "GET") return send(renderUniswapPage());
 
+    // Move to cash: a plan of what leaving every position would take. Read only (cash-plan.mjs).
+    if (url === "/cash" && method === "GET") {
+      try {
+        const cp = await import("./cash-plan.mjs");
+        return send(shell("Move to cash", cp.renderCashPlan(cp.buildPlan(await cp.gatherSources())), "cash"));
+      } catch (e) {
+        return send(shell("Move to cash", `<p class="hint" style="color:#f87171">The plan could not be built: ${escHtml(e.message)}</p>`, "cash"));
+      }
+    }
+
     if (url === "/uniswap/wallet" && method === "GET") {
       try {
         const addresses = (await getUniswapAddresses()).map(a => a.address);
@@ -6396,8 +6517,14 @@ const server = createServer(async (req, res) => {
         const addresses = await getUniswapAddresses();
         if (!addresses.length) return json({ error: "No wallets configured" }, 400);
         const chain = url.includes("/arbitrum/") ? "arbitrum" : "ethereum";
-        const all = await Promise.all(addresses.map(({ address }) => getV3PositionsForChain(address, chain).then(r => r.positions.map(p => ({ ...p, walletAddress: address })))));
-        return json({ positions: all.flat() });
+        const all = await Promise.all(addresses.map(({ address }) => getV3PositionsForChain(address, chain).then(r => r.positions.map(p => ({ ...p, version: "v3", walletAddress: address })))));
+        // V4 on Ethereum, read with evm/uniswap.mjs (it knows Ethereum's V4 contracts; Arbitrum's are not in it yet)
+        let v4 = [];
+        if (chain === "ethereum" && process.env.ALCHEMY_API_KEY) {
+          const { fetchV4Positions } = await import("./evm/uniswap.mjs");
+          v4 = (await Promise.all(addresses.map(({ address }) => fetchV4Positions(1, address).then(ps => ps.map(p => ({ ...p, version: "v4", walletAddress: address }))).catch(() => [])))).flat();
+        }
+        return json({ positions: [...all.flat(), ...v4] });
       } catch (e) { return json({ error: e.message }, 500); }
     }
 
@@ -6501,6 +6628,13 @@ let ACCESS_TOKEN = process.env.DASHBOARD_TOKEN || newAccessToken();
 let _scheduler = null;
 /** The desktop app hands over its scheduler so status/start routes use it. */
 export function attachScheduler(scheduler) { _scheduler = scheduler; }
+
+/**
+ * Reads every venue the way the Portfolio page does, which saves the hourly
+ * point for the value chart. Called by the app on a timer so the history does
+ * not depend on the page being opened.
+ */
+export async function recordPortfolioValue() { await portfolioPage(); }
 
 // `token`: the secret a request must carry (dashboard-access.mjs). The desktop
 // app makes one and gives it to its own window. Run on its own, the dashboard

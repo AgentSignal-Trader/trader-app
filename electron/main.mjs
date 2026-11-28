@@ -416,6 +416,17 @@ app.whenReady().then(async () => {
   setTimeout(pendingOrdersTick, 20_000);
   setInterval(pendingOrdersTick, 60_000);
 
+  // One point an hour for the Portfolio's value chart, whether or not the page is open.
+  // (The save itself is limited to one an hour; a failed read saves nothing.)
+  const portfolioValueTick = async () => {
+    try {
+      if (!net.isOnline()) return;
+      await dashboard.recordPortfolioValue();
+    } catch (e) { console.warn("[app] portfolio value not recorded:", e.message); }
+  };
+  setTimeout(portfolioValueTick, 90_000);
+  setInterval(portfolioValueTick, 20 * 60_000);
+
   // After sleep, check straight away instead of waiting for the next tick
   // (after a short wait — the network is usually not back the instant the Mac wakes)
   powerMonitor.on("resume", () => { console.log("[app] woke from sleep"); setTimeout(() => scheduler.poke(), 15_000); });

@@ -249,3 +249,18 @@ Rules for this feature (do not regress):
 - `vault-dialog.mjs`: the dialog a page shows for such a job (`window.vaultSign`). The Yield page uses it; Settings still has its own for the pairing test.
 - Yield page: "Collect fees" on a V3 Base position owned by a vault share opens the vault dialog (the button reads the same as for a key wallet). Collecting with a key wallet is unchanged, and its WETH→USDC swap is a checkbox, off by default.
 - Not built for vaults: V4 positions, other chains, swaps, adding or removing liquidity.
+
+## Move to cash: the plan screen (built 2026-11-27, branch `cash-plan`)
+- `/cash` ("To cash" in the navigation), `cash-plan.mjs`. **Read only**: it signs, sells and moves nothing, and has no buttons.
+- `gatherSources()` reads every place the app can see (Hyperliquid trading account, Kraken, Coinbase, Schwab, every wallet shown on the Portfolio including vault shares, watched addresses and the older vault); each fails on its own and says so. `buildPlan()` is pure: for each holding, the step that turns it into cash (`stepFor`), who has to act (`whoActs`: the app at once, a click, the other device, the vault password, or not from here), a rough cost, whether the app can do the step today (`built`), and flags for what cannot be judged (no price, thinly traded, staked, watched only).
+- "Cash" is dollars or a dollar stablecoin where it already sits (`CASH_SYMBOLS`). `COST` holds assumed fee rates, not quotes; price impact is never estimated, and the page says both.
+- Almost every step is "Not built" today: that list is the work that remains (sell on an exchange in one step, swap, remove liquidity, unstake, sell at the brokerage). When one is built, flip `built` in `stepFor`.
+
+## Portfolio "All" tab (2026-11-28)
+First tab on the Portfolio page, shown by default. `portfolio-overview.mjs` draws two cards: a ring with one part per venue (each exchange, the vault, each listed wallet; the parts add up to Total Value; more than eight venues fold into "Other") and the whole portfolio's value over time.
+- History is in `portfolio_values` (`insertPortfolioValue` / `getPortfolioValues` in `db.mjs`): at most one row an hour, and **only when every venue was read**. A venue that failed would draw a fall that never happened, so that reading is skipped and the card says which venue failed. The older `snapshots` table is the Hyperliquid account only and still feeds the Hyperliquid tab.
+- The desktop app calls `recordPortfolioValue()` (it runs `portfolioPage()`) on a timer so points are saved without the page being open. There is no history before the day this shipped.
+- A venue's colour comes from its place in the venue list, not its size. The value chart's script is a real function turned to text; keep it that way.
+
+## Signals page: current signals (2026-11-28)
+Three cards above the feed: COMPASS (−7…+7), RADAR (0…−6), Crypto RADAR (−5…+5). `market-signals.mjs` reads the site's free endpoints (`/api/oracle/compass`, `/api/oracle/radar`, `/api/crypto-radar`): no payment, no key. COMPASS and RADAR come out once a day, so when today's (UTC) is missing the latest of the last four days is shown with its date in amber. A good read is kept ten minutes; a failed one is not kept, and the card says it could not be read.

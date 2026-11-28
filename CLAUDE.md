@@ -247,5 +247,5 @@ Rules for this feature (do not regress):
 ## Vault actions (built 2026-11-27, branch `secure-vault`)
 - `vault-actions.mjs`: real transactions signed with a vault share and its other device. So far `startCollectFees` (a Uniswap V3 position on Base): the SDK builds the call (`prepareContractCallTx`), the other device shows, co-signs and sends it, and the job ends when the position's `Collect` event is seen. If it is not seen after 40 seconds the app submits the same signed transaction (same nonce and bytes, so never a second one). A collection is written to the trade history only once it is on chain. `previewCollect` reads the chain and signs nothing.
 - `vault-dialog.mjs`: the dialog a page shows for such a job (`window.vaultSign`). The Yield page uses it; Settings still has its own for the pairing test.
-- Yield page: "Collect with your other device…" on a V3 Base position owned by a vault share. Collecting with a key wallet is unchanged, and its WETH→USDC swap is a checkbox, off by default.
+- Yield page: "Collect fees" on a V3 Base position owned by a vault share opens the vault dialog (the button reads the same as for a key wallet). Collecting with a key wallet is unchanged, and its WETH→USDC swap is a checkbox, off by default.
 - Not built for vaults: V4 positions, other chains, swaps, adding or removing liquidity.

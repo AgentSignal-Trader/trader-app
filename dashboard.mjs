@@ -5016,7 +5016,7 @@ function yWhyNoCollect(pos) {
   if (!w || w.canKey || !pos.hasFees) return '';
   // A vault share added in Settings (it has an id of its own) can collect a V3 position with its other device
   if (w.isShare && pos.version === 'v3') {
-    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="yVaultCollect(event,this.dataset.tid)">Collect with ' + (w.signsWith === 'phone' ? 'your other device' : 'the vault') + '…</button></div>';
+    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="yVaultCollect(event,this.dataset.tid)">Collect fees</button></div>';
   }
   const why = w.isShare ? 'Collecting a V4 position with a vault is not built yet.' : w.signsWith === 'password' ? 'This is the older vault from Settings; collecting with it is not built.' : 'This wallet is watched: the app holds no key for it.';
   return '<div style="font-size:0.7rem;color:rgba(255,255,255,0.4);margin:0.2rem 0 0.4rem">' + why + '</div>';

@@ -2733,8 +2733,18 @@ async function strategiesPage() {
   `, "strategies");
 }
 
-function signalsPage() {
+async function signalsPage() {
   const signals = getRecentSignalEvents(48);
+  // Today's COMPASS, RADAR and Crypto RADAR, from the site's free endpoints
+  let marketHtml = "";
+  try {
+    const ms = await import("./market-signals.mjs");
+    const base = getSignalUrl();
+    marketHtml = ms.renderSignalCards(await ms.fetchMarketSignals({ base }), { base });
+  } catch (e) {
+    console.error("[dashboard] market signals:", e.message);
+    marketHtml = `<p class="hint" style="color:#f87171">The current signals could not be shown: ${escHtml(e.message)}</p>`;
+  }
 
   function timeAgo(createdAt) {
     const diffMs = Date.now() - new Date(createdAt + "Z").getTime();
@@ -2772,6 +2782,8 @@ function signalsPage() {
     : `<div style="color:rgba(255,255,255,0.25);font-style:italic;padding:1.5rem 0;text-align:center;font-size:0.82rem">No signals in the last 48 hours</div>`;
 
   return shell("Signals", `
+    <p class="section-label">Current signals</p>
+    ${marketHtml}
     <p class="section-label">Signal Feed — Last 48 Hours</p>
     <div class="notif-feed">${feed}</div>
   `, "signals");
@@ -5566,7 +5578,7 @@ const server = createServer(async (req, res) => {
     if (url === "/portfolio") return send(await portfolioPage());
     if (url === "/positions") return send(await positionsPage());
     if (url === "/strategies") return send(await strategiesPage());
-    if (url === "/signals") return send(signalsPage());
+    if (url === "/signals") return send(await signalsPage());
     if (url === "/history") return send(await historyPage());
 
     // ── Strategy review (review.mjs reads; it never trades or changes a rule) ──

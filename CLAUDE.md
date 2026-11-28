@@ -261,3 +261,6 @@ First tab on the Portfolio page, shown by default. `portfolio-overview.mjs` draw
 - History is in `portfolio_values` (`insertPortfolioValue` / `getPortfolioValues` in `db.mjs`): at most one row an hour, and **only when every venue was read**. A venue that failed would draw a fall that never happened, so that reading is skipped and the card says which venue failed. The older `snapshots` table is the Hyperliquid account only and still feeds the Hyperliquid tab.
 - The desktop app calls `recordPortfolioValue()` (it runs `portfolioPage()`) on a timer so points are saved without the page being open. There is no history before the day this shipped.
 - A venue's colour comes from its place in the venue list, not its size. The value chart's script is a real function turned to text; keep it that way.
+
+## Signals page: current signals (2026-11-28)
+Three cards above the feed: COMPASS (−7…+7), RADAR (0…−6), Crypto RADAR (−5…+5). `market-signals.mjs` reads the site's free endpoints (`/api/oracle/compass`, `/api/oracle/radar`, `/api/crypto-radar`): no payment, no key. COMPASS and RADAR come out once a day, so when today's (UTC) is missing the latest of the last four days is shown with its date in amber. A good read is kept ten minutes; a failed one is not kept, and the card says it could not be read.

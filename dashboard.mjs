@@ -1314,22 +1314,19 @@ async function portfolioPage() {
   // addresses (no key in the app) are read the same way.
   let walletCards = [], walletsUsd = 0, walletsError = null;
   try {
-    const { walletBook, holdingsFor, countedUsd, vaultExtraChains, withExtraChains } = await import("./wallet-book.mjs");
+    const { walletBook, readEntries, countedUsd } = await import("./wallet-book.mjs");
     const book = walletBook();
     const shown = book.filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
     // The Vultisig vault is a wallet like the others (until 2026-11-28 it had a tab of its own that
     // listed only tokens typed in by hand). It leads the list, unless its address is already a row.
     const vaultEntry = book.find(e => e.source === "vault" && e.address);
     if (vaultEntry && !shown.some(e => e.address === vaultEntry.address)) shown.unshift(vaultEntry);
-    const vaultExtra = vaultEntry ? vaultExtraChains(vaultChainBalances) : [];
-    if (shown.length && !process.env.ALCHEMY_API_KEY) throw new Error("An Alchemy API key is needed to read wallets on chain (Settings)");
     if (shown.length) {
-      const { fetchWalletPortfolio } = await import("./evm/portfolio.mjs");
-      const got = await holdingsFor(shown.map(e => e.address), { fetcher: a => fetchWalletPortfolio(a, []) });
+      // EVM addresses, Cosmos addresses, and for the vault both plus the networks neither reader
+      // covers (Arbitrum, BNB Chain), in one portfolio per entry
+      const got = await readEntries(shown, { vaultBalances: vaultChainBalances });
       walletCards = shown.map(e => {
-        let h = got.get(e.address);
-        // The vault also holds on networks the wallet reader does not cover (Arbitrum, BNB Chain, Cosmos, Akash)
-        if (e === vaultEntry && vaultExtra.length && h?.data) h = { ...h, data: withExtraChains(h.data, vaultExtra) };
+        const h = got.get(e.id);
         // A listed wallet's liquidity is counted here, with the rest of what it holds (see above).
         const lpElsewhere = false;
         return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
@@ -2909,7 +2906,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see in the Portfolio without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain.</p>
     ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
-      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more 0x addresses" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
+      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, or Cosmos (cosmos1…, osmo1…)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
       <input id="watchLabel" placeholder="Name (optional)" maxlength="40" style="flex:1;min-width:9rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-size:0.78rem;padding:0.45rem 0.6rem" />
       <button type="button" class="btn btn-cyan" onclick="addWatched(this)">Watch</button>
     </div>
@@ -6312,7 +6309,7 @@ const server = createServer(async (req, res) => {
       try {
         const { walletBook } = await import("./wallet-book.mjs");
         for (const e of walletBook()) {
-          if (e.source !== "wallets" || !e.address || !e.show_on_uniswap || e.kind === "hl_agent") continue;
+          if (e.source !== "wallets" || !e.address || !e.address.startsWith("0x") || !e.show_on_uniswap || e.kind === "hl_agent") continue;
           if (!list.some(x => x.address.toLowerCase() === e.address)) list.push({ address: e.address, key: null });
         }
       } catch (e) { console.error("[dashboard] uniswap wallets:", e.message); }

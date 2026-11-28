@@ -81,7 +81,7 @@ export function stepFor(source, item) {
   if (item.type === "lp") {
     return { ...base, action: "Remove the liquidity, then swap both tokens to USDC", cost_usd: cost(COST.lp), note: "Removing liquidity and swapping are not built yet", flags: [...base.flags, ...(item.thin ? ["One side is thinly traded: its price impact is not estimated"] : [])] };
   }
-  if (item.type === "staked") return { ...base, action: `Unstake ${sym}, then swap to USDC`, cost_usd: cost(COST.swap), note: "Unstaking is not built yet", flags: [...base.flags, "Staked: there may be a waiting period"] };
+  if (item.type === "staked") return { ...base, action: `Unstake ${sym}, then swap to USDC`, cost_usd: cost(COST.swap), note: "Unstaking is not built yet", flags: [...base.flags, item.unbonding_days ? `Staked: ${item.unbonding_days} days to unstake before it can be sold` : "Staked: there may be a waiting period"] };
   if (item.type === "vault") return { ...base, action: `Withdraw from the ${sym} vault, then swap to USDC`, cost_usd: cost(COST.swap), note: "Not built yet" };
   const s = { ...base, action: `Swap ${sym} to USDC`, cost_usd: cost(COST.swap), note: "Swapping from the app is not built yet" };
   if (item.type === "native") s.note = "Keep a little back to pay network fees. " + s.note;
@@ -132,7 +132,7 @@ const hlInfo = body => fetch("https://api.hyperliquid.xyz/info", { method: "POST
 /** Everything the app can see, as sources for buildPlan. Each venue fails on its own. */
 export async function gatherSources({ env = process.env } = {}) {
   const sources = [];
-  const { walletBook, holdingsFor } = await import("./wallet-book.mjs");
+  const { walletBook, readEntries } = await import("./wallet-book.mjs");
   const book = walletBook({ env });
 
   // Hyperliquid: the account the app trades
@@ -227,17 +227,13 @@ export async function gatherSources({ env = process.env } = {}) {
   const wallets = book.filter(e => e.address && e.kind !== "hl_agent" && e.kind !== "exchange" && e.show_on_portfolio);
   if (wallets.length) {
     let got = new Map(), readError = null;
-    if (!env.ALCHEMY_API_KEY) readError = "An Alchemy API key is needed to read wallets on chain (Settings)";
-    else {
-      try {
-        const { fetchWalletPortfolio } = await import("./evm/portfolio.mjs");
-        got = await holdingsFor(wallets.map(w => w.address), { fetcher: a => fetchWalletPortfolio(a, []) });
-      } catch (e) { readError = String(e.message).slice(0, 200); }
-    }
+    try { got = await readEntries(wallets, { env }); }
+    catch (e) { readError = String(e.message).slice(0, 200); }
     const { EVM_CHAINS } = await import("./evm/chains.mjs");
-    const chainName = id => EVM_CHAINS.find(c => c.id === id)?.name ?? `chain ${id}`;
+    const { COSMOS_CHAIN_BY_ID } = await import("./cosmos/chains.mjs");
+    const chainName = id => EVM_CHAINS.find(c => c.id === id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? `chain ${id}`;
     for (const w of wallets) {
-      const h = got.get(w.address);
+      const h = got.get(w.id);
       const src = {
         id: w.id, venue: "On chain", name: w.name, kind: "wallet", role: w.role,
         signs: !w.can_sign ? "none" : w.signs_with === "phone" ? "phone" : w.signs_with === "password" ? "password" : "key",
@@ -249,7 +245,7 @@ export async function gatherSources({ env = process.env } = {}) {
           const sym = String(x.symbol).toUpperCase();
           const type = x.kind.startsWith("lp") ? "lp" : x.kind === "staked" || x.kind === "bonded" ? "staked" : x.kind === "vault" ? "vault" : CASH_SYMBOLS.has(sym) ? "cash" : x.kind === "native" ? "native" : "spot";
           const thin = type === "lp" && (x.parts ?? []).some(p => !DEEP.has(String(p.symbol).toUpperCase()) && !CASH_SYMBOLS.has(String(p.symbol).toUpperCase()) && (p.usdValue ?? 0) >= THIN_FLAG_USD);
-          src.items.push({ asset: x.symbol, amount: x.amount, value_usd: x.usdValue, type, chain: chainName(c.chainId), thin, detail: type === "lp" ? (x.parts ?? []).map(p => `${+Number(p.amount).toPrecision(4)} ${p.symbol}`).join(" + ") : null });
+          src.items.push({ asset: x.symbol, amount: x.amount, value_usd: x.usdValue, type, chain: chainName(c.chainId), thin, unbonding_days: x.unbondingDays ?? null, detail: type === "lp" ? (x.parts ?? []).map(p => `${+Number(p.amount).toPrecision(4)} ${p.symbol}`).join(" + ") : null });
         }
       }
       sources.push(src);

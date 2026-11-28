@@ -272,3 +272,11 @@ The tab always reads the account that **trades** (`hl-account.mjs`), plus the va
 
 ## Portfolio: the Vultisig vault is a wallet (2026-11-28)
 The vault's own tab is gone. It is the first card on the Wallets tab, read like any wallet (`fetchWalletPortfolio`: Ethereum, Base, Robinhood Chain, tokens and pools found on their own). The networks that reader does not cover (Arbitrum, BNB Chain, Cosmos Hub, Akash) still come from the dashboard's `fetchVaultBalances` and are added to the card with `vaultExtraChains` / `withExtraChains` in `wallet-book.mjs`. Ethereum and Base from that older reader are dropped, or they would count twice. The card cannot be renamed or dragged (it is not a `wallets` row). The "Add Token" box went with the tab; the `/api/vault/watchlist` routes remain and still decide which Arbitrum and BNB Chain tokens are read.
+
+## Cosmos (read only, 2026-11-28)
+`cosmos/` reads a Cosmos account on 12 chains (Cosmos Hub, Osmosis, Akash, Regen, Celestia, AtomOne, Injective, TX, Juno, Arkeo, Sentinel, Jackal). Ported from toknwrks `lib/cosmos/portfolio.ts`. Plain GETs to public REST nodes; no key, nothing signed.
+- `cosmos/address.mjs`: bech32 written out (no library), `cosmosAddressFor` (the same account on another chain), `normalizeCosmosAddress` (an osmo1/akash1 address becomes its cosmos1 twin, so one account is listed once). Injective and TX derive a different key: their addresses stand alone.
+- `cosmos/portfolio.mjs`: per chain the native token in the wallet and staked (delegations + unclaimed rewards + unbonding), with the chain's unstaking time read from the chain. On Osmosis every listed token too, named from Osmosis' asset list. Prices: Osmosis pool price, CoinGecko fallback. Same shape as `evm/portfolio.mjs`.
+- Wallet list: kind `cosmos` (watch only). Paste a cosmos1/osmo1/… address into Settings → Watched addresses. `readEntries` in `wallet-book.mjs` reads every entry with the right reader; the Vultisig vault has both an EVM and a Cosmos address (`VAULT_COSMOS_ADDRESS`) and gets one card with both.
+- **Not built:** signing anything on Cosmos (send, stake, unstake, claim, swap), Osmosis pool positions (pool shares and concentrated positions are counted as "not valued yet"), other tokens on chains other than Osmosis, THORChain.
+- A failed chain is an error on that chain, never an empty balance.

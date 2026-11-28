@@ -340,6 +340,16 @@ header { background: #09090b; border-bottom: 1px solid rgba(255,255,255,0.07); p
 .nav-links { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; }
 .nav-link { font-size: 0.8rem; color: rgba(255,255,255,0.5); padding: 0.3rem 0.75rem; border-radius: 6px; border: 1px solid transparent; transition: all 0.15s; cursor: pointer; background: none; }
 .nav-link:hover, .nav-link.active { color: #A8F1F7; border-color: rgba(168,241,247,0.2); background: rgba(168,241,247,0.05); }
+.nav-menu { position: relative; margin-left: 0.4rem; }
+.nav-gear { display: flex; align-items: center; justify-content: center; padding: 0.35rem 0.5rem; line-height: 0; }
+.nav-gear.open { color: #A8F1F7; border-color: rgba(168,241,247,0.2); background: rgba(168,241,247,0.05); }
+.nav-drop { position: absolute; right: 0; top: calc(100% + 0.45rem); min-width: 11.5rem; background: #161618; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 0.35rem; box-shadow: 0 12px 32px rgba(0,0,0,0.55); z-index: 200; }
+.nav-drop[hidden] { display: none; }
+.nav-drop a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.45rem 0.7rem; border-radius: 6px; font-size: 0.8rem; color: rgba(255,255,255,0.75); text-decoration: none; white-space: nowrap; }
+.nav-drop a:hover, .nav-drop a:focus-visible { background: rgba(255,255,255,0.07); color: #fff; outline: none; }
+.nav-drop a.active { color: #A8F1F7; background: rgba(168,241,247,0.07); }
+.nav-drop .ext { color: rgba(255,255,255,0.35); font-size: 0.72rem; }
+.nav-drop-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 0.3rem 0.3rem; }
 .container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
 .section-label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: rgba(255,255,255,0.5); margin-bottom: 0.85rem; }
 details.accordion { margin-bottom: 1.5rem; }
@@ -515,19 +525,40 @@ function shell(title, body, active = "") {
     </div>
     <div class="nav-links">
       <a class="nav-link ${active === "portfolio" ? "active" : ""}" href="/portfolio">Portfolio</a>
-      <a class="nav-link ${active === "cash" ? "active" : ""}" href="/cash" title="What it would take to move everything to cash">To cash</a>
       <a class="nav-link ${active === "positions" ? "active" : ""}" href="/positions">Positions</a>
       <a class="nav-link ${active === "strategies" ? "active" : ""}" href="/strategies">Strategies</a>
-      <a class="nav-link ${active === "signals" ? "active" : ""}" href="/signals">Signals</a>
-      <a class="nav-link ${active === "history" ? "active" : ""}" href="/history">History</a>
       ${process.env.AGENT_API_KEY ? `<a class="nav-link ${active === "premium-fade" ? "active" : ""}" href="/premium-fade">Premium Fade</a>` : ""}
       <a class="nav-link ${active === "uniswap" ? "active" : ""}" href="/uniswap">Yield</a>
-      <a class="nav-link ${active === "settings" ? "active" : ""}" href="/settings">Settings</a>
-      <a class="nav-link" href="${getSignalUrl()}/navigator" target="_blank">Navigator ↗</a>
       <span id="traderStatus" style="font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:999px;border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);margin-left:0.5rem">checking…</span>
       <button id="traderStartBtn" onclick="startTrader()" style="display:none;font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);background:rgba(168,241,247,0.08);color:#A8F1F7;cursor:pointer">▶ Start Trader</button>
+      <div class="nav-menu">
+        <button type="button" id="navGear" class="nav-link nav-gear ${["settings", "history", "signals", "cash"].includes(active) ? "active" : ""}" aria-haspopup="true" aria-expanded="false" aria-label="More" title="Settings and more">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <div class="nav-drop" id="navDrop" role="menu" hidden>
+          <a role="menuitem" class="${active === "settings" ? "active" : ""}" href="/settings">Settings</a>
+          <a role="menuitem" class="${active === "history" ? "active" : ""}" href="/history">History</a>
+          <a role="menuitem" class="${active === "signals" ? "active" : ""}" href="/signals">Signals</a>
+          <a role="menuitem" class="${active === "cash" ? "active" : ""}" href="/cash" title="What it would take to move everything to cash">To cash</a>
+          <div class="nav-drop-sep"></div>
+          <a role="menuitem" href="${getSignalUrl()}/navigator" target="_blank" rel="noopener">Navigator <span class="ext">↗</span></a>
+          <a role="menuitem" href="${getSignalUrl()}/scalper" target="_blank" rel="noopener">Scalper <span class="ext">↗</span></a>
+        </div>
+      </div>
     </div>
   </header>
+  <script>
+  // The gear menu: opens on click, closes on a click elsewhere, on Escape, and when an item is chosen.
+  (function () {
+    const gear = document.getElementById('navGear'), drop = document.getElementById('navDrop');
+    if (!gear || !drop) return;
+    const set = open => { drop.hidden = !open; gear.setAttribute('aria-expanded', open ? 'true' : 'false'); gear.classList.toggle('open', open); };
+    gear.addEventListener('click', e => { e.stopPropagation(); set(drop.hidden); if (!drop.hidden) { const first = drop.querySelector('a'); if (first) first.focus(); } });
+    document.addEventListener('click', e => { if (!drop.hidden && !drop.contains(e.target)) set(false); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !drop.hidden) { set(false); gear.focus(); } });
+    drop.addEventListener('click', e => { if (e.target.closest('a')) set(false); });
+  })();
+  </script>
   <script>
   async function checkTraderStatus() {
     try {

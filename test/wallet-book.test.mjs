@@ -249,3 +249,23 @@ test("the Wallets tab draws every wallet, and its page script is valid", async (
 
   assert.match(renderWalletsPane({ cards: [], error: "no Alchemy key" }).html, /could not be read: no Alchemy key/);
 });
+
+test("the vault's other networks become wallet chains; Ethereum and Base are left to the wallet reader", async () => {
+  const { vaultExtraChains, withExtraChains, countedUsd } = await import("../wallet-book.mjs");
+  const extra = vaultExtraChains({
+    ethereum: { native: 1, nativeUsd: 3000, tokens: [] },
+    base: { native: 2, nativeUsd: 6000, tokens: [] },
+    arbitrum: { native: 0.5, nativeUsd: 1500, tokens: [{ symbol: "ARB", balance: 100, usd: 50, contract: "0xabc" }, { symbol: "DUST", balance: 0, usd: 0, contract: "0xdef" }] },
+    bsc: { native: 0, nativeUsd: 0, tokens: [] },
+    akash: { symbol: "AKT", native: 10, nativeUsd: 0, tokens: [] },
+  });
+  assert.deepEqual(extra.map(c => c.chainId), [42161, "akash"]);
+  assert.deepEqual(extra[0].holdings.map(h => [h.symbol, h.kind, h.usdValue]), [["ETH", "native", 1500], ["ARB", "token", 50]]);
+  assert.equal(extra[1].holdings[0].usdValue, null);            // no price is not zero dollars
+  const cached = { chains: [{ chainId: 1, holdings: [{ usdValue: 100 }], totalUsd: 100 }], totalUsd: 100 };
+  const whole = withExtraChains(cached, extra);
+  assert.equal(whole.totalUsd, 1650);
+  assert.equal(countedUsd(whole), 1650);
+  assert.equal(cached.chains.length, 1);                        // the cached copy is untouched
+  assert.equal(withExtraChains(cached, []), cached);
+});

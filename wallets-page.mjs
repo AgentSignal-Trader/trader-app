@@ -15,16 +15,19 @@
  */
 
 import { EVM_CHAINS } from "./evm/chains.mjs";
+import { COSMOS_CHAINS, COSMOS_CHAIN_BY_ID } from "./cosmos/chains.mjs";
 import { mergeHoldings } from "./wallet-book.mjs";
 
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const short = a => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
+const short = a => (!a ? "" : a.startsWith("0x") ? a.slice(0, 6) + "…" + a.slice(-4) : a.slice(0, a.indexOf("1") + 4) + "…" + a.slice(-4));
 const usd = v => v == null ? "—" : "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const amount = v => v == null ? "—" : Number(v) >= 1000 ? Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(+Number(v).toPrecision(5));
 const price = v => v == null ? "—" : v >= 1 ? usd(v) : "$" + Number(v).toPrecision(3);
 
 const CHAIN = new Map(EVM_CHAINS.map(c => [c.id, c]));
-const chainName = id => CHAIN.get(id)?.name ?? `Chain ${id}`;
+const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", cosmos: "Cosmos Hub", akash: "Akash" };
+const chainName = id => CHAIN.get(id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? OTHER_CHAIN[id] ?? `Chain ${id}`;
+const READ_ON = `${EVM_CHAINS.map(c => c.name).join(", ")}, and ${COSMOS_CHAINS.length} Cosmos chains for a Cosmos address`;
 const KIND = { native: "Native", token: "Token", vault: "Vault", staked: "Staked", bonded: "Bonded", "lp-v2": "LP V2", "lp-v3": "LP V3", "lp-v4": "LP V4" };
 const ROLE = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
 
@@ -172,7 +175,7 @@ export function renderWalletsPane({ cards, error = null }) {
   const merged = mergeHoldings(cards.filter(c => c.h?.data).map(c => ({ address: c.e.address, portfolio: c.h.data })));
   const sum = rows => rows.reduce((s, r) => s + (r.usdValue ?? 0), 0);
 
-  const walletCards = cards.map(({ e, h, lpElsewhere, counted }) => {
+  const walletCards = cards.map(({ e, h, lpElsewhere, counted, actionsHtml = "" }) => {
     const data = h?.data ?? null;
     const rows = data ? data.chains.flatMap(c => c.holdings).map(x => ({ ...x, wallets: [{ address: e.address, chainId: x.chainId, amount: x.amount, usdValue: x.usdValue }] })).sort((a, b) => (b.usdValue ?? -1) - (a.usdValue ?? -1)) : [];
     const [roleText, roleColour] = ROLE[e.role] ?? [e.role, "#fff"];
@@ -185,9 +188,9 @@ export function renderWalletsPane({ cards, error = null }) {
         + (lpElsewhere && counted < data.totalUsd - 0.01 ? `<div class="wl-note" style="padding-top:0">${usd(counted)} of this wallet is added to Total Value here; its liquidity positions are counted on the Uniswap tab.</div>` : "");
     return `<div class="wl-card" data-wallet="${esc(e.id)}">
         <div class="wl-head">
-          <button type="button" class="wl-grip" title="Drag to reorder, or press the up and down arrow keys" aria-label="Reorder ${esc(e.name)}">⋮⋮</button>
+          <button type="button" class="wl-grip" title="Drag to reorder, or press the up and down arrow keys" aria-label="Reorder ${esc(e.name)}"${e.source === "wallets" ? "" : ` style="visibility:hidden" tabindex="-1" disabled`}>⋮⋮</button>
           <button type="button" class="wl-toggle" aria-label="Open or close">▶</button>
-          <input class="wl-name" value="${esc(e.name)}" data-was="${esc(e.name)}" maxlength="40" spellcheck="false" aria-label="Wallet name" />
+          <input class="wl-name" value="${esc(e.name)}" data-was="${esc(e.name)}" maxlength="40" spellcheck="false" aria-label="Wallet name"${e.source === "wallets" ? "" : ` readonly title="Set up in Settings, under Vultisig"`} />
           <span class="wl-meta">
             <span class="wl-addr" title="${esc(e.address)}">${short(e.address)}</span>
             <span class="wl-role" style="color:${roleColour}">${roleText}</span>
@@ -195,7 +198,7 @@ export function renderWalletsPane({ cards, error = null }) {
           </span>
           ${total}
         </div>
-        <div class="wl-body">${body}</div>
+        <div class="wl-body">${body}${actionsHtml}</div>
       </div>`;
   }).join("");
 
@@ -214,7 +217,7 @@ export function renderWalletsPane({ cards, error = null }) {
     <div data-pane="asset" class="wl-panel" style="display:none">${holdingsTable(merged.asset, { merged: true, nameOf, pillOf })}</div>
     <div data-pane="pools" class="wl-panel" style="display:none">${holdingsTable(merged.pools, { merged: true, nameOf, pillOf, empty: "No liquidity pool positions found in these wallets." })}</div>
     <div data-pane="staking" class="wl-panel" style="display:none">${holdingsTable(merged.staking, { merged: true, nameOf, pillOf, empty: "No staked or bonded positions found in these wallets." })}</div>
-    ${dust || unpriced ? `<p class="wl-foot">Left out: ${dust} holding${dust === 1 ? "" : "s"} under $0.25${unpriced ? ` and ${unpriced} token${unpriced === 1 ? "" : "s"} with no known price (mostly airdropped spam)` : ""}. Read on ${EVM_CHAINS.map(c => c.name).join(", ")}. Add or remove wallets in Settings → Wallets.</p>` : `<p class="wl-foot">Read on ${EVM_CHAINS.map(c => c.name).join(", ")}. Add or remove wallets in Settings → Wallets.</p>`}
+    ${dust || unpriced ? `<p class="wl-foot">Left out: ${dust} holding${dust === 1 ? "" : "s"} under $0.25${unpriced ? ` and ${unpriced} token${unpriced === 1 ? "" : "s"} with no known price (mostly airdropped spam)` : ""}. Read on ${READ_ON}. Add or remove wallets in Settings → Wallets.</p>` : `<p class="wl-foot">Read on ${READ_ON}. Add or remove wallets in Settings → Wallets.</p>`}
     ${warnings.length ? `<div class="wl-warn"><b>Some data could not be loaded</b>${warnings.map(esc).join("<br>")}</div>` : ""}`;
   return { html, script: `(${walletsPaneClient.toString()})(document.getElementById("ppane-wal"));` };
 }

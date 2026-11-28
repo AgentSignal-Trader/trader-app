@@ -264,3 +264,30 @@ First tab on the Portfolio page, shown by default. `portfolio-overview.mjs` draw
 
 ## Signals page: current signals (2026-11-28)
 Three cards above the feed: COMPASS (−7…+7), RADAR (0…−6), Crypto RADAR (−5…+5). `market-signals.mjs` reads the site's free endpoints (`/api/oracle/compass`, `/api/oracle/radar`, `/api/crypto-radar`): no payment, no key. COMPASS and RADAR come out once a day, so when today's (UTC) is missing the latest of the last four days is shown with its date in amber. A good read is kept ten minutes; a failed one is not kept, and the card says it could not be read.
+
+## Portfolio: Hyperliquid tab (fixed 2026-11-28)
+The tab always reads the account that **trades** (`hl-account.mjs`), plus the vault's Hyperliquid account when the vault is shown on the Portfolio. Before, it read only the "shown" address, which is the vault whenever that box is ticked: the trading account's positions never appeared and the value chart stopped (last point June 2026).
+- Account value: on a unified account the spot USDC figure IS the whole account, margin in positions included. Adding the perp account value to it counted that margin twice (it did, in Total Value). `summarize()` handles both modes.
+- The value chart is the same one as the All tab (`renderValueHistory`, `id` option so two fit on a page), time-scaled, and it breaks the line where nothing was saved for more than three days. Points live in `snapshots`, now with an `account` column; rows without one predate this and were read from whichever account was shown then.
+
+## Portfolio: the Vultisig vault is a wallet (2026-11-28)
+The vault's own tab is gone. It is the first card on the Wallets tab, read like any wallet (`fetchWalletPortfolio`: Ethereum, Base, Robinhood Chain, tokens and pools found on their own). The networks that reader does not cover (Arbitrum, BNB Chain, Cosmos Hub, Akash) still come from the dashboard's `fetchVaultBalances` and are added to the card with `vaultExtraChains` / `withExtraChains` in `wallet-book.mjs`. Ethereum and Base from that older reader are dropped, or they would count twice. The card cannot be renamed or dragged (it is not a `wallets` row). The "Add Token" box went with the tab; the `/api/vault/watchlist` routes remain and still decide which Arbitrum and BNB Chain tokens are read.
+
+## Cosmos (read only, 2026-11-28)
+`cosmos/` reads a Cosmos account on 12 chains (Cosmos Hub, Osmosis, Akash, Regen, Celestia, AtomOne, Injective, TX, Juno, Arkeo, Sentinel, Jackal). Ported from toknwrks `lib/cosmos/portfolio.ts`. Plain GETs to public REST nodes; no key, nothing signed.
+- `cosmos/address.mjs`: bech32 written out (no library), `cosmosAddressFor` (the same account on another chain), `normalizeCosmosAddress` (an osmo1/akash1 address becomes its cosmos1 twin, so one account is listed once). Injective and TX derive a different key: their addresses stand alone.
+- `cosmos/portfolio.mjs`: per chain the native token in the wallet and staked (delegations + unclaimed rewards + unbonding), with the chain's unstaking time read from the chain. On Osmosis every listed token too, named from Osmosis' asset list. Prices: Osmosis pool price, CoinGecko fallback. Same shape as `evm/portfolio.mjs`.
+- Wallet list: kind `cosmos` (watch only). Paste a cosmos1/osmo1/… address into Settings → Watched addresses. `readEntries` in `wallet-book.mjs` reads every entry with the right reader; the Vultisig vault has both an EVM and a Cosmos address (`VAULT_COSMOS_ADDRESS`) and gets one card with both.
+- **Not built:** signing anything on Cosmos (send, stake, unstake, claim, swap), Osmosis pool positions (pool shares and concentrated positions are counted as "not valued yet"), other tokens on chains other than Osmosis, THORChain.
+- A failed chain is an error on that chain, never an empty balance.
+
+## Cosmos key wallets and claiming rewards (2026-11-28)
+A key exported from Keplr can be added in Settings → Wallets → "Cosmos wallets (Keplr key)". The app shows the address the key controls before anything is saved.
+- **Where the key lives:** the macOS Keychain only (`cosmosSecret(id)` = `cosmos:<id>`). With no Keychain the wallet is refused. The `wallets` row carries the marker `KEY_COSMOS` in its key column and is in `NO_KEY_SQL`, so `listWallets`, `getTradingWallet`, `getWallet` and everything else that signs for EVM never return it. A Cosmos key is 32 bytes like an EVM key and would sign EVM transactions if handed over; `test/cosmos-sign.test.mjs` checks it is not.
+- Kind `cosmos_key`, always Manual. Covers the chains that share a key; not Injective or TX.
+- `cosmos/tx.mjs`: REST only. Checks the node's chain id, reads account number and sequence, simulates for gas (×1.4), prices the fee from the chain registry's published gas price, refuses a fee over $2, signs SIGN_MODE_DIRECT, sends, waits for the chain's result. "Sent but not seen" is reported as unconfirmed, never as done.
+- `cosmos/actions.mjs`: `previewClaim` / `claimRewards` (one `MsgWithdrawDelegatorReward` per validator). The claim re-reads and re-prices everything; it does not sign what the preview showed. Buttons appear under a key wallet's card on the Wallets tab (`cosmos-page.mjs`). A confirmed claim is recorded in History as CLAIM REWARDS.
+- Routes: `POST /api/cosmos/{key-preview,key-add,key-remove,claim-preview,claim}`. All started by the owner; nothing on a timer.
+- **Not proven on a real chain yet.** Tests cover the encoding and that the signature verifies; simulation and sending need a funded account, which only the owner has.
+- Not built: Vultisig signing on Cosmos, unstake, swap on Osmosis, IBC send.
+- **Recovery phrase (2026-11-28):** the same form takes a phrase and an account number. `keyFromPhrase` derives m/44'/118'/0'/0/<account> (what Keplr does), and only that derived key goes to the Keychain; the phrase is never stored or logged. Keplr only shows "View private key" for accounts that were added by key, which is why this exists.

@@ -105,25 +105,25 @@ function ringScript() {
 /**
  * `points`: [{ t: ms, v: usd }] oldest first. Drawn in the page.
  */
-export function renderValueHistory(points, { skipped = "" } = {}) {
+export function renderValueHistory(points, { skipped = "", id = "po", title = "Portfolio value", note = "One point is saved each hour while the app is open, and only when every venue could be read.", label = "Total portfolio value over time" } = {}) {
   const data = JSON.stringify(points.map(p => [p.t, Math.round(p.v * 100) / 100])).replace(/</g, "\\u003c");
-  const note = `One point is saved each hour while the app is open, and only when every venue could be read.`;
-  return `<div class="card po-card" id="poHist">
+  return `<div class="card po-card" id="${esc(id)}Hist">
     <div class="po-head">
-      <h2>Portfolio value</h2>
-      <div class="po-ranges" id="poRanges"></div>
+      <h2>${esc(title)}</h2>
+      <div class="po-ranges" data-po="ranges"></div>
     </div>
-    <div class="po-now"><span id="poNow"></span><span id="poDelta"></span></div>
-    <div class="po-plot" id="poPlot"></div>
-    <p class="po-foot">${note}${skipped ? ` <span class="po-warn-in">${esc(skipped)}</span>` : ""}</p>
+    <div class="po-now"><span class="po-now-v" data-po="now"></span><span class="po-delta" data-po="delta"></span></div>
+    <div class="po-plot" data-po="plot"></div>
+    <p class="po-foot">${esc(note)}${skipped ? ` <span class="po-warn-in">${esc(skipped)}</span>` : ""}</p>
   </div>
-  <script>(${historyScript.toString()})(${data});</script>`;
+  <script>(${historyScript.toString()})(${data}, ${JSON.stringify(id + "Hist")}, ${JSON.stringify(label)});</script>`;
 }
 
-function historyScript(raw) {
-  const plot = document.getElementById("poPlot"), ranges = document.getElementById("poRanges");
-  const nowEl = document.getElementById("poNow"), deltaEl = document.getElementById("poDelta");
-  if (!plot) return;
+function historyScript(raw, cardId, label) {
+  const card = document.getElementById(cardId);
+  if (!card) return;
+  const part = name => card.querySelector("[data-po=" + name + "]");
+  const plot = part("plot"), ranges = part("ranges"), nowEl = part("now"), deltaEl = part("delta");
   const all = raw.map(p => ({ t: p[0], v: p[1] }));
   const money = (v, d) => "$" + v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
   const day = t => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -161,9 +161,10 @@ function historyScript(raw) {
     const change = last.v - first.v, pct = first.v > 0 ? change / first.v * 100 : 0;
     nowEl.textContent = money(last.v, 2);
     deltaEl.textContent = (change >= 0 ? "▲ +" : "▼ −") + money(Math.abs(change), 2) + " (" + (change >= 0 ? "+" : "−") + Math.abs(pct).toFixed(1) + "%) since " + day(first.t);
-    deltaEl.className = change >= 0 ? "po-up" : "po-down";
+    deltaEl.className = "po-delta " + (change >= 0 ? "po-up" : "po-down");
 
-    const W = 640, H = 230, L = 8, R = 62, T = 12, B = 26, cw = W - L - R, ch = H - T - B;
+    // Drawn at the card's own width, so the text is the same size in a narrow card and a wide one
+    const W = Math.max(plot.clientWidth || 640, 300), H = 230, L = 8, R = 62, T = 12, B = 26, cw = W - L - R, ch = H - T - B;
     let lo = Math.min.apply(null, pts.map(p => p.v)), hi = Math.max.apply(null, pts.map(p => p.v));
     const pad = (hi - lo) * 0.12 || Math.max(hi * 0.01, 1);
     lo -= pad; hi += pad;
@@ -171,7 +172,7 @@ function historyScript(raw) {
     const x = t => L + (t - t0) / (t1 - t0 || 1) * cw;
     const y = v => T + ch - (v - lo) / (hi - lo) * ch;
 
-    const svg = el("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Total portfolio value over time" });
+    const svg = el("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": label });
     const digits = hi - lo < 20 ? 2 : 0;
     for (let i = 0; i <= 2; i++) {
       const v = lo + (hi - lo) * (i / 2), yy = y(v);
@@ -183,9 +184,22 @@ function historyScript(raw) {
     svg.appendChild(el("text", { x: L, y: H - 6, class: "po-tick" }, xl(t0)));
     svg.appendChild(el("text", { x: L + cw, y: H - 6, class: "po-tick", "text-anchor": "end" }, xl(t1)));
 
-    const line = pts.map((p, i) => (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1)).join(" ");
-    svg.appendChild(el("path", { d: line + " L" + x(t1).toFixed(1) + " " + (T + ch) + " L" + L + " " + (T + ch) + " Z", class: "po-area" }));
-    svg.appendChild(el("path", { d: line, class: "po-line" }));
+    // Nothing was saved for more than three days: the line stops and starts again,
+    // so a stretch with no readings is not drawn as if the value had been followed.
+    const runs = [[pts[0]]];
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].t - pts[i - 1].t > 3 * DAY) runs.push([]);
+      runs[runs.length - 1].push(pts[i]);
+    }
+    for (const run of runs) {
+      const line = run.map((p, i) => (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1)).join(" ");
+      if (run.length > 1) {
+        svg.appendChild(el("path", { d: line + " L" + x(run[run.length - 1].t).toFixed(1) + " " + (T + ch) + " L" + x(run[0].t).toFixed(1) + " " + (T + ch) + " Z", class: "po-area" }));
+        svg.appendChild(el("path", { d: line, class: "po-line" }));
+      } else if (run[0] !== last) {
+        svg.appendChild(el("circle", { cx: x(run[0].t), cy: y(run[0].v), r: 2.5, class: "po-lone" }));
+      }
+    }
     svg.appendChild(el("circle", { cx: x(last.t), cy: y(last.v), r: 4, class: "po-dot" }));
 
     const cross = el("line", { y1: T, y2: T + ch, class: "po-cross", visibility: "hidden" });
@@ -231,6 +245,11 @@ function historyScript(raw) {
       ranges.appendChild(b);
     }
   }
+  // Redrawn when the card changes width, which includes the moment its tab is first shown
+  if (window.ResizeObserver) {
+    let was = plot.clientWidth;
+    new ResizeObserver(() => { const w = plot.clientWidth; if (w && Math.abs(w - was) > 4) { was = w; draw(); } }).observe(plot);
+  }
   function mark() { ranges.querySelectorAll("button").forEach(b => b.classList.toggle("on", Number(b.dataset.d) === chosen)); }
   mark();
   draw();
@@ -270,16 +289,17 @@ export const OVERVIEW_CSS = `
 .po-ranges button:hover { color: #fff; }
 .po-ranges button.on { background: rgba(255,255,255,0.1); color: #fff; }
 .po-now { display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
-#poNow { font-size: 1.5rem; font-weight: 600; color: #fafafa; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-#poDelta { font-size: 0.78rem; font-weight: 600; }
-#poDelta.po-up { color: #53c556; }
-#poDelta.po-down { color: #f87171; }
+.po-now-v { font-size: 1.5rem; font-weight: 600; color: #fafafa; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.po-delta { font-size: 0.78rem; font-weight: 600; }
+.po-delta.po-up { color: #53c556; }
+.po-delta.po-down { color: #f87171; }
 .po-plot { position: relative; flex: 1 1 auto; min-height: 9rem; }
-.po-plot svg { display: block; width: 100%; height: auto; }
+.po-plot svg { display: block; width: 100%; height: auto; max-height: 230px; }
 .po-gl { stroke: rgba(255,255,255,0.07); stroke-width: 1; }
 .po-tick { font-size: 11px; fill: #9c9ca3; font-variant-numeric: tabular-nums; }
 .po-line { fill: none; stroke: #338ced; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .po-area { fill: rgba(51,140,237,0.09); }
+.po-lone { fill: #338ced; }
 .po-dot { fill: #338ced; stroke: #151517; stroke-width: 2; }
 .po-cross { stroke: rgba(255,255,255,0.25); stroke-width: 1; }
 .po-tip { position: absolute; transform: translateX(-50%); pointer-events: none; background: #1f1f23; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 0.35rem 0.6rem; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }

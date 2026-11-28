@@ -1083,84 +1083,10 @@ function writeEnvValues(updates) {
   }
 }
 
-// ── Equity curve (server-side SVG) ────────────────────────────────────────────
-
-function renderEquityCurve(snapshots, positionValue, spotUsdc = 0) {
-  const fmt2 = v => v > 0 ? `$${v.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}` : "—";
-  const statBlock = (label, val) => `
-    <div>
-      <div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">${label}</div>
-      <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);letter-spacing:-0.02em;line-height:1">${val}</div>
-    </div>`;
-  const divider = `<div style="width:1px;background:rgba(255,255,255,0.08);align-self:stretch;margin-top:2px"></div>`;
-  const header = `<div style="display:flex;gap:2rem;align-items:flex-start">
-    ${statBlock("Position Value", fmt2(positionValue))}
-    ${divider}
-    ${statBlock("Spot USDC", fmt2(spotUsdc))}
-  </div>`;
-
-  if (snapshots.length < 2) {
-    return `<div class="card" style="margin-bottom:1.5rem">
-      <div style="display:flex;align-items:center;justify-content:space-between">
-        ${header}
-        <span style="font-size:0.7rem;color:rgba(255,255,255,0.25)">chart builds after day 2</span>
-      </div>
-    </div>`;
-  }
-  const points = snapshots.map(s => s.net_liq);
-  const dates  = snapshots.map(s => s.date);
-  const minY = Math.min(...points);
-  const maxY = Math.max(...points);
-  const rangeY = maxY - minY || 1;
-  const W = 1000, H = 130;
-  const pL = 62, pR = 10, pT = 10, pB = 22;
-  const cW = W - pL - pR, cH = H - pT - pB;
-
-  const sx = i => (pL + (i / (points.length - 1)) * cW).toFixed(1);
-  const sy = v => (pT + cH - ((v - minY) / rangeY) * cH).toFixed(1);
-
-  const coords = points.map((v, i) => `${sx(i)},${sy(v)}`);
-  const lineD = "M" + coords.join(" L");
-  const fillD = lineD + ` L${sx(points.length - 1)},${pT + cH} L${pL},${pT + cH} Z`;
-
-  const last = points[points.length - 1];
-  const first = points[0];
-  const isUp = last >= first;
-  const color = isUp ? "#4ade80" : "#f87171";
-  const fill  = isUp ? "rgba(74,222,128,0.07)" : "rgba(248,113,113,0.07)";
-  const pct   = ((last - first) / first * 100);
-  const pctStr = (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%";
-
-  const fmt = v => "$" + v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  const mid = Math.floor((dates.length - 1) / 2);
-  const dateFmt = d => d.slice(5); // MM-DD
-
-  return `<div class="card" style="margin-bottom:1.5rem">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.75rem">
-      ${header}
-      <span style="font-size:0.75rem;color:${color};font-weight:600">${pctStr} <span style="color:rgba(255,255,255,0.3);font-weight:400">· ${snapshots.length}d</span></span>
-    </div>
-    <svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto">
-      <line x1="${pL}" y1="${pT}"        x2="${W-pR}" y2="${pT}"        stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
-      <line x1="${pL}" y1="${pT+cH/2}"   x2="${W-pR}" y2="${pT+cH/2}"  stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
-      <line x1="${pL}" y1="${pT+cH}"     x2="${W-pR}" y2="${pT+cH}"    stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
-      <text x="${pL-5}" y="${pT+4}"      text-anchor="end" font-size="12" fill="rgba(255,255,255,0.3)">${fmt(maxY)}</text>
-      <text x="${pL-5}" y="${pT+cH/2+4}" text-anchor="end" font-size="12" fill="rgba(255,255,255,0.3)">${fmt((maxY+minY)/2)}</text>
-      <text x="${pL-5}" y="${pT+cH+4}"  text-anchor="end" font-size="12" fill="rgba(255,255,255,0.3)">${fmt(minY)}</text>
-      <path d="${fillD}" fill="${fill}"/>
-      <path d="${lineD}" fill="none" stroke="${color}" stroke-width="1.5"/>
-      <circle cx="${sx(points.length-1)}" cy="${sy(last)}" r="3" fill="${color}"/>
-      <text x="${sx(0)}"   y="${H-4}" text-anchor="start"  font-size="11" fill="rgba(255,255,255,0.3)">${dateFmt(dates[0])}</text>
-      <text x="${sx(mid)}" y="${H-4}" text-anchor="middle" font-size="11" fill="rgba(255,255,255,0.3)">${dateFmt(dates[mid])}</text>
-      <text x="${sx(dates.length-1)}" y="${H-4}" text-anchor="end" font-size="11" fill="rgba(255,255,255,0.3)">${dateFmt(dates[dates.length-1])}</text>
-    </svg>
-  </div>`;
-}
-
 // ── Pages ─────────────────────────────────────────────────────────────────────
 
 async function portfolioPage() {
-  let hlData = null, spotData = null, coinbaseAccounts = [], coinbaseUsdValues = {}, krakenBalances = {}, krakenUsdValues = {}, openOrders = [];
+  let coinbaseAccounts = [], coinbaseUsdValues = {}, krakenBalances = {}, krakenUsdValues = {}, openOrders = [];
   let hlAddress = null;
   let krakenError = null;      // shown on the Kraken tab: a failed request is not "no balances"
   let coinbaseError = null, vaultError = null;
@@ -1172,18 +1098,6 @@ async function portfolioPage() {
     hlAddress = _useVault
       ? _vaultAddr
       : await tradingHlAddress();
-    if (hlAddress) {
-      [hlData, spotData] = await Promise.all([
-        fetch("https://api.hyperliquid.xyz/info", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "clearinghouseState", user: hlAddress }),
-        }).then(r => r.json()).catch(() => null),
-        fetch("https://api.hyperliquid.xyz/info", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "spotClearinghouseState", user: hlAddress }),
-        }).then(r => r.json()).catch(() => null),
-      ]);
-    }
     // Hyperliquid open orders: for the account that TRADES as well as the one
     // displayed above. With the vault shown on this page, only the vault's orders
     // were listed, so an order placed from the Strategies page could not be seen
@@ -1300,9 +1214,24 @@ async function portfolioPage() {
     } catch (e) { console.error("[dashboard] Alpaca open orders:", e.message); }
   }
 
-  const accountValue = parseFloat(hlData?.marginSummary?.accountValue ?? "0");
-  const withdrawable = parseFloat(hlData?.withdrawable ?? "0");
-  const usdcSpot = parseFloat(spotData?.balances?.find(b => b.coin === "USDC")?.total ?? "0");
+  // ── Hyperliquid accounts ────────────────────────────────────────────────────
+  // The account that TRADES is always read. Until 2026-11-28 this page read only
+  // the address "shown on the portfolio", which is the vault whenever that box is
+  // ticked: the trading account's balance and open positions were then missing
+  // from this tab, and its value chart stopped. The shown vault is read as well.
+  const hlAccounts = [];
+  try {
+    const hla = await import("./hl-account.mjs");
+    const trading = await tradingHlAddress().catch(() => null);
+    const tradingName = (await resolveTradingSigner().catch(() => ({}))).isVault ? "Vultisig vault" : (getTradingWallet()?.name ?? "Trading wallet");
+    const want = [];
+    if (trading) want.push({ name: tradingName, address: trading, trading: true });
+    if (hlAddress && (!trading || hlAddress.toLowerCase() !== trading.toLowerCase())) want.push({ name: "Vultisig vault", address: hlAddress, trading: false });
+    hlAccounts.push(...await Promise.all(want.map(w => hla.readHlAccount(w.address).then(r => ({ ...w, ...r }), e => ({ ...w, error: e.message })))));
+  } catch (e) { console.error("[dashboard] Hyperliquid accounts:", e.message); }
+  const hlRead = hlAccounts.filter(a => !a.error);
+  const hlEquity = hlRead.reduce((s, a) => s + a.equity, 0);
+  const hlAvailable = hlRead.reduce((s, a) => s + a.available, 0);
 
   const fetchesToday = countFetchesToday();
   const fetchesTotal = countFetchesTotal();
@@ -1442,7 +1371,7 @@ async function portfolioPage() {
   // ── Summary calculations ────────────────────────────────────────────────────
   const cbTotalUsd = Object.values(coinbaseUsdValues).reduce((s, v) => s + (v ?? 0), 0);
   const krTotalUsd = Object.values(krakenUsdValues).reduce((s, v) => s + (v ?? 0), 0);
-  const totalValue = accountValue + usdcSpot + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + vaultTotalUsd + walletsUsd;
+  const totalValue = hlEquity + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + vaultTotalUsd + walletsUsd;
 
   // Liquid USDC/USD across all exchanges
   const cbUsdcTotal = coinbaseAccounts
@@ -1451,7 +1380,7 @@ async function portfolioPage() {
   const krUsdcTotal = Object.entries(krakenBalances)
     .filter(([k]) => ["ZUSD","USDC","USDT"].includes(k))
     .reduce((s, [, v]) => s + parseFloat(v), 0);
-  const totalUsdc = withdrawable + usdcSpot + cbUsdcTotal + krUsdcTotal;
+  const totalUsdc = hlAvailable + cbUsdcTotal + krUsdcTotal;
 
   // YTD P&L
   // Hyperliquid's own records where they can be read: the app's trade log misses
@@ -1490,19 +1419,28 @@ async function portfolioPage() {
   const ytdPct = startingValue > 0 ? (ytdPnl / startingValue) * 100 : 0;
   const ytdSign = ytdPnl >= 0 ? "+" : "−";
 
-  const hlTotalValue = accountValue + usdcSpot;
-  if (usdcSpot > 0) {
-    if (!hasSnapshots()) backfillSnapshotsFromTrades(usdcSpot);
-    const unrealizedPnl = (hlData?.assetPositions ?? [])
-      .reduce((s, p) => s + parseFloat(p.position?.unrealizedPnl ?? "0"), 0);
-    insertSnapshot({ net_liq: usdcSpot, unrealized_pnl: unrealizedPnl, realized_pnl: ytdPnl, total_value: usdcSpot });
+  const hlTotalValue = hlEquity;
+  // One point an hour for the account that trades, and none when it could not be read
+  const hlTrading = hlAccounts.find(a => a.trading);
+  if (hlTrading && !hlTrading.error) {
+    insertSnapshot({ net_liq: hlTrading.equity, unrealized_pnl: hlTrading.unrealizedPnl, realized_pnl: ytdPnl, total_value: hlTrading.equity, account: hlTrading.address });
   }
-
-  const hlPositionValue = (hlData?.assetPositions ?? [])
-    .filter(p => parseFloat(p.position?.szi ?? "0") !== 0)
-    .reduce((s, p) => s + parseFloat(p.position?.positionValue ?? "0"), 0);
-
-  const equityCurveHtml = renderEquityCurve(getSnapshots(90), hlPositionValue, usdcSpot);
+  let hlTabHtml = "";
+  try {
+    const hla = await import("./hl-account.mjs");
+    const po = await import("./portfolio-overview.mjs");
+    const { getAccountValuePoints } = await import("./db.mjs");
+    hlTabHtml = `<style>${po.OVERVIEW_CSS}</style>
+      ${hlTrading ? `<div style="margin-bottom:1.5rem">${po.renderValueHistory(getAccountValuePoints(hlTrading.address), {
+        id: "hl", title: `${hlTrading.name}: account value`, label: "Hyperliquid account value over time",
+        note: "One point is saved each hour while the app is open. Where nothing was saved for more than three days the line stops and starts again.",
+        skipped: hlTrading.error ? "Not saved this time: the account could not be read." : "",
+      })}</div>` : ""}
+      ${hla.renderHlAccounts(hlAccounts)}`;
+  } catch (e) {
+    console.error("[dashboard] Hyperliquid tab:", e.message);
+    hlTabHtml = `<p class="hint" style="color:#f87171">The Hyperliquid tab could not be drawn: ${escHtml(e.message)}</p>`;
+  }
 
   // ── All tab: the split by venue, and the whole over time ────────────────────
   // The parts add up to Total Value above. A point is saved for the chart only
@@ -1522,7 +1460,7 @@ async function portfolioPage() {
       ...walletCards.map(c => ({ name: c.e.name, usd: c.counted })),
     ];
     const failed = [
-      hlAddress && (!hlData || !spotData) ? "Hyperliquid" : "",
+      hlAccounts.some(a => a.error) ? "Hyperliquid" : "",
       coinbaseError ? "Coinbase" : "",
       krakenError ? "Kraken" : "",
       schwabError ? "Schwab" : "",
@@ -1585,14 +1523,7 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-hl" style="display:none">
-      ${equityCurveHtml}
-      ${accountValue > 0.01 || usdcSpot > 0.001 ? `<div class="card"><table>
-        <thead><tr><th>Asset</th><th>Value (USD)</th></tr></thead>
-        <tbody>
-          ${accountValue > 0.01 ? `<tr><td style="font-weight:600">Perp Account</td><td>$${accountValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</td></tr>` : ""}
-          ${usdcSpot > 0.001   ? `<tr><td style="font-weight:600">Spot USDC</td><td>$${usdcSpot.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</td></tr>` : ""}
-        </tbody>
-      </table></div>` : `<p class="hint">No Hyperliquid balance.</p>`}
+      ${hlTabHtml}
 
       <!-- Fund / withdraw card -->
       <div class="card" id="fundCard" style="margin-top:1.25rem">

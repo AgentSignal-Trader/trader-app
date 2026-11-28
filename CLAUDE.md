@@ -264,3 +264,8 @@ First tab on the Portfolio page, shown by default. `portfolio-overview.mjs` draw
 
 ## Signals page: current signals (2026-11-28)
 Three cards above the feed: COMPASS (−7…+7), RADAR (0…−6), Crypto RADAR (−5…+5). `market-signals.mjs` reads the site's free endpoints (`/api/oracle/compass`, `/api/oracle/radar`, `/api/crypto-radar`): no payment, no key. COMPASS and RADAR come out once a day, so when today's (UTC) is missing the latest of the last four days is shown with its date in amber. A good read is kept ten minutes; a failed one is not kept, and the card says it could not be read.
+
+## Portfolio: Hyperliquid tab (fixed 2026-11-28)
+The tab always reads the account that **trades** (`hl-account.mjs`), plus the vault's Hyperliquid account when the vault is shown on the Portfolio. Before, it read only the "shown" address, which is the vault whenever that box is ticked: the trading account's positions never appeared and the value chart stopped (last point June 2026).
+- Account value: on a unified account the spot USDC figure IS the whole account, margin in positions included. Adding the perp account value to it counted that margin twice (it did, in Total Value). `summarize()` handles both modes.
+- The value chart is the same one as the All tab (`renderValueHistory`, `id` option so two fit on a page), time-scaled, and it breaks the line where nothing was saved for more than three days. Points live in `snapshots`, now with an `account` column; rows without one predate this and were read from whichever account was shown then.

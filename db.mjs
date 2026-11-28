@@ -724,16 +724,30 @@ db.exec(`
   )
 `);
 
-export function insertSnapshot({ net_liq, unrealized_pnl = 0, realized_pnl = 0, total_value }) {
+// Which Hyperliquid account a point was read from. Rows saved before 2026-11-28
+// have none: they were read from whichever account the Portfolio page showed
+// at the time.
+try { db.exec("ALTER TABLE snapshots ADD COLUMN account TEXT"); } catch {}
+
+/** At most one point an hour. Returns true when saved. */
+export function insertSnapshot({ net_liq, unrealized_pnl = 0, realized_pnl = 0, total_value, account = null }, now = Date.now()) {
   const last = db.prepare("SELECT MAX(timestamp) as t FROM snapshots").get()?.t;
   if (last) {
-    const minutesSince = (Date.now() - new Date(last + "Z").getTime()) / 60000;
-    if (minutesSince < 60) return;
+    const minutesSince = (now - new Date(last.replace(" ", "T") + "Z").getTime()) / 60000;
+    if (minutesSince < 60) return false;
   }
   db.prepare(`
-    INSERT INTO snapshots (net_liq, unrealized_pnl, realized_pnl, total_value)
-    VALUES (?, ?, ?, ?)
-  `).run(net_liq, unrealized_pnl, realized_pnl, total_value ?? net_liq);
+    INSERT INTO snapshots (timestamp, net_liq, unrealized_pnl, realized_pnl, total_value, account)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(new Date(now).toISOString().slice(0, 19).replace("T", " "), net_liq, unrealized_pnl, realized_pnl, total_value ?? net_liq, account ? String(account).toLowerCase() : null);
+  return true;
+}
+
+/** Every saved point for one account, plus the older rows that name none. Oldest first: [{ t, v }]. */
+export function getAccountValuePoints(account) {
+  return db.prepare("SELECT timestamp, net_liq FROM snapshots WHERE account IS NULL OR account = ? ORDER BY timestamp ASC")
+    .all(String(account ?? "").toLowerCase())
+    .map(r => ({ t: new Date(r.timestamp.replace(" ", "T") + "Z").getTime(), v: r.net_liq }));
 }
 
 export function getSnapshots(days = 90) {

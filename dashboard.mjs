@@ -1287,7 +1287,7 @@ async function portfolioPage() {
   // chain, so reading them here too would count them twice or only on Base. V3 and V4: until
   // 2026-11-27 this read V3 alone, so V4 liquidity was missing from Total Value.
   let hlListed = false;
-  try { hlListed = !!hlAddress && (await import("./wallet-book.mjs")).walletBook().some(e => e.source === "wallets" && e.show_on_portfolio && e.address === hlAddress.toLowerCase()); } catch {}
+  try { hlListed = !!hlAddress && (await import("./wallet-book.mjs")).walletBook().some(e => (e.source === "vault" || (e.source === "wallets" && e.show_on_portfolio)) && e.address === hlAddress.toLowerCase()); } catch {}
   const uniOpen = [];
   if (hlAddress && !hlListed) {
     const [v3, v4] = await Promise.all([
@@ -1301,14 +1301,9 @@ async function portfolioPage() {
   // ── Vultisig vault balances ──────────────────────────────────────────────────
   const vaultDisplayAddr = getEnvValue("VAULT_ADDRESS");
   let vaultChainBalances = null;
-  let vaultTotalUsd = 0;
   if (vaultDisplayAddr) {
-    try {
-      vaultChainBalances = await fetchVaultBalances(vaultDisplayAddr);
-      for (const c of Object.values(vaultChainBalances)) {
-        vaultTotalUsd += c.nativeUsd + c.tokens.reduce((s, t) => s + t.usd, 0);
-      }
-    } catch (e) { vaultError = e.message; }
+    try { vaultChainBalances = await fetchVaultBalances(vaultDisplayAddr); }
+    catch (e) { vaultError = e.message; }
   }
   const uniswapLiqUsd  = uniOpen.reduce((s, p) => s + (p.totalLiquidityUsd ?? 0), 0);
   const uniswapFeesUsd = uniOpen.reduce((s, p) => s + (p.totalFeesUsd ?? 0), 0);
@@ -1319,14 +1314,22 @@ async function portfolioPage() {
   // addresses (no key in the app) are read the same way.
   let walletCards = [], walletsUsd = 0, walletsError = null;
   try {
-    const { walletBook, holdingsFor, countedUsd } = await import("./wallet-book.mjs");
-    const shown = walletBook().filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
+    const { walletBook, holdingsFor, countedUsd, vaultExtraChains, withExtraChains } = await import("./wallet-book.mjs");
+    const book = walletBook();
+    const shown = book.filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
+    // The Vultisig vault is a wallet like the others (until 2026-11-28 it had a tab of its own that
+    // listed only tokens typed in by hand). It leads the list, unless its address is already a row.
+    const vaultEntry = book.find(e => e.source === "vault" && e.address);
+    if (vaultEntry && !shown.some(e => e.address === vaultEntry.address)) shown.unshift(vaultEntry);
+    const vaultExtra = vaultEntry ? vaultExtraChains(vaultChainBalances) : [];
     if (shown.length && !process.env.ALCHEMY_API_KEY) throw new Error("An Alchemy API key is needed to read wallets on chain (Settings)");
     if (shown.length) {
       const { fetchWalletPortfolio } = await import("./evm/portfolio.mjs");
       const got = await holdingsFor(shown.map(e => e.address), { fetcher: a => fetchWalletPortfolio(a, []) });
       walletCards = shown.map(e => {
-        const h = got.get(e.address);
+        let h = got.get(e.address);
+        // The vault also holds on networks the wallet reader does not cover (Arbitrum, BNB Chain, Cosmos, Akash)
+        if (e === vaultEntry && vaultExtra.length && h?.data) h = { ...h, data: withExtraChains(h.data, vaultExtra) };
         // A listed wallet's liquidity is counted here, with the rest of what it holds (see above).
         const lpElsewhere = false;
         return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
@@ -1371,7 +1374,7 @@ async function portfolioPage() {
   // ── Summary calculations ────────────────────────────────────────────────────
   const cbTotalUsd = Object.values(coinbaseUsdValues).reduce((s, v) => s + (v ?? 0), 0);
   const krTotalUsd = Object.values(krakenUsdValues).reduce((s, v) => s + (v ?? 0), 0);
-  const totalValue = hlEquity + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + vaultTotalUsd + walletsUsd;
+  const totalValue = hlEquity + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + walletsUsd;
 
   // Liquid USDC/USD across all exchanges
   const cbUsdcTotal = coinbaseAccounts
@@ -1455,7 +1458,6 @@ async function portfolioPage() {
       { name: "Coinbase", usd: cbTotalUsd },
       { name: "Kraken", usd: krTotalUsd },
       { name: "Schwab", usd: schwabTotalUsd },
-      { name: "Vultisig vault", usd: vaultTotalUsd },
       { name: hlAddress ? `Pools, ${shortAddr(hlAddress)}` : "Pools", usd: uniswapLiqUsd },
       ...walletCards.map(c => ({ name: c.e.name, usd: c.counted })),
     ];
@@ -1513,7 +1515,6 @@ async function portfolioPage() {
       ${process.env.KRAKEN_API_KEY   ? `<button id="ptab-kr" onclick="switchPTab('kr')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Kraken</button>` : ""}
       ${schwab ? `<button id="ptab-schwab" onclick="switchPTab('schwab')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Schwab</button>` : ""}
       ${poolCount > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Pools (${poolCount})</button>` : ""}
-      ${vaultDisplayAddr ? `<button id="ptab-vult" onclick="switchPTab('vult')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">🔐 Vultisig${vaultTotalUsd > 0.01 ? " $" + vaultTotalUsd.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : ""}</button>` : ""}
       ${walletCards.length || walletsError ? `<button id="ptab-wal" onclick="switchPTab('wal')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Wallets (${walletCards.length})</button>` : ""}
       <button id="ptab-orders" onclick="switchPTab('orders')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Orders${openOrders.length > 0 ? ` (${openOrders.length})` : ""}</button>
     </div>
@@ -1654,64 +1655,6 @@ async function portfolioPage() {
       <p style="margin-top:0.75rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">Fees, returns and collecting are on the Yield page →</a></p>
     </div>
 
-    ${vaultDisplayAddr ? `<div id="ppane-vult" style="display:none">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:0.5rem">
-        <div style="display:flex;align-items:center;gap:0.75rem">
-          <span style="font-size:0.78rem;font-family:monospace;color:rgba(255,255,255,0.4)">${vaultDisplayAddr.slice(0,6)}…${vaultDisplayAddr.slice(-4)}</span>
-          <button onclick="navigator.clipboard.writeText('${vaultDisplayAddr}').then(()=>showToast('Copied','ok'))" style="background:none;border:1px solid rgba(255,255,255,0.1);border-radius:4px;color:rgba(255,255,255,0.35);cursor:pointer;padding:0.15rem 0.4rem;font-size:0.68rem">copy</button>
-        </div>
-        ${vaultTotalUsd > 0.01 ? `<span style="font-size:1.1rem;font-weight:700;color:#4ade80">$${vaultTotalUsd.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}</span>` : ""}
-      </div>
-      ${vaultChainBalances ? VAULT_CHAINS.map(chain => {
-        const c = vaultChainBalances[chain];
-        const chainLabel = { ethereum: "Ethereum", base: "Base", arbitrum: "Arbitrum", bsc: "BSC" }[chain];
-        const nativeSym = VAULT_NATIVE_SYMBOL[chain];
-        const hasContent = c.native > 0.000001 || c.tokens.length > 0;
-        if (!hasContent) return "";
-        const nativeRow = c.native > 0.000001
-          ? `<tr><td style="font-weight:600">${nativeSym}</td><td style="font-family:monospace;text-align:right">${c.native.toFixed(6)}</td><td style="text-align:right;color:rgba(255,255,255,0.5)">$${c.nativeUsd.toFixed(2)}</td><td></td></tr>`
-          : "";
-        const tokenRows = c.tokens.map(t =>
-          `<tr><td style="font-weight:600">${t.symbol} <span style="font-size:0.68rem;color:rgba(255,255,255,0.3);font-family:monospace">${t.contract.slice(0,6)}…${t.contract.slice(-4)}</span></td><td style="font-family:monospace;text-align:right">${t.balance > 0.000001 ? t.balance.toLocaleString(undefined,{maximumFractionDigits:4}) : "—"}</td><td style="text-align:right;color:rgba(255,255,255,0.5)">${t.usd > 0.001 ? "$" + t.usd.toFixed(2) : "—"}</td><td style="text-align:right"><button onclick="vaultRemoveToken('${t.id}')" style="background:none;border:1px solid rgba(248,113,113,0.2);color:#f87171;border-radius:4px;cursor:pointer;padding:0.1rem 0.4rem;font-size:0.68rem">×</button></td></tr>`
-        ).join("");
-        return `<p class="section-label" style="margin-top:1rem;margin-bottom:0.4rem">${chainLabel}</p>
-        <div class="card"><table>
-          <thead><tr><th>Token</th><th style="text-align:right">Balance</th><th style="text-align:right">USD</th><th></th></tr></thead>
-          <tbody>${nativeRow}${tokenRows}</tbody>
-        </table></div>`;
-      }).join("") : `<p class="hint">Loading balances…</p>`}
-      ${vaultChainBalances ? COSMOS_CHAINS.filter(c => vaultChainBalances[c.key] && vaultChainBalances[c.key].native >= 0.000001).map(c => {
-        const ch = vaultChainBalances[c.key];
-        const chainLabel = c.key === "cosmos" ? "Cosmos Hub" : "Akash Network";
-        const addr = ch.address;
-        const addrSnip = addr ? `<span style="font-size:0.68rem;color:rgba(255,255,255,0.3);font-family:monospace;margin-left:0.5rem">${addr.slice(0,8)}…${addr.slice(-4)}</span><button onclick="navigator.clipboard.writeText('${addr}').then(()=>showToast('Copied','ok'))" style="background:none;border:1px solid rgba(255,255,255,0.1);border-radius:4px;color:rgba(255,255,255,0.35);cursor:pointer;padding:0.1rem 0.35rem;font-size:0.65rem;margin-left:0.3rem">copy</button>` : "";
-        return `<p class="section-label" style="margin-top:1rem;margin-bottom:0.4rem">${chainLabel}${addrSnip}</p>
-        <div class="card"><table>
-          <thead><tr><th>Token</th><th style="text-align:right">Balance</th><th style="text-align:right">USD</th><th></th></tr></thead>
-          <tbody><tr>
-            <td style="font-weight:600">${c.symbol}</td>
-            <td style="font-family:monospace;text-align:right">${ch.native.toLocaleString(undefined,{maximumFractionDigits:6})}</td>
-            <td style="text-align:right;color:rgba(255,255,255,0.5)">${ch.nativeUsd > 0.001 ? "$" + ch.nativeUsd.toFixed(2) : "—"}</td>
-            <td></td>
-          </tr></tbody>
-        </table></div>`;
-      }).join("") : ""}
-      <div style="margin-top:1.5rem;padding:1rem;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.07);border-radius:10px">
-        <p style="font-size:0.78rem;font-weight:600;color:rgba(255,255,255,0.6);margin-bottom:0.75rem">Add Token</p>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end">
-          <select id="vultChain" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#fafafa;padding:0.45rem 0.6rem;font-size:0.8rem">
-            <option value="ethereum">Ethereum</option>
-            <option value="base" selected>Base</option>
-            <option value="arbitrum">Arbitrum</option>
-            <option value="bsc">BSC</option>
-          </select>
-          <input id="vultContract" placeholder="0x contract address" style="flex:1;min-width:200px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#fafafa;padding:0.45rem 0.6rem;font-size:0.8rem" />
-          <button onclick="vaultAddToken(this)" style="background:rgba(168,241,247,0.08);border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:6px;padding:0.45rem 0.9rem;font-size:0.8rem;cursor:pointer">Add</button>
-        </div>
-        <div id="vultAddError" style="font-size:0.72rem;color:#f87171;margin-top:0.4rem;display:none"></div>
-      </div>
-    </div>` : ""}
-
     <div id="ppane-wal" style="display:none">
       <style>${walletsCss}</style>
       ${walletsPane.html}
@@ -1746,34 +1689,12 @@ async function portfolioPage() {
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
-        ['all','hl','cb','kr','schwab','uni','vult','wal','orders'].forEach(t => {
+        ['all','hl','cb','kr','schwab','uni','wal','orders'].forEach(t => {
           const pane = document.getElementById('ppane-' + t);
           const btn  = document.getElementById('ptab-' + t);
           if (pane) pane.style.display = t === tab ? '' : 'none';
           if (btn)  { btn.style.background = t === tab ? '#A8F1F7' : 'transparent'; btn.style.color = t === tab ? '#000' : 'rgba(255,255,255,0.5)'; }
         });
-      }
-
-      // ── Vultisig watchlist ───────────────────────────────────────────────────
-      async function vaultAddToken(btn) {
-        const chain = document.getElementById('vultChain').value;
-        const contract = document.getElementById('vultContract').value.trim();
-        const errEl = document.getElementById('vultAddError');
-        errEl.style.display = 'none';
-        if (!contract.match(/^0x[0-9a-fA-F]{40}$/)) { errEl.textContent = 'Enter a valid 0x contract address'; errEl.style.display = 'block'; return; }
-        btn.disabled = true; btn.textContent = 'Resolving…';
-        try {
-          const r = await fetch('/api/vault/watchlist', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ chain, contractAddress: contract }) });
-          const d = await r.json();
-          if (d.ok) { showToast('Added ' + (d.symbol || contract.slice(0,6)), 'ok'); setTimeout(() => location.reload(), 800); }
-          else { errEl.textContent = d.error || 'Failed'; errEl.style.display = 'block'; btn.disabled = false; btn.textContent = 'Add'; }
-        } catch(e) { errEl.textContent = e.message; errEl.style.display = 'block'; btn.disabled = false; btn.textContent = 'Add'; }
-      }
-      async function vaultRemoveToken(id) {
-        const r = await fetch('/api/vault/watchlist/' + id, { method: 'DELETE' });
-        const d = await r.json();
-        if (d.ok) { showToast('Removed', 'ok'); setTimeout(() => location.reload(), 800); }
-        else showToast(d.error || 'Failed', 'err');
       }
 
       // ── Hyperliquid funding ──────────────────────────────────────────────────

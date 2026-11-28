@@ -24,7 +24,8 @@ const amount = v => v == null ? "—" : Number(v) >= 1000 ? Number(v).toLocaleSt
 const price = v => v == null ? "—" : v >= 1 ? usd(v) : "$" + Number(v).toPrecision(3);
 
 const CHAIN = new Map(EVM_CHAINS.map(c => [c.id, c]));
-const chainName = id => CHAIN.get(id)?.name ?? `Chain ${id}`;
+const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", cosmos: "Cosmos Hub", akash: "Akash" };
+const chainName = id => CHAIN.get(id)?.name ?? OTHER_CHAIN[id] ?? `Chain ${id}`;
 const KIND = { native: "Native", token: "Token", vault: "Vault", staked: "Staked", bonded: "Bonded", "lp-v2": "LP V2", "lp-v3": "LP V3", "lp-v4": "LP V4" };
 const ROLE = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
 
@@ -185,9 +186,9 @@ export function renderWalletsPane({ cards, error = null }) {
         + (lpElsewhere && counted < data.totalUsd - 0.01 ? `<div class="wl-note" style="padding-top:0">${usd(counted)} of this wallet is added to Total Value here; its liquidity positions are counted on the Uniswap tab.</div>` : "");
     return `<div class="wl-card" data-wallet="${esc(e.id)}">
         <div class="wl-head">
-          <button type="button" class="wl-grip" title="Drag to reorder, or press the up and down arrow keys" aria-label="Reorder ${esc(e.name)}">⋮⋮</button>
+          <button type="button" class="wl-grip" title="Drag to reorder, or press the up and down arrow keys" aria-label="Reorder ${esc(e.name)}"${e.source === "wallets" ? "" : ` style="visibility:hidden" tabindex="-1" disabled`}>⋮⋮</button>
           <button type="button" class="wl-toggle" aria-label="Open or close">▶</button>
-          <input class="wl-name" value="${esc(e.name)}" data-was="${esc(e.name)}" maxlength="40" spellcheck="false" aria-label="Wallet name" />
+          <input class="wl-name" value="${esc(e.name)}" data-was="${esc(e.name)}" maxlength="40" spellcheck="false" aria-label="Wallet name"${e.source === "wallets" ? "" : ` readonly title="Set up in Settings, under Vultisig"`} />
           <span class="wl-meta">
             <span class="wl-addr" title="${esc(e.address)}">${short(e.address)}</span>
             <span class="wl-role" style="color:${roleColour}">${roleText}</span>

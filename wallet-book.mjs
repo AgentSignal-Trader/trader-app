@@ -260,6 +260,41 @@ const LP_KINDS = new Set(["lp-v2", "lp-v3", "lp-v4"]);
  * already count somewhere else. Liquidity positions of a wallet shown on the
  * Uniswap tab are counted there, so they are left out here.
  */
+// Networks the vault holds on that evm/portfolio.mjs does not read. The ids are
+// only labels here (wallets-page.mjs names them); nothing is sent to them.
+export const VAULT_EXTRA_CHAINS = { arbitrum: [42161, "ETH"], bsc: [56, "BNB"], cosmos: ["cosmos", null], akash: ["akash", null] };
+
+/**
+ * `balances` is what the dashboard's vault reader returns, keyed by network:
+ * { native, nativeUsd, symbol?, tokens: [{ symbol, balance, usd, contract }] }.
+ * Returns those networks in the shape of a wallet portfolio's `chains`.
+ * Ethereum and Base are left out: the wallet reader covers them, and finds
+ * tokens on its own instead of from a typed-in list.
+ */
+export function vaultExtraChains(balances) {
+  const chains = [];
+  for (const [key, [chainId, nativeSymbol]] of Object.entries(VAULT_EXTRA_CHAINS)) {
+    const c = balances?.[key];
+    if (!c) continue;
+    const holdings = [];
+    const sym = c.symbol ?? nativeSymbol;
+    if (c.native > 0.000001) holdings.push({ chainId, kind: "native", symbol: sym, name: sym, amount: c.native, priceUsd: c.nativeUsd > 0 ? c.nativeUsd / c.native : null, usdValue: c.nativeUsd > 0 ? c.nativeUsd : null });
+    for (const t of c.tokens ?? []) {
+      if (!(t.balance > 0.000001)) continue;
+      holdings.push({ chainId, kind: "token", symbol: t.symbol, name: t.symbol, address: t.contract, amount: t.balance, priceUsd: t.usd > 0 ? t.usd / t.balance : null, usdValue: t.usd > 0 ? t.usd : null });
+    }
+    if (holdings.length) chains.push({ chainId, holdings, totalUsd: holdings.reduce((sum, h) => sum + (h.usdValue ?? 0), 0) });
+  }
+  return chains;
+}
+
+/** A copy of `portfolio` with more networks added. The original (it is cached) is not changed. */
+export function withExtraChains(portfolio, extra) {
+  if (!extra?.length) return portfolio;
+  const base = portfolio ?? { chains: [], totalUsd: 0 };
+  return { ...base, chains: [...(base.chains ?? []), ...extra], totalUsd: (base.totalUsd ?? 0) + extra.reduce((s, c) => s + c.totalUsd, 0) };
+}
+
 export function countedUsd(portfolio, { lpCountedElsewhere = false } = {}) {
   let usd = 0;
   for (const c of portfolio?.chains ?? []) {

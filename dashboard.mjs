@@ -1344,8 +1344,21 @@ async function portfolioPage() {
   }
 
   // ── Uniswap positions ───────────────────────────────────────────────────────
-  const uniData = hlAddress ? (await getV3Positions(hlAddress).catch(() => ({ positions: [] }))) : { positions: [] };
-  const uniOpen = uniData.positions.filter(p => p.hasLiquidity);
+  // The address shown above is read here only when it is not one of the listed wallets (the older
+  // vault, for one). A listed wallet's positions come with the rest of its holdings below, on every
+  // chain, so reading them here too would count them twice or only on Base. V3 and V4: until
+  // 2026-11-27 this read V3 alone, so V4 liquidity was missing from Total Value.
+  let hlListed = false;
+  try { hlListed = !!hlAddress && (await import("./wallet-book.mjs")).walletBook().some(e => e.source === "wallets" && e.show_on_portfolio && e.address === hlAddress.toLowerCase()); } catch {}
+  const uniOpen = [];
+  if (hlAddress && !hlListed) {
+    const [v3, v4] = await Promise.all([
+      getV3Positions(hlAddress).catch(() => ({ positions: [] })),
+      getV4Positions(hlAddress).catch(() => ({ positions: [] })),
+    ]);
+    uniOpen.push(...(v3.positions ?? []).map(p => ({ ...p, version: "v3" })), ...(v4.positions ?? []).map(p => ({ ...p, version: "v4" })));
+  }
+  for (let i = uniOpen.length - 1; i >= 0; i--) if (!uniOpen[i].hasLiquidity) uniOpen.splice(i, 1);
 
   // ── Vultisig vault balances ──────────────────────────────────────────────────
   const vaultDisplayAddr = getEnvValue("VAULT_ADDRESS");
@@ -1376,8 +1389,8 @@ async function portfolioPage() {
       const got = await holdingsFor(shown.map(e => e.address), { fetcher: a => fetchWalletPortfolio(a, []) });
       walletCards = shown.map(e => {
         const h = got.get(e.address);
-        // Liquidity of the address shown on the Uniswap tab is already in the total.
-        const lpElsewhere = !!hlAddress && e.address === hlAddress.toLowerCase();
+        // A listed wallet's liquidity is counted here, with the rest of what it holds (see above).
+        const lpElsewhere = false;
         return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
       });
       walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
@@ -1385,6 +1398,25 @@ async function portfolioPage() {
   } catch (e) {
     console.error("[dashboard] wallets on chain:", e.message);
     walletsError = e.message;
+  }
+  // Pools tab: every liquidity position, V2, V3 and V4, in every listed wallet and for the address shown above
+  let poolsHtml = "", poolCount = 0, poolsUsd = uniswapLiqUsd;
+  try {
+    const wp = await import("./wallets-page.mjs");
+    const shownName = hlAddress && getEnvValue("VAULT_ADDRESS")?.toLowerCase() === hlAddress.toLowerCase() ? "Vultisig vault" : hlAddress ? hlAddress.slice(0, 6) + "…" + hlAddress.slice(-4) : "";
+    const extra = uniOpen.map(p => ({
+      pool: `${p.token0.symbol}/${p.token1.symbol}`, version: String(p.version).toUpperCase(), chain: "Base", wallet: shownName, value: p.totalLiquidityUsd,
+      title: `${p.feeDisplay} #${p.tokenId}`,
+      note: [p.inRange === null ? "" : p.inRange ? "In range" : "Out of range", p.totalFeesUsd > 0.005 ? `$${p.totalFeesUsd.toFixed(2)} uncollected fees` : ""].filter(Boolean).join(" · "),
+      parts: [[p.amount0, p.token0.symbol], [p.amount1, p.token1.symbol]].filter(x => x[0] > 0).map(x => `${+Number(x[0]).toPrecision(4)} ${x[1]}`).join(" + "),
+    }));
+    const rows = wp.poolRows(walletCards, extra);
+    poolCount = rows.length;
+    poolsUsd = rows.reduce((s, r) => s + (r.value ?? 0), 0);
+    poolsHtml = `<style>${wp.WALLETS_CSS}</style>${wp.renderPoolsTable(rows)}`;
+  } catch (e) {
+    console.error("[dashboard] pools tab:", e.message);
+    poolsHtml = `<p class="hint" style="color:#f87171">Pools could not be listed: ${escHtml(e.message)}</p>`;
   }
   let walletsPane = { html: "", script: "" }, walletsCss = "";
   if (walletCards.length || walletsError) {
@@ -1479,10 +1511,10 @@ async function portfolioPage() {
         <div class="value ${ytdPnl >= 0 ? "green" : "red"}">${ytdSign}$${Math.abs(ytdPnl).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})} <span style="font-size:0.75em;opacity:0.7">(${ytdSign}${Math.abs(ytdPct).toFixed(1)}%)</span></div>
         <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem;max-width:16rem;line-height:1.35">Realised this year, ${escHtml(ytdSource)}. Open positions are not included.</div>
       </div>
-      ${uniswapLiqUsd > 0.01 ? `<div class="stat">
-        <div class="label">Uniswap LP</div>
-        <div class="value" style="color:#a78bfa">$${uniswapLiqUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        ${uniswapFeesUsd > 0.001 ? `<div style="font-size:0.7rem;color:rgba(167,139,250,0.6);margin-top:0.15rem">+$${uniswapFeesUsd.toFixed(2)} fees</div>` : ""}
+      ${poolsUsd > 0.01 ? `<div class="stat">
+        <div class="label">Liquidity pools</div>
+        <div class="value" style="color:#a78bfa">$${poolsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem">${poolCount} position${poolCount === 1 ? "" : "s"}, V3 and V4. Part of the figures beside it, not added again.</div>
       </div>` : ""}
       ${walletsUsd > 0.01 ? `<div class="stat">
         <div class="label">Wallets on chain</div>
@@ -1499,7 +1531,7 @@ async function portfolioPage() {
       ${process.env.COINBASE_API_KEY ? `<button id="ptab-cb" onclick="switchPTab('cb')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Coinbase</button>` : ""}
       ${process.env.KRAKEN_API_KEY   ? `<button id="ptab-kr" onclick="switchPTab('kr')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Kraken</button>` : ""}
       ${schwab ? `<button id="ptab-schwab" onclick="switchPTab('schwab')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Schwab</button>` : ""}
-      ${uniOpen.length > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Uniswap (${uniOpen.length})</button>` : ""}
+      ${poolCount > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Pools (${poolCount})</button>` : ""}
       ${vaultDisplayAddr ? `<button id="ptab-vult" onclick="switchPTab('vult')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">🔐 Vultisig${vaultTotalUsd > 0.01 ? " $" + vaultTotalUsd.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : ""}</button>` : ""}
       ${walletCards.length || walletsError ? `<button id="ptab-wal" onclick="switchPTab('wal')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Wallets (${walletCards.length})</button>` : ""}
       <button id="ptab-orders" onclick="switchPTab('orders')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Orders${openOrders.length > 0 ? ` (${openOrders.length})` : ""}</button>
@@ -1640,20 +1672,8 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-uni" style="display:none">
-      ${uniOpen.length > 0 ? `<div class="card"><table>
-        <thead><tr><th>Pair</th><th>Status</th><th>Liquidity</th><th>Uncollected Fees</th></tr></thead>
-        <tbody>${uniOpen.map(p => {
-          const inRangeBadge = p.inRange === null ? '<span class="badge-flat">Unknown</span>' :
-            p.inRange ? '<span class="badge-active">In Range</span>' : '<span class="badge-inactive">Out of Range</span>';
-          const liq = p.totalLiquidityUsd !== null ? "$" + p.totalLiquidityUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—";
-          const fees = p.totalFeesUsd !== null && p.totalFeesUsd > 0.0001
-            ? "<span style='color:#A8F1F7'>$" + p.totalFeesUsd.toFixed(3) + "</span>" : "—";
-          const ver = p.version === "v4" ? " <span style='font-size:0.65rem;color:#a78bfa;font-weight:700'>V4</span>" : "";
-          return "<tr><td style='font-weight:600'>" + p.token0.symbol + "/" + p.token1.symbol + ver + "<div style='font-size:0.68rem;color:rgba(255,255,255,0.35)'>" + p.feeDisplay + " · #" + p.tokenId + "</div></td><td>" + inRangeBadge + "</td><td>" + liq + "</td><td>" + fees + "</td></tr>";
-        }).join("")}</tbody>
-      </table></div>
-      <p style="margin-top:0.75rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">View full positions + P&L →</a></p>`
-      : `<p class="hint">No open Uniswap V3 positions on Base.</p><p style="margin-top:0.5rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">Go to Uniswap →</a></p>`}
+      ${poolsHtml}
+      <p style="margin-top:0.75rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">Fees, returns and collecting are on the Yield page →</a></p>
     </div>
 
     ${vaultDisplayAddr ? `<div id="ppane-vult" style="display:none">
@@ -5294,7 +5314,7 @@ loadPositions();
 // ── Arbitrum, Ethereum and Robinhood Chain: the same accordion as Base ───────
 const Y_OTHER = [
   { key: 'arbitrum', name: 'Arbitrum', note: 'V3', app: 'arbitrum' },
-  { key: 'ethereum', name: 'Ethereum', note: 'V3', app: 'ethereum' },
+  { key: 'ethereum', name: 'Ethereum', note: 'V3 + V4', app: 'ethereum' },
   { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4', app: null },
 ];
 document.getElementById('yOtherChains').innerHTML = Y_OTHER.map(c =>
@@ -6438,8 +6458,14 @@ const server = createServer(async (req, res) => {
         const addresses = await getUniswapAddresses();
         if (!addresses.length) return json({ error: "No wallets configured" }, 400);
         const chain = url.includes("/arbitrum/") ? "arbitrum" : "ethereum";
-        const all = await Promise.all(addresses.map(({ address }) => getV3PositionsForChain(address, chain).then(r => r.positions.map(p => ({ ...p, walletAddress: address })))));
-        return json({ positions: all.flat() });
+        const all = await Promise.all(addresses.map(({ address }) => getV3PositionsForChain(address, chain).then(r => r.positions.map(p => ({ ...p, version: "v3", walletAddress: address })))));
+        // V4 on Ethereum, read with evm/uniswap.mjs (it knows Ethereum's V4 contracts; Arbitrum's are not in it yet)
+        let v4 = [];
+        if (chain === "ethereum" && process.env.ALCHEMY_API_KEY) {
+          const { fetchV4Positions } = await import("./evm/uniswap.mjs");
+          v4 = (await Promise.all(addresses.map(({ address }) => fetchV4Positions(1, address).then(ps => ps.map(p => ({ ...p, version: "v4", walletAddress: address }))).catch(() => [])))).flat();
+        }
+        return json({ positions: [...all.flat(), ...v4] });
       } catch (e) { return json({ error: e.message }, 500); }
     }
 

@@ -249,3 +249,9 @@ Rules for this feature (do not regress):
 - `vault-dialog.mjs`: the dialog a page shows for such a job (`window.vaultSign`). The Yield page uses it; Settings still has its own for the pairing test.
 - Yield page: "Collect fees" on a V3 Base position owned by a vault share opens the vault dialog (the button reads the same as for a key wallet). Collecting with a key wallet is unchanged, and its WETH→USDC swap is a checkbox, off by default.
 - Not built for vaults: V4 positions, other chains, swaps, adding or removing liquidity.
+
+## Move to cash: the plan screen (built 2026-11-27, branch `cash-plan`)
+- `/cash` ("To cash" in the navigation), `cash-plan.mjs`. **Read only**: it signs, sells and moves nothing, and has no buttons.
+- `gatherSources()` reads every place the app can see (Hyperliquid trading account, Kraken, Coinbase, Schwab, every wallet shown on the Portfolio including vault shares, watched addresses and the older vault); each fails on its own and says so. `buildPlan()` is pure: for each holding, the step that turns it into cash (`stepFor`), who has to act (`whoActs`: the app at once, a click, the other device, the vault password, or not from here), a rough cost, whether the app can do the step today (`built`), and flags for what cannot be judged (no price, thinly traded, staked, watched only).
+- "Cash" is dollars or a dollar stablecoin where it already sits (`CASH_SYMBOLS`). `COST` holds assumed fee rates, not quotes; price impact is never estimated, and the page says both.
+- Almost every step is "Not built" today: that list is the work that remains (sell on an exchange in one step, swap, remove liquidity, unstake, sell at the brokerage). When one is built, flip `built` in `stepFor`.

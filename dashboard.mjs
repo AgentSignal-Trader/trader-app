@@ -515,6 +515,7 @@ function shell(title, body, active = "") {
     </div>
     <div class="nav-links">
       <a class="nav-link ${active === "portfolio" ? "active" : ""}" href="/portfolio">Portfolio</a>
+      <a class="nav-link ${active === "cash" ? "active" : ""}" href="/cash" title="What it would take to move everything to cash">To cash</a>
       <a class="nav-link ${active === "positions" ? "active" : ""}" href="/positions">Positions</a>
       <a class="nav-link ${active === "strategies" ? "active" : ""}" href="/strategies">Strategies</a>
       <a class="nav-link ${active === "signals" ? "active" : ""}" href="/signals">Signals</a>
@@ -6374,6 +6375,16 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ error: e.message }, 500); }
     }
     if (url === "/uniswap" && method === "GET") return send(renderUniswapPage());
+
+    // Move to cash: a plan of what leaving every position would take. Read only (cash-plan.mjs).
+    if (url === "/cash" && method === "GET") {
+      try {
+        const cp = await import("./cash-plan.mjs");
+        return send(shell("Move to cash", cp.renderCashPlan(cp.buildPlan(await cp.gatherSources())), "cash"));
+      } catch (e) {
+        return send(shell("Move to cash", `<p class="hint" style="color:#f87171">The plan could not be built: ${escHtml(e.message)}</p>`, "cash"));
+      }
+    }
 
     if (url === "/uniswap/wallet" && method === "GET") {
       try {

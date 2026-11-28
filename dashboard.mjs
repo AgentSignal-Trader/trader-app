@@ -377,6 +377,13 @@ td.dim { color: rgba(255,255,255,0.5); }
 strong { color: #fafafa; }
 .stat-row { display: flex; gap: 0.85rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
 .stat { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 0.85rem 1.25rem; min-width: 130px; }
+/* Portfolio's top row: every card on one line, equal widths; wraps again on a narrow window */
+.stat-line { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.stat-line .stat { min-width: 0; padding: 0.85rem 1rem; }
+.stat-line .stat .value { white-space: nowrap; font-size: clamp(0.85rem, 1.45vw, 1.15rem); }
+.stat-line .stat .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-line .stat .sub { font-size: 0.66rem; color: rgba(255,255,255,0.35); margin-top: 0.2rem; line-height: 1.35; }
+@media (max-width: 900px) { .stat-line { display: flex; } .stat-line .stat { min-width: 130px; } }
 .stat .label { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255,255,255,0.45); margin-bottom: 0.35rem; }
 .stat .value { font-size: 1.15rem; font-weight: 700; color: #fafafa; letter-spacing: -0.02em; }
 .green { color: #4ade80; } .red { color: #f87171; } .cyan { color: #A8F1F7; }
@@ -1532,7 +1539,7 @@ async function portfolioPage() {
 
   return shell("Portfolio", `
     ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
-    <div class="stat-row" style="margin-bottom:2rem">
+    <div class="stat-row stat-line" style="margin-bottom:2rem">
       <div class="stat">
         <div class="label">Total Value</div>
         <div class="value">$${totalValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
@@ -1543,18 +1550,18 @@ async function portfolioPage() {
       </div>
       <div class="stat">
         <div class="label">YTD P&amp;L</div>
-        <div class="value ${ytdPnl >= 0 ? "green" : "red"}">${ytdSign}$${Math.abs(ytdPnl).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})} <span style="font-size:0.75em;opacity:0.7">(${ytdSign}${Math.abs(ytdPct).toFixed(1)}%)</span></div>
-        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem;max-width:16rem;line-height:1.35">Realised this year, ${escHtml(ytdSource)}. Open positions are not included.</div>
+        <div class="value ${ytdPnl >= 0 ? "green" : "red"}">${ytdSign}$${Math.abs(ytdPnl).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="sub" title="${escHtml(ytdSource)}. Open positions are not included.">${ytdSign}${Math.abs(ytdPct).toFixed(1)}% · realised this year <span style="cursor:help">ⓘ</span></div>
       </div>
       ${poolsUsd > 0.01 ? `<div class="stat">
         <div class="label">Liquidity pools</div>
         <div class="value" style="color:#a78bfa">$${poolsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem">${poolCount} position${poolCount === 1 ? "" : "s"}, V3 and V4. Part of the figures beside it, not added again.</div>
+        <div class="sub" title="V3 and V4. Part of the figures beside it, not added again.">${poolCount} position${poolCount === 1 ? "" : "s"} <span style="cursor:help">ⓘ</span></div>
       </div>` : ""}
       ${walletsUsd > 0.01 ? `<div class="stat">
-        <div class="label">Wallets on chain</div>
+        <div class="label">Wallets</div>
         <div class="value" style="color:#A8F1F7">$${walletsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div style="font-size:0.66rem;color:rgba(255,255,255,0.35);margin-top:0.2rem">${walletCards.length} wallet${walletCards.length === 1 ? "" : "s"}</div>
+        <div class="sub">${walletCards.length} wallet${walletCards.length === 1 ? "" : "s"}</div>
       </div>` : ""}
       ${schwabTotalUsd > 0.01 ? `<div class="stat">
         <div class="label">Schwab</div>

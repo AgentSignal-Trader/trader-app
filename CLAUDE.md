@@ -290,3 +290,4 @@ A key exported from Keplr can be added in Settings → Wallets → "Cosmos walle
 - Routes: `POST /api/cosmos/{key-preview,key-add,key-remove,claim-preview,claim}`. All started by the owner; nothing on a timer.
 - **Not proven on a real chain yet.** Tests cover the encoding and that the signature verifies; simulation and sending need a funded account, which only the owner has.
 - Not built: Vultisig signing on Cosmos, unstake, swap on Osmosis, IBC send.
+- **Recovery phrase (2026-11-28):** the same form takes a phrase and an account number. `keyFromPhrase` derives m/44'/118'/0'/0/<account> (what Keplr does), and only that derived key goes to the Keychain; the phrase is never stored or logged. Keplr only shows "View private key" for accounts that were added by key, which is why this exists.

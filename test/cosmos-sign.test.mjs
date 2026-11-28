@@ -19,10 +19,36 @@ const ADDRESS = "cosmos1n454ga9rqwkx6ax309knw5hs0z2erz7j5frdmq";
 const HUB = COSMOS_CHAINS.find(c => c.key === "cosmos");
 
 test("a pasted key: the address is shown first, bad input is refused, a phrase is recognised", async () => {
-  assert.deepEqual(await keys.previewCosmosKey(" 0x" + KEY + "\n"), { address: ADDRESS });
+  assert.deepEqual(await keys.previewCosmosKey(" 0x" + KEY + "\n"), { address: ADDRESS, from: "key", account: null });
   await assert.rejects(keys.previewCosmosKey("abc"), /Not a private key/);
   await assert.rejects(keys.previewCosmosKey("00".repeat(32)), /Not a private key/);
-  await assert.rejects(keys.previewCosmosKey(Array(12).fill("word").join(" ")), /recovery phrase/);
+  await assert.rejects(keys.previewCosmosKey(Array(12).fill("notaword").join(" ")), /Not a valid recovery phrase/);
+});
+
+test("a recovery phrase gives the same account Keplr derives, per account number, and only a key comes out", async () => {
+  // The public BIP-39 test phrase. Never fund it.
+  const PHRASE = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const { DirectSecp256k1HdWallet } = await import("@cosmjs/proto-signing");
+  const { makeCosmoshubPath } = await import("@cosmjs/amino");
+  for (const n of [0, 1, 7]) {
+    const lib = await DirectSecp256k1HdWallet.fromMnemonic(PHRASE, { prefix: "cosmos", hdPaths: [makeCosmoshubPath(n)] });
+    const p = await keys.previewCosmosKey("  " + PHRASE.toUpperCase().replace(/ /g, "  ") + "\n", { account: n });
+    assert.deepEqual(p, { address: (await lib.getAccounts())[0].address, from: "phrase", account: n });
+  }
+  assert.equal((await keys.previewCosmosKey(PHRASE)).address, "cosmos19rl4cm2hmr8afy4kldpxz3fka4jguq0auqdal4");
+  assert.equal((await keys.keyFromPhrase(PHRASE, 0)).length, 32);
+  await assert.rejects(keys.keyFromPhrase(PHRASE.replace("about", "above"), 0), /Not a valid recovery phrase/);    // checksum
+  await assert.rejects(keys.keyFromPhrase(PHRASE + " abandon", 0), /this has 13/);
+  await assert.rejects(keys.keyFromPhrase(PHRASE, 100), /between 0 and 99/);
+  await assert.rejects(keys.keyFromPhrase(PHRASE, 1.5), /between 0 and 99/);
+
+  // saved from a phrase: the Keychain holds the derived key, and the phrase is nowhere
+  const added = await keys.addCosmosKey({ name: "From phrase", key: PHRASE, account: 1 });
+  const stored = secrets.getSecret(secrets.cosmosSecret(added.id));
+  assert.match(stored, /^[0-9a-f]{64}$/);
+  assert.equal(stored, Buffer.from(await keys.keyFromPhrase(PHRASE, 1)).toString("hex"));
+  assert.ok(!JSON.stringify(db.listWalletBookRows()).includes("abandon"));
+  db.deleteWallet(added.id);
 });
 
 test("saving a key: Keychain only, never in the database, and invisible to everything that signs for EVM", async () => {

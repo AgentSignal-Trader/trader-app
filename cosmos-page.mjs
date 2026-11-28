@@ -18,16 +18,19 @@ export function renderCosmosKeysSection(wallets, { keychain = true } = {}) {
   const field = "background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-size:0.78rem;padding:0.45rem 0.6rem";
   const html = `<div id="cosmosKeys">
     <p class="section-label" style="margin:1.4rem 0 0.4rem">Cosmos wallets (Keplr key)</p>
-    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">A wallet the app can sign for on Cosmos Hub, Osmosis, Akash and the other chains that share a key. The key is kept in the macOS Keychain only. Every action shows what it will do and cost before it is signed. In Keplr: the account menu, then View private key.</p>
+    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">A wallet the app can sign for on Cosmos Hub, Osmosis, Akash and the other chains that share a key. The key is kept in the macOS Keychain only. Every action shows what it will do and cost before it is signed.</p>
+    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">Paste the wallet's private key, or its recovery phrase. From a phrase the app works out the Cosmos key the way Keplr does and keeps only that key: the phrase is not stored. A phrase controls every account made from it, so only type it on a computer you trust.</p>
     ${rows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     ${keychain ? `<div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.7rem;flex-wrap:wrap">
       <input id="ckName" placeholder="Name" maxlength="40" style="${field};flex:1;min-width:9rem" />
-      <input id="ckKey" type="password" autocomplete="off" spellcheck="false" placeholder="Private key (64 characters)" style="${field};flex:2;min-width:16rem;font-family:ui-monospace,monospace" />
+      <input id="ckKey" type="password" autocomplete="off" spellcheck="false" placeholder="Private key, or recovery phrase" style="${field};flex:2;min-width:16rem;font-family:ui-monospace,monospace" />
+      <label style="font-size:0.72rem;color:rgba(255,255,255,0.45);display:flex;align-items:center;gap:0.35rem" title="Only used with a recovery phrase. Keplr's first account is 0; an account added later under the same phrase is 1, 2, …">Account
+        <input id="ckAccount" type="number" min="0" max="99" step="1" value="0" style="${field};width:4.2rem" /></label>
       <button type="button" class="btn btn-cyan" id="ckCheck">Check address</button>
     </div>
     <div id="ckFound" style="display:none;margin-top:0.6rem;padding:0.7rem 0.85rem;border:1px solid rgba(168,241,247,0.2);border-radius:8px;font-size:0.78rem;line-height:1.5">
-      <div>This key controls <span id="ckAddr" style="font-family:ui-monospace,monospace;color:#A8F1F7;overflow-wrap:anywhere"></span></div>
-      <div style="color:rgba(255,255,255,0.5);margin:0.2rem 0 0.6rem">Check it against the address Keplr shows for Cosmos Hub. If it matches, save it.</div>
+      <div><span id="ckFrom">This key controls</span> <span id="ckAddr" style="font-family:ui-monospace,monospace;color:#A8F1F7;overflow-wrap:anywhere"></span></div>
+      <div style="color:rgba(255,255,255,0.5);margin:0.2rem 0 0.6rem">Check it against the address Keplr shows for Cosmos Hub. If it matches, save it. If it does not and you pasted a phrase, try the next account number.</div>
       <button type="button" class="btn btn-cyan" id="ckSave">Save to the Keychain</button>
     </div>` : `<p style="font-size:0.78rem;color:#fbbf24">No Keychain is available here, so a Cosmos key cannot be saved.</p>`}
     <div id="ckError" style="display:none;font-size:0.75rem;color:#f87171;margin-top:0.5rem"></div>
@@ -45,11 +48,15 @@ function keysScript() {
 
   const check = el("ckCheck");
   if (check) {
-    el("ckKey").addEventListener("input", () => { el("ckFound").style.display = "none"; fail(""); });
+    const changed = () => { el("ckFound").style.display = "none"; fail(""); };
+    el("ckKey").addEventListener("input", changed);
+    el("ckAccount").addEventListener("input", changed);
+    const account = () => Number(el("ckAccount").value || 0);
     check.addEventListener("click", async () => {
       fail("");
-      const d = await post("/api/cosmos/key-preview", { key: el("ckKey").value });
+      const d = await post("/api/cosmos/key-preview", { key: el("ckKey").value, account: account() });
       if (!d.ok) return fail(d.error || "Could not read the key");
+      el("ckFrom").textContent = d.from === "phrase" ? "Account " + d.account + " of this phrase is" : "This key controls";
       el("ckAddr").textContent = d.address;
       el("ckFound").style.display = "block";
     });
@@ -57,7 +64,7 @@ function keysScript() {
       fail("");
       const btn = el("ckSave");
       btn.disabled = true;
-      const d = await post("/api/cosmos/key-add", { name: el("ckName").value, key: el("ckKey").value });
+      const d = await post("/api/cosmos/key-add", { name: el("ckName").value, key: el("ckKey").value, account: account() });
       btn.disabled = false;
       if (!d.ok) return fail(d.error || "Could not save");
       el("ckKey").value = "";

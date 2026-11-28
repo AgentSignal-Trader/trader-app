@@ -6010,10 +6010,10 @@ const server = createServer(async (req, res) => {
       try {
         const body = JSON.parse((await readBody()) || "{}");
         const keys = await import("./cosmos/keys.mjs");
-        if (url === "/api/cosmos/key-preview") return json({ ok: true, ...(await keys.previewCosmosKey(body.key)) });
+        if (url === "/api/cosmos/key-preview") return json({ ok: true, ...(await keys.previewCosmosKey(body.key, { account: body.account ?? 0 })) });
         if (url === "/api/cosmos/key-add") {
           const wb = await import("./wallet-book.mjs");
-          const added = await keys.addCosmosKey({ name: body.name, key: body.key, known: wb.walletBook().map(e => e.address).filter(Boolean) });
+          const added = await keys.addCosmosKey({ name: body.name, key: body.key, account: body.account ?? 0, known: wb.walletBook().map(e => e.address).filter(Boolean) });
           return json({ ok: true, ...added });
         }
         if (url === "/api/cosmos/key-remove") {

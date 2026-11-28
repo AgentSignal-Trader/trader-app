@@ -291,3 +291,12 @@ A key exported from Keplr can be added in Settings → Wallets → "Cosmos walle
 - **Proven on a real chain 2026-11-28:** the owner claimed ARKEO rewards with a wallet added in Settings (simulate, fee, sign, send, confirm, History row all worked). Other chains use the same code but have not each been tried.
 - Not built: Vultisig signing on Cosmos, unstake, swap on Osmosis, IBC send.
 - **Recovery phrase (2026-11-28):** the same form takes a phrase and an account number. `keyFromPhrase` derives m/44'/118'/0'/0/<account> (what Keplr does), and only that derived key goes to the Keychain; the phrase is never stored or logged. Keplr only shows "View private key" for accounts that were added by key, which is why this exists.
+
+## Cosmos: moving a token between chains, and the vault as a signer (2026-11-28)
+- `cosmos/ibc.mjs`: IBC transfer to the **same account** on the other chain, to Osmosis or back from it. Never to a pasted address. The channel comes from the chain registry and is then checked on the source chain (open, other end as published, light client's chain id is the destination); going home from Osmosis the token's trace must be this channel and the home chain's own token. 10-minute timeout. "Sent" and "arrived" are reported separately; the destination balance is watched for two minutes.
+- Amounts are exact (`toUnits`, BigInt). `max` moves everything less the fee when the fee is paid in the same token, and the preview warns that nothing is left for later fees.
+- Signer shape (cosmos/tx.mjs): `{ address, pubkey, chain, name, sign(signDocBytes) → 64 bytes }`. `signAndSend` verifies the signature against `pubkey` before sending, whoever signed.
+- `cosmos/vault-signer.mjs`: the Vultisig Fast Vault signs the digest with `vault.signBytes` for Cosmos Hub, Osmosis and Akash only (the chains the SDK derives a key for). The app builds and broadcasts the transaction itself. Public key from the chain when the account has sent before, else recovered from one signature over a fixed sentence that is not a transaction; accepted only if it gives the vault's address. Wallet id `vultisig` on the `/api/cosmos/*` routes selects it.
+- Routes: `POST /api/cosmos/{ibc-preview,ibc}` (confirm "SEND"). History row IBC SEND.
+- **Vault signing on Cosmos has not been run against the real vault**: only against a stand-in. The first real transfer is the test; a wrong signature is refused locally and nothing is sent.
+- Not built: sending to another address or an exchange, secure (phone) vault shares on Cosmos, swap on Osmosis, unstake.

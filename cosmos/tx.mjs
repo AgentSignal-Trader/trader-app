@@ -11,10 +11,16 @@
  *
  * A transaction that was sent but not yet seen is reported as "sent, not
  * confirmed", never as done.
+ *
+ * A signer is { address, pubkey, chain, name, sign(signDocBytes) → 64 bytes }.
+ * Whoever signs (a key from the Keychain, the vault with its server), the
+ * signature is checked against the signer's public key here before anything
+ * is sent: a signature that is not this account's never leaves the app.
  */
 import { makeAuthInfoBytes, makeSignDoc, encodePubkey } from "@cosmjs/proto-signing";
 import { encodeSecp256k1Pubkey } from "@cosmjs/amino";
-import { TxRaw, TxBody } from "cosmjs-types/cosmos/tx/v1beta1/tx";
+import { TxRaw, TxBody, SignDoc } from "cosmjs-types/cosmos/tx/v1beta1/tx";
+import { Secp256k1, Secp256k1Signature, sha256 } from "@cosmjs/crypto";
 
 export const GAS_MARGIN = 1.4;          // simulation is an estimate; unused gas is not refunded on most chains, so not more
 export const MAX_FEE_USD = 2;           // a claim or a swap costs cents; a fee above this means something was read wrong
@@ -82,13 +88,28 @@ export async function estimate(signer, messages, { fetcher = fetch, memo = "", p
   return { ...account, gas, feeUnits, fee, feeUsd, feeSymbol: chain.symbol, body, memo };
 }
 
+// Cosmos chains accept only the lower of the two equivalent `s` values
+const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+export function lowS(sig) {
+  if (sig.length !== 64) return sig;
+  const s = BigInt("0x" + Buffer.from(sig.slice(32)).toString("hex"));
+  if (s <= N / 2n) return sig;
+  const out = Uint8Array.from(sig);
+  out.set(Buffer.from((N - s).toString(16).padStart(64, "0"), "hex"), 32);
+  return out;
+}
+
 /** Sign what `estimate` priced, send it, and wait for the chain's verdict. */
 export async function signAndSend(signer, est, { fetcher = fetch, waitMs = 60_000, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const { chain } = signer;
   const auth = authBytes(signer.pubkey, est.sequence, [{ denom: chain.denom, amount: String(est.feeUnits) }], est.gas);
   const doc = makeSignDoc(est.body, auth, chain.chainId, est.accountNumber);
-  const { signature, signed } = await signer.wallet.signDirect(signer.address, doc);
-  const raw = TxRaw.encode({ bodyBytes: signed.bodyBytes, authInfoBytes: signed.authInfoBytes, signatures: [Buffer.from(signature.signature, "base64")] }).finish();
+  const docBytes = SignDoc.encode(doc).finish();
+  const signature = lowS(Uint8Array.from(await signer.sign(docBytes)));
+  if (signature.length !== 64 || !(await Secp256k1.verifySignature(Secp256k1Signature.fromFixedLength(signature), sha256(docBytes), signer.pubkey))) {
+    throw new Error("The signature that came back is not this account's. Nothing was sent.");
+  }
+  const raw = TxRaw.encode({ bodyBytes: doc.bodyBytes, authInfoBytes: doc.authInfoBytes, signatures: [signature] }).finish();
   const sent = await rest(fetcher, chain, "/cosmos/tx/v1beta1/txs", { tx_bytes: b64(raw), mode: "BROADCAST_MODE_SYNC" });
   const res = sent?.tx_response;
   if (!res?.txhash) throw new Error(`${chain.name} did not accept the transaction.`);

@@ -89,11 +89,22 @@ export function renderClaimButtons(walletId, claims) {
   return `<div class="ca-row">${claims.map(c => `<button type="button" class="ca-btn" data-wallet="${esc(walletId)}" data-chain="${esc(c.chain_key)}">Claim ${amount(c.amount)} ${esc(c.symbol)} rewards${c.value_usd != null && c.value_usd >= 0.01 ? ` <span>$${c.value_usd.toFixed(2)}</span>` : ""}</button>`).join("")}</div>`;
 }
 
+/** "Move …" buttons under a signing wallet's card. `options` from movable() in cosmos/ibc.mjs. */
+export function renderMoveButtons(walletId, options) {
+  if (!options.length) return "";
+  const amount = n => (n >= 100 ? n.toFixed(1) : n >= 1 ? n.toFixed(3) : +n.toPrecision(3));
+  return `<div class="ca-row">${options.map(o => `<button type="button" class="ca-move" data-wallet="${esc(walletId)}" data-from="${esc(o.from)}" data-to="${esc(o.to)}" data-symbol="${esc(o.symbol)}" data-from-name="${esc(o.from_name)}" data-to-name="${esc(o.to_name)}">Move ${esc(o.symbol)} <span>${amount(o.amount)} on ${esc(o.from_name)}</span> → ${esc(o.to_name)}</button>`).join("")}</div>`;
+}
+
 export const COSMOS_ACTIONS_CSS = `
 .ca-row { display: flex; gap: 0.5rem; flex-wrap: wrap; padding: 0.75rem 1rem 0.9rem; border-top: 1px solid rgba(255,255,255,0.06); }
-.ca-btn { background: rgba(168,241,247,0.06); border: 1px solid rgba(168,241,247,0.25); color: #A8F1F7; border-radius: 7px; padding: 0.35rem 0.75rem; font-size: 0.76rem; cursor: pointer; }
-.ca-btn:hover { background: rgba(168,241,247,0.12); }
-.ca-btn span { color: rgba(255,255,255,0.45); margin-left: 0.3rem; }
+.ca-btn, .ca-move { background: rgba(168,241,247,0.06); border: 1px solid rgba(168,241,247,0.25); color: #A8F1F7; border-radius: 7px; padding: 0.35rem 0.75rem; font-size: 0.76rem; cursor: pointer; }
+.ca-btn:hover, .ca-move:hover { background: rgba(168,241,247,0.12); }
+.ca-move { border-color: rgba(255,255,255,0.2); color: #e4e4e7; background: rgba(255,255,255,0.04); }
+.ca-amount { display: flex; gap: 0.5rem; align-items: center; margin: 0 0 0.9rem; }
+.ca-amount input { flex: 1; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.15); border-radius: 7px; color: #fff; font-size: 0.9rem; padding: 0.45rem 0.6rem; font-variant-numeric: tabular-nums; }
+.ca-amount button { background: transparent; border: 1px solid rgba(255,255,255,0.2); color: rgba(255,255,255,0.75); border-radius: 7px; padding: 0.4rem 0.7rem; font-size: 0.76rem; cursor: pointer; }
+.ca-btn span, .ca-move span { color: rgba(255,255,255,0.45); margin-left: 0.3rem; }
 .ca-back { position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 300; display: flex; align-items: center; justify-content: center; }
 .ca-box { background: #111113; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 1.5rem; width: min(440px, 92vw); font-size: 0.84rem; color: #e4e4e7; }
 .ca-box h3 { font-size: 1rem; font-weight: 600; color: #fafafa; margin-bottom: 0.9rem; }
@@ -158,8 +169,74 @@ function actionsScript() {
     if (p.can_pay_fee === false) go.disabled = true;
   }
 
+  // Move a token to the same account on another chain
+  function openMove(d) {
+    const back = node("div", "ca-back"), box = node("div", "ca-box");
+    back.appendChild(box);
+    document.body.appendChild(back);
+    const close = () => back.remove();
+    const button = (parent, label, cls, fn) => { const b = node("button", cls, label); b.type = "button"; b.addEventListener("click", fn); parent.appendChild(b); return b; };
+    box.appendChild(node("h3", "", "Move " + d.symbol + " from " + d.fromName + " to " + d.toName));
+    box.appendChild(node("p", "", "It goes to your own account on " + d.toName + ". Nothing is sent to anyone else."));
+    const line = node("div", "ca-amount");
+    line.style.marginTop = "0.8rem";
+    const input = node("input");
+    input.value = "max"; input.setAttribute("aria-label", "Amount of " + d.symbol); input.spellcheck = false;
+    line.appendChild(input);
+    line.appendChild(node("span", "", d.symbol));
+    button(line, "Max", "", () => { input.value = "max"; reset(); });
+    box.appendChild(line);
+    const area = node("div");
+    box.appendChild(area);
+    const acts = node("div", "ca-acts");
+    box.appendChild(acts);
+    button(acts, "Cancel", "", close);
+    const check = button(acts, "Check", "go", preview);
+    const reset = () => { area.textContent = ""; check.textContent = "Check"; check.onclick = null; check.disabled = false; shown = false; };
+    let shown = false;
+    input.addEventListener("input", reset);
+    const ask = { wallet: d.wallet, from: d.from, to: d.to };
+
+    async function preview() {
+      if (shown) return send();
+      check.disabled = true; check.textContent = "Checking the route…";
+      const p = await post("/api/cosmos/ibc-preview", { ...ask, amount: input.value });
+      check.disabled = false;
+      area.textContent = "";
+      if (!p.ok) { check.textContent = "Check"; area.appendChild(node("p", "ca-err", p.error || "Could not prepare the transfer.")); return; }
+      const dl = node("dl");
+      const row = (k, v) => { dl.appendChild(node("dt", "", k)); dl.appendChild(node("dd", "", v)); };
+      row("Wallet", p.wallet);
+      row("You move", num(p.amount) + " " + p.symbol + usd(p.value_usd));
+      row("From", p.sender);
+      row("To", p.receiver);
+      row("Route", p.from + " " + p.channel + " → " + p.to + " (checked on " + p.from + ")");
+      row("Fee", num(p.fee) + " " + p.fee_symbol + usd(p.fee_usd));
+      area.appendChild(dl);
+      area.appendChild(node("p", "", "If it is not picked up within " + p.timeout_minutes + " minutes, " + p.from + " returns it to you."));
+      for (const n of p.notes || []) area.appendChild(node("p", "ca-note", n));
+      if (p.signs_with === "vault") area.appendChild(node("p", "ca-note", "Signed by the vault with its server. This can take up to a minute."));
+      shown = true;
+      check.textContent = "Sign and send";
+    }
+    async function send() {
+      check.disabled = true; input.disabled = true; check.textContent = "Signing and sending…";
+      const r = await post("/api/cosmos/ibc", { ...ask, amount: input.value, confirm: "SEND" });
+      acts.textContent = "";
+      area.textContent = "";
+      if (!r.ok) area.appendChild(node("p", "ca-err", r.error || "The transfer failed."));
+      else if (r.confirmed && r.done && r.arrived) area.appendChild(node("p", "ca-ok", "Arrived on " + d.toName + ": " + num(r.amount) + " " + r.symbol + ". Transaction " + r.hash));
+      else if (r.confirmed && r.done) area.appendChild(node("p", "ca-note", "Sent from " + d.fromName + " (transaction " + r.hash + "), but not seen on " + d.toName + " yet. This can take a few minutes. If it is not picked up, " + d.fromName + " returns it. Do not send it again."));
+      else if (r.confirmed) area.appendChild(node("p", "ca-err", "The chain rejected the transaction: " + (r.error || "no reason given") + ". Transaction " + r.hash));
+      else area.appendChild(node("p", "ca-note", "Sent, but not confirmed within a minute. Do not send again yet: look up transaction " + r.hash + " first."));
+      button(acts, "Close", "", () => { close(); if (r.ok && r.done) location.reload(); });
+    }
+  }
+
   document.addEventListener("click", e => {
     const btn = e.target.closest(".ca-btn");
-    if (btn) open(btn.dataset.wallet, btn.dataset.chain);
+    if (btn) return open(btn.dataset.wallet, btn.dataset.chain);
+    const mv = e.target.closest(".ca-move");
+    if (mv) openMove({ wallet: mv.dataset.wallet, from: mv.dataset.from, to: mv.dataset.to, symbol: mv.dataset.symbol, fromName: mv.dataset.fromName, toName: mv.dataset.toName });
   });
 }

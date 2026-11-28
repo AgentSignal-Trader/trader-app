@@ -1334,10 +1334,15 @@ async function portfolioPage() {
       // A Cosmos key wallet with rewards waiting gets a button per chain (cosmos/actions.mjs)
       try {
         const keyed = walletCards.filter(c => c.e.kind === "cosmos_key" && !c.e.key_missing && c.h?.data);
-        if (keyed.length) {
+        const vaulted = walletCards.filter(c => c.e.source === "vault" && c.e.cosmos_address && c.h?.data);
+        if (keyed.length || vaulted.length) {
           const { claimableChains } = await import("./cosmos/actions.mjs");
-          const { renderClaimButtons } = await import("./cosmos-page.mjs");
-          for (const c of keyed) c.actionsHtml = renderClaimButtons(c.e.id, claimableChains(c.h.data));
+          const { movable } = await import("./cosmos/ibc.mjs");
+          const { VAULT_COSMOS_CHAINS } = await import("./cosmos/vault-signer.mjs");
+          const { renderClaimButtons, renderMoveButtons } = await import("./cosmos-page.mjs");
+          for (const c of keyed) c.actionsHtml = renderClaimButtons(c.e.id, claimableChains(c.h.data)) + renderMoveButtons(c.e.id, movable(c.h.data));
+          // The vault signs on fewer chains than a key does
+          for (const c of vaulted) c.actionsHtml = renderMoveButtons(c.e.id, movable(c.h.data, { chains: Object.keys(VAULT_COSMOS_CHAINS) }));
         }
       } catch (e) { console.error("[dashboard] cosmos actions:", e.message); }
       walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
@@ -6024,9 +6029,41 @@ const server = createServer(async (req, res) => {
           compactDatabase();
           return json({ ok: true });
         }
+        // Who signs: a key from the Keychain, or the vault with its server (wallet id "vultisig")
+        const signerFor = async (wallet, chainKey) => {
+          if (wallet !== "vultisig") return keys.cosmosSigner(wallet, chainKey);
+          const expected = getEnvValue("VAULT_COSMOS_ADDRESS");
+          if (!expected) throw new Error("The vault has no Cosmos address on record.");
+          const { vaultCosmosSigner } = await import("./cosmos/vault-signer.mjs");
+          const load = async () => {
+            const { loadVultisigAccount } = await import("./vultisig-account.mjs");
+            const { Chain } = await import("@vultisig/sdk");
+            const acct = await loadVultisigAccount({ vultPath: getEnvValue("VULT_FILE_PATH"), password: vaultPassword() });
+            return { vault: acct.vault, Chain };
+          };
+          return vaultCosmosSigner(chainKey, { load, expected });
+        };
+        if (url === "/api/cosmos/ibc-preview" || url === "/api/cosmos/ibc") {
+          const ibc = await import("./cosmos/ibc.mjs");
+          const ask = { to: String(body.to), amount: String(body.amount ?? "") };
+          ibc.routeFor(String(body.from), ask.to);                 // refuse a bad pair before the vault is unlocked
+          const signer = await signerFor(String(body.wallet), String(body.from));
+          if (url === "/api/cosmos/ibc-preview") return json({ ok: true, ...(await ibc.previewTransfer(signer, ask)) });
+          if (body.confirm !== "SEND") return json({ ok: false, error: "Not confirmed." });
+          const out = await ibc.transfer(signer, ask);
+          const done = out.confirmed && out.ok;
+          // In the history once the source chain has confirmed it; whether it has arrived is said beside it
+          if (done) try {
+            insertTrade({
+              strategy_id: "cosmos", action: "IBC SEND", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: null,
+              result: { from: out.from, to: out.to, wallet: out.wallet, hash: out.hash, channel: out.channel, arrived: out.arrived, fee: out.fee, feeSymbol: out.fee_symbol, feeUsd: out.fee_usd ?? null, signedWith: out.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
+            });
+          } catch (e) { console.error("[cosmos] could not record the transfer:", e.message); }
+          return json({ ok: true, done, confirmed: out.confirmed, arrived: out.arrived, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
+        }
         if (url === "/api/cosmos/claim-preview" || url === "/api/cosmos/claim") {
           const actions = await import("./cosmos/actions.mjs");
-          const signer = await keys.cosmosSigner(String(body.wallet), String(body.chain));
+          const signer = await signerFor(String(body.wallet), String(body.chain));
           if (url === "/api/cosmos/claim-preview") return json({ ok: true, ...(await actions.previewClaim(signer)) });
           if (body.confirm !== "CLAIM") return json({ ok: false, error: "Not confirmed." });
           const out = await actions.claimRewards(signer);
@@ -6035,7 +6072,7 @@ const server = createServer(async (req, res) => {
           if (done) try {
             insertTrade({
               strategy_id: "cosmos", action: "CLAIM REWARDS", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: out.value_usd ?? null,
-              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, valueUsd: out.value_usd ?? null, signedWith: "key in the Keychain" },
+              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, valueUsd: out.value_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
             });
           } catch (e) { console.error("[cosmos] could not record the claim:", e.message); }
           return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });

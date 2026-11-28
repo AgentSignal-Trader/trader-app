@@ -966,7 +966,12 @@ const COLLECT_EVENT = parseAbiItem(
   'event Collect(uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1)'
 );
 
-export async function collectAndSwap(tokenId, recipientAddress, privateKey, token0, token1) {
+/**
+ * Collect a V3 position's fees. With `swap: true`, any WETH collected is then
+ * swapped to USDC in a second transaction; without it the fees stay as they
+ * were collected. Until 2026-11-27 the swap always happened.
+ */
+export async function collectAndSwap(tokenId, recipientAddress, privateKey, token0, token1, { swap = false } = {}) {
   const account = privateKeyToAccount(privateKey);
   const rpc = getAlchemyUrl();
   const walletClient = createWalletClient({ account, chain: base, transport: http(rpc) });
@@ -1020,9 +1025,9 @@ export async function collectAndSwap(tokenId, recipientAddress, privateKey, toke
   // Dollar prices for what was collected: to value it, and to refuse a bad swap fill.
   const prices = await getDeFiLlamaPrices([addr0, addr1].filter(Boolean));
   const wethPrice = prices[WETH_BASE.toLowerCase()];
-  if (wethAmount > 0n && !(wethPrice > 0)) swapNote = "WETH was not swapped: no price was available to check the fill against.";
+  if (swap && wethAmount > 0n && !(wethPrice > 0)) swapNote = "WETH was not swapped: no price was available to check the fill against.";
 
-  if (wethAmount > 0n && wethPrice > 0) {
+  if (swap && wethAmount > 0n && wethPrice > 0) {
     const expectedUsdc = parseFloat(formatUnits(wethAmount, wethDecimals)) * wethPrice;
     const minOut = BigInt(Math.floor(expectedUsdc * (1 - SWAP_MAX_SLIPPAGE) * 1e6));
     // Approve WETH to SwapRouter if needed

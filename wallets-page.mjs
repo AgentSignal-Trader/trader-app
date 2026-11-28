@@ -175,7 +175,7 @@ export function renderWalletsPane({ cards, error = null }) {
   const merged = mergeHoldings(cards.filter(c => c.h?.data).map(c => ({ address: c.e.address, portfolio: c.h.data })));
   const sum = rows => rows.reduce((s, r) => s + (r.usdValue ?? 0), 0);
 
-  const walletCards = cards.map(({ e, h, lpElsewhere, counted }) => {
+  const walletCards = cards.map(({ e, h, lpElsewhere, counted, actionsHtml = "" }) => {
     const data = h?.data ?? null;
     const rows = data ? data.chains.flatMap(c => c.holdings).map(x => ({ ...x, wallets: [{ address: e.address, chainId: x.chainId, amount: x.amount, usdValue: x.usdValue }] })).sort((a, b) => (b.usdValue ?? -1) - (a.usdValue ?? -1)) : [];
     const [roleText, roleColour] = ROLE[e.role] ?? [e.role, "#fff"];
@@ -198,7 +198,7 @@ export function renderWalletsPane({ cards, error = null }) {
           </span>
           ${total}
         </div>
-        <div class="wl-body">${body}</div>
+        <div class="wl-body">${body}${actionsHtml}</div>
       </div>`;
   }).join("");
 

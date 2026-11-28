@@ -1331,6 +1331,15 @@ async function portfolioPage() {
         const lpElsewhere = false;
         return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
       });
+      // A Cosmos key wallet with rewards waiting gets a button per chain (cosmos/actions.mjs)
+      try {
+        const keyed = walletCards.filter(c => c.e.kind === "cosmos_key" && !c.e.key_missing && c.h?.data);
+        if (keyed.length) {
+          const { claimableChains } = await import("./cosmos/actions.mjs");
+          const { renderClaimButtons } = await import("./cosmos-page.mjs");
+          for (const c of keyed) c.actionsHtml = renderClaimButtons(c.e.id, claimableChains(c.h.data));
+        }
+      } catch (e) { console.error("[dashboard] cosmos actions:", e.message); }
       walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
     }
   } catch (e) {
@@ -1356,6 +1365,7 @@ async function portfolioPage() {
     console.error("[dashboard] pools tab:", e.message);
     poolsHtml = `<p class="hint" style="color:#f87171">Pools could not be listed: ${escHtml(e.message)}</p>`;
   }
+  const cosmosUi = await import("./cosmos-page.mjs");
   let walletsPane = { html: "", script: "" }, walletsCss = "";
   if (walletCards.length || walletsError) {
     try {
@@ -1657,6 +1667,7 @@ async function portfolioPage() {
       ${walletsPane.html}
     </div>
     ${walletsPane.script ? `<script>${walletsPane.script}</script>` : ""}
+    ${walletCards.some(c => c.actionsHtml) ? `<style>${cosmosUi.COSMOS_ACTIONS_CSS}</style><script>${cosmosUi.cosmosActionsScript()}</script>` : ""}
 
     <div id="ppane-orders" style="display:none">
       ${openOrders.length > 0 ? `<div class="card"><table>
@@ -2903,7 +2914,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     </div>`).join("");
   const watchedSection = `
     <p class="section-label" style="margin:1.4rem 0 0.4rem">Watched addresses</p>
-    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see in the Portfolio without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain.</p>
+    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see in the Portfolio without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain, and a Cosmos address on twelve Cosmos chains.</p>
     ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
       <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, or Cosmos (cosmos1…, osmo1…)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
@@ -2912,6 +2923,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     </div>
     <div style="margin-top:0.6rem"><button type="button" onclick="findSmartWallets(this)" style="background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.35rem 0.8rem;font-size:0.75rem;cursor:pointer">Find smart wallets my wallets control</button>
       <span style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-left:0.5rem">Looks for the Alchemy smart account of each wallet above and adds any that exist.</span></div>`;
+
+  // Cosmos key wallets (cosmos/keys.mjs, cosmos-page.mjs)
+  let cosmosSection = { html: "", script: "" };
+  try {
+    const { secretStoreKind } = await import("./secrets.mjs");
+    cosmosSection = (await import("./cosmos-page.mjs")).renderCosmosKeysSection(book.filter(b => b.kind === "cosmos_key"), { keychain: secretStoreKind() !== "none" });
+  } catch (e) {
+    console.error("[dashboard] cosmos wallets:", e.message);
+    cosmosSection = { html: `<p class="hint" style="color:#f87171">Cosmos wallets could not be listed: ${escHtml(e.message)}</p>`, script: "" };
+  }
 
   // Vault shares signed with another device (vaults.mjs, vaults-page.mjs)
   let vaultsSection = { html: "", script: "" };
@@ -3140,8 +3161,10 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       ${vaultWalletRow}
       ${walletRows}
       ${vaultsSection.html}
+      ${cosmosSection.html}
       ${watchedSection}
       ${vaultsSection.script ? `<script>${vaultsSection.script}</script>` : ""}
+      ${cosmosSection.script ? `<script>${cosmosSection.script}</script>` : ""}
       <button type="button" onclick="toggleAddWallet()" style="margin-top:0.5rem;background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.4rem 0.9rem;font-size:0.78rem;cursor:pointer">+ Add Wallet</button>
       <div id="addWalletForm" style="display:none;margin-top:1rem;padding:1rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;display:flex;flex-direction:column;gap:0.65rem">
         <div>
@@ -5970,10 +5993,52 @@ const server = createServer(async (req, res) => {
         if (url === "/api/wallet-book/rename") return json({ ok: true, ...wb.renameWallet(String(body.id), body.name) });
         if (url === "/api/wallet-book/order") return json({ ok: true, ...wb.reorderWallets(body.ids) });
         if (url === "/api/wallet-book/watch" || url === "/api/wallet-book/find-smart") {
-          if (!process.env.ALCHEMY_API_KEY) return json({ ok: false, error: "An Alchemy API key is needed to read wallets on chain. Add it in Settings first." });
+          // A Cosmos address needs no Alchemy key; an EVM one does (to tell a smart wallet from a plain one)
+          const onlyCosmos = url === "/api/wallet-book/watch" && !/0x[0-9a-fA-F]{40}/.test(String(body.text ?? ""));
+          if (!process.env.ALCHEMY_API_KEY && !onlyCosmos) return json({ ok: false, error: "An Alchemy API key is needed to read wallets on chain. Add it in Settings first." });
           const { fetchSmartWalletLinks } = await import("./evm/smart-wallets.mjs");
           if (url === "/api/wallet-book/watch") return json({ ok: true, ...(await wb.addWatchAddresses(String(body.text ?? ""), { label: String(body.label ?? ""), links: fetchSmartWalletLinks })) });
           return json({ ok: true, ...(await wb.findSmartWallets({ links: fetchSmartWalletLinks })) });
+        }
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
+    // ── Cosmos key wallets (cosmos/keys.mjs) and what they can do (cosmos/actions.mjs) ──
+    // Every one of these is started by the owner from a screen. None runs on a timer.
+    if (url.startsWith("/api/cosmos/") && method === "POST") {
+      try {
+        const body = JSON.parse((await readBody()) || "{}");
+        const keys = await import("./cosmos/keys.mjs");
+        if (url === "/api/cosmos/key-preview") return json({ ok: true, ...(await keys.previewCosmosKey(body.key)) });
+        if (url === "/api/cosmos/key-add") {
+          const wb = await import("./wallet-book.mjs");
+          const added = await keys.addCosmosKey({ name: body.name, key: body.key, known: wb.walletBook().map(e => e.address).filter(Boolean) });
+          return json({ ok: true, ...added });
+        }
+        if (url === "/api/cosmos/key-remove") {
+          if (body.confirm !== "REMOVE") return json({ ok: false, error: "Not confirmed." });
+          const { getCosmosKeyRow, deleteWallet: del, compactDatabase } = await import("./db.mjs");
+          if (!getCosmosKeyRow(String(body.id))) return json({ ok: false, error: "No Cosmos key wallet with that id." });
+          del(String(body.id));
+          compactDatabase();
+          return json({ ok: true });
+        }
+        if (url === "/api/cosmos/claim-preview" || url === "/api/cosmos/claim") {
+          const actions = await import("./cosmos/actions.mjs");
+          const signer = await keys.cosmosSigner(String(body.wallet), String(body.chain));
+          if (url === "/api/cosmos/claim-preview") return json({ ok: true, ...(await actions.previewClaim(signer)) });
+          if (body.confirm !== "CLAIM") return json({ ok: false, error: "Not confirmed." });
+          const out = await actions.claimRewards(signer);
+          const done = out.confirmed && out.ok;
+          // In the trade history only once the chain has confirmed it
+          if (done) try {
+            insertTrade({
+              strategy_id: "cosmos", action: "CLAIM REWARDS", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: out.value_usd ?? null,
+              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, valueUsd: out.value_usd ?? null, signedWith: "key in the Keychain" },
+            });
+          } catch (e) { console.error("[cosmos] could not record the claim:", e.message); }
+          return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
         }
         return json({ ok: false, error: "Not found" }, 404);
       } catch (e) { return json({ ok: false, error: e.message }); }

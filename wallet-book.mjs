@@ -10,6 +10,8 @@
  *     fast_vault  the Vultisig vault: VultiServer co-signs with the password
  *     scw         a smart contract wallet, controlled by another address
  *     address     an EVM address only: nothing here can sign for it
+ *     cosmos_key  a Cosmos key the app holds (exported from Keplr), in the Keychain.
+ *                 Signs on Cosmos chains only; always manual
  *     cosmos      a Cosmos account address only (cosmos1…, osmo1…): the same
  *                 account on every chain that shares its key
  *     exchange    an exchange account, through its API key
@@ -31,6 +33,7 @@
 
 import { privateKeyToAccount } from "viem/accounts";
 import { isCosmosAddress, parseCosmosAddresses } from "./cosmos/address.mjs";
+import { hasSecret, cosmosSecret } from "./secrets.mjs";
 import {
   listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, setWalletOrder, deleteWallet,
   getTradingWallet, setTradingWallet,
@@ -38,7 +41,7 @@ import {
 
 export const KIND_LABEL = {
   eoa: "Wallet key", hl_agent: "Hyperliquid trading-only key", fast_vault: "Vultisig Fast Vault", secure_vault: "Vultisig Secure Vault",
-  scw: "Smart contract wallet", address: "Address only", cosmos: "Cosmos address", exchange: "Exchange account",
+  scw: "Smart contract wallet", address: "Address only", cosmos: "Cosmos address", cosmos_key: "Cosmos key (Keplr)", exchange: "Exchange account",
 };
 export const ROLE_LABEL = { watch: "Watch", manual: "Manual", automated: "Automated" };
 
@@ -66,6 +69,7 @@ export function parseAddresses(text) {
 export function rolesFor(entry) {
   if (!entry.can_sign) return ["watch"];
   if (entry.is_vault) return ["manual"];                      // every signature needs the vault's other party
+  if (entry.kind === "cosmos_key") return ["manual"];          // nothing automated runs on Cosmos
   if (entry.kind === "hl_agent" || entry.kind === "exchange") return ["automated"];
   return ["manual", "automated"];
 }
@@ -86,6 +90,9 @@ export function walletBook({ env = process.env } = {}) {
       // A vault share (vaults.mjs): it can sign, but only with its other party, so it is always Manual.
       if (kind !== "secure_vault" && kind !== "fast_vault") { kind = "secure_vault"; fix.kind = kind; }
       if (role !== "manual") { role = "manual"; fix.role = role; }
+    } else if (r.is_cosmos_key) {
+      if (kind !== "cosmos_key") { kind = "cosmos_key"; fix.kind = kind; }
+      if (role !== "manual") { role = "manual"; fix.role = role; }
     } else if (r.has_key) {
       if (!address && w?.key) { try { address = privateKeyToAccount(w.key).address.toLowerCase(); fix.address = address; } catch {} }
       const rightKind = r.hl_account ? "hl_agent" : "eoa";
@@ -94,7 +101,9 @@ export function walletBook({ env = process.env } = {}) {
       const allowed = kind === "hl_agent" ? ["automated"] : ["manual", "automated"];
       if (!allowed.includes(role)) { role = kind === "hl_agent" || r.use_for_trading ? "automated" : "manual"; fix.role = role; }
     } else {
-      if (kind !== "scw" && kind !== "address") { kind = "address"; fix.kind = kind; }
+      // (A watched Cosmos address was being relabelled "address" here until 2026-11-28.)
+      const right = isCosmosAddress(address) ? "cosmos" : kind === "scw" ? "scw" : "address";
+      if (kind !== right) { kind = right; fix.kind = kind; }
       if (role !== "watch") { role = "watch"; fix.role = role; }
     }
     if (Object.keys(fix).length) setWalletMeta(r.id, fix);
@@ -102,10 +111,11 @@ export function walletBook({ env = process.env } = {}) {
       id: r.id, name: r.name, kind, role, address: address ?? null,
       controller: r.controller ?? null,
       trades_for: r.hl_account ?? null,                       // hl_agent: the account it trades for
-      can_sign: !!r.has_key || !!r.is_vault, key_missing: !!w?.key_missing,
+      can_sign: !!r.has_key || !!r.is_vault || !!r.is_cosmos_key,
+      key_missing: r.is_cosmos_key ? !hasSecret(cosmosSecret(r.id)) : !!w?.key_missing,
       is_vault: !!r.is_vault,
       // What a signature takes: nothing (a key the app holds), the phone, or the vault password
-      signs_with: r.is_vault ? (kind === "secure_vault" ? "phone" : "password") : r.has_key ? "key" : null,
+      signs_with: r.is_vault ? (kind === "secure_vault" ? "phone" : "password") : r.has_key || r.is_cosmos_key ? "key" : null,
       is_trading: !!r.use_for_trading && env.VAULT_ACTIVE !== "true",
       show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
       source: "wallets",

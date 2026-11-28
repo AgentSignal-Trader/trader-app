@@ -141,6 +141,7 @@ export function deleteSecret(name) {
 
 /** Names for the secrets this app keeps. */
 export const walletSecret = walletId => `wallet:${walletId}`;
+export const cosmosSecret = walletId => `cosmos:${walletId}`;
 export const VAULT_PASSWORD = "vultisig-pass";
 
 /** Tests only: start again with an empty in-memory store. */

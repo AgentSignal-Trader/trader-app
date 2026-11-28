@@ -20,11 +20,15 @@
     "app:build": "node scripts/stage-app.mjs && electron-builder --projectDir .app-stage --config electron-builder.json --mac dir --arm64"
   },
   "dependencies": {
+    "@cosmjs/amino": "^0.39.0",
+    "@cosmjs/crypto": "^0.39.0",
+    "@cosmjs/proto-signing": "^0.39.0",
     "@nktkas/hyperliquid": "^0.32.2",
     "@vultisig/sdk": "^2.2.1",
     "@x402/core": "^2.9.0",
     "@x402/evm": "^2.9.0",
     "better-sqlite3": "^11.0.0",
+    "cosmjs-types": "^0.11.0",
     "decimal.js": "^10.6.0",
     "marked": "^17.0.5",
     "qrcode": "^1.5.4",

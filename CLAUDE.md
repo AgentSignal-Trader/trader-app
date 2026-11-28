@@ -280,3 +280,13 @@ The vault's own tab is gone. It is the first card on the Wallets tab, read like 
 - Wallet list: kind `cosmos` (watch only). Paste a cosmos1/osmo1/… address into Settings → Watched addresses. `readEntries` in `wallet-book.mjs` reads every entry with the right reader; the Vultisig vault has both an EVM and a Cosmos address (`VAULT_COSMOS_ADDRESS`) and gets one card with both.
 - **Not built:** signing anything on Cosmos (send, stake, unstake, claim, swap), Osmosis pool positions (pool shares and concentrated positions are counted as "not valued yet"), other tokens on chains other than Osmosis, THORChain.
 - A failed chain is an error on that chain, never an empty balance.
+
+## Cosmos key wallets and claiming rewards (2026-11-28)
+A key exported from Keplr can be added in Settings → Wallets → "Cosmos wallets (Keplr key)". The app shows the address the key controls before anything is saved.
+- **Where the key lives:** the macOS Keychain only (`cosmosSecret(id)` = `cosmos:<id>`). With no Keychain the wallet is refused. The `wallets` row carries the marker `KEY_COSMOS` in its key column and is in `NO_KEY_SQL`, so `listWallets`, `getTradingWallet`, `getWallet` and everything else that signs for EVM never return it. A Cosmos key is 32 bytes like an EVM key and would sign EVM transactions if handed over; `test/cosmos-sign.test.mjs` checks it is not.
+- Kind `cosmos_key`, always Manual. Covers the chains that share a key; not Injective or TX.
+- `cosmos/tx.mjs`: REST only. Checks the node's chain id, reads account number and sequence, simulates for gas (×1.4), prices the fee from the chain registry's published gas price, refuses a fee over $2, signs SIGN_MODE_DIRECT, sends, waits for the chain's result. "Sent but not seen" is reported as unconfirmed, never as done.
+- `cosmos/actions.mjs`: `previewClaim` / `claimRewards` (one `MsgWithdrawDelegatorReward` per validator). The claim re-reads and re-prices everything; it does not sign what the preview showed. Buttons appear under a key wallet's card on the Wallets tab (`cosmos-page.mjs`). A confirmed claim is recorded in History as CLAIM REWARDS.
+- Routes: `POST /api/cosmos/{key-preview,key-add,key-remove,claim-preview,claim}`. All started by the owner; nothing on a timer.
+- **Not proven on a real chain yet.** Tests cover the encoding and that the signature verifies; simulation and sending need a funded account, which only the owner has.
+- Not built: Vultisig signing on Cosmos, unstake, swap on Osmosis, IBC send.

@@ -778,6 +778,35 @@ export function backfillSnapshotsFromTrades(currentAccountValue) {
   }
 }
 
+// ── Whole-portfolio value over time ──────────────────────────────────────────
+// `snapshots` above is the Hyperliquid account only. This is every venue added
+// up, with the split kept beside it. At most one row an hour.
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS portfolio_values (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        INTEGER NOT NULL,
+    total     REAL NOT NULL,
+    venues    TEXT
+  )
+`);
+
+export const PORTFOLIO_VALUE_EVERY_MS = 60 * 60_000;
+
+/** Saves a point unless one was saved within the hour. Returns true when saved. */
+export function insertPortfolioValue({ total, venues = [] }, now = Date.now()) {
+  if (!Number.isFinite(total) || total <= 0) return false;
+  const last = db.prepare("SELECT MAX(at) AS at FROM portfolio_values").get()?.at;
+  if (last && now - last < PORTFOLIO_VALUE_EVERY_MS) return false;
+  db.prepare("INSERT INTO portfolio_values (at, total, venues) VALUES (?, ?, ?)").run(now, total, JSON.stringify(venues));
+  return true;
+}
+
+/** Oldest first: [{ t, v }]. */
+export function getPortfolioValues(days = 730, now = Date.now()) {
+  return db.prepare("SELECT at AS t, total AS v FROM portfolio_values WHERE at >= ? ORDER BY at ASC").all(now - days * 86_400_000);
+}
+
 // ── Alerts ────────────────────────────────────────────────────────────────────
 // Things a human must look at: a position with no stop, a failed payment, a
 // runner that stopped. At most one open alert per (strategy_id, code).

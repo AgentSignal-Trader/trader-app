@@ -1156,6 +1156,7 @@ async function portfolioPage() {
   let hlData = null, spotData = null, coinbaseAccounts = [], coinbaseUsdValues = {}, krakenBalances = {}, krakenUsdValues = {}, openOrders = [];
   let hlAddress = null;
   let krakenError = null;      // shown on the Kraken tab: a failed request is not "no balances"
+  let coinbaseError = null, vaultError = null;
 
   try {
     // Prefer the Vultisig vault address when it's the active signer or toggled on.
@@ -1278,6 +1279,7 @@ async function portfolioPage() {
       } catch (e) { console.error("[dashboard] Coinbase open orders:", e.message); }
     } catch (e) {
       console.error("[dashboard] Coinbase accounts fetch error:", e.message);
+      coinbaseError = e.message;
     }
   }
 
@@ -1370,7 +1372,7 @@ async function portfolioPage() {
       for (const c of Object.values(vaultChainBalances)) {
         vaultTotalUsd += c.nativeUsd + c.tokens.reduce((s, t) => s + t.usd, 0);
       }
-    } catch {}
+    } catch (e) { vaultError = e.message; }
   }
   const uniswapLiqUsd  = uniOpen.reduce((s, p) => s + (p.totalLiquidityUsd ?? 0), 0);
   const uniswapFeesUsd = uniOpen.reduce((s, p) => s + (p.totalFeesUsd ?? 0), 0);
@@ -1495,6 +1497,39 @@ async function portfolioPage() {
 
   const equityCurveHtml = renderEquityCurve(getSnapshots(90), hlPositionValue, usdcSpot);
 
+  // ── All tab: the split by venue, and the whole over time ────────────────────
+  // The parts add up to Total Value above. A point is saved for the chart only
+  // when every venue was read: a venue that failed would draw a fall that never happened.
+  let overviewHtml = "";
+  try {
+    const po = await import("./portfolio-overview.mjs");
+    const { insertPortfolioValue, getPortfolioValues } = await import("./db.mjs");
+    const shortAddr = a => a.slice(0, 6) + "…" + a.slice(-4);
+    const venues = [
+      { name: "Hyperliquid", usd: hlTotalValue },
+      { name: "Coinbase", usd: cbTotalUsd },
+      { name: "Kraken", usd: krTotalUsd },
+      { name: "Schwab", usd: schwabTotalUsd },
+      { name: "Vultisig vault", usd: vaultTotalUsd },
+      { name: hlAddress ? `Pools, ${shortAddr(hlAddress)}` : "Pools", usd: uniswapLiqUsd },
+      ...walletCards.map(c => ({ name: c.e.name, usd: c.counted })),
+    ];
+    const failed = [
+      hlAddress && (!hlData || !spotData) ? "Hyperliquid" : "",
+      coinbaseError ? "Coinbase" : "",
+      krakenError ? "Kraken" : "",
+      schwabError ? "Schwab" : "",
+      vaultError ? "Vultisig vault" : "",
+      walletsError ? "Wallets on chain" : "",
+      ...walletCards.filter(c => !c.h?.data || (c.h.data.chains ?? []).some(x => x.error)).map(c => c.e.name),
+    ].filter(Boolean);
+    if (!failed.length) insertPortfolioValue({ total: totalValue, venues: venues.filter(v => v.usd >= 0.01) });
+    overviewHtml = po.renderOverview({ venues, failed, points: getPortfolioValues() });
+  } catch (e) {
+    console.error("[dashboard] all tab:", e.message);
+    overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;
+  }
+
   return shell("Portfolio", `
     ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
     <div class="stat-row" style="margin-bottom:2rem">
@@ -1527,7 +1562,8 @@ async function portfolioPage() {
       </div>` : ""}
     </div>
     <div style="display:flex;gap:0.25rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:0.2rem;margin-bottom:1.25rem">
-      <button id="ptab-hl"     onclick="switchPTab('hl')"     style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:#A8F1F7;color:#000">Hyperliquid</button>
+      <button id="ptab-all"    onclick="switchPTab('all')"    style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:#A8F1F7;color:#000">All</button>
+      <button id="ptab-hl"     onclick="switchPTab('hl')"     style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Hyperliquid</button>
       ${process.env.COINBASE_API_KEY ? `<button id="ptab-cb" onclick="switchPTab('cb')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Coinbase</button>` : ""}
       ${process.env.KRAKEN_API_KEY   ? `<button id="ptab-kr" onclick="switchPTab('kr')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Kraken</button>` : ""}
       ${schwab ? `<button id="ptab-schwab" onclick="switchPTab('schwab')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Schwab</button>` : ""}
@@ -1537,7 +1573,11 @@ async function portfolioPage() {
       <button id="ptab-orders" onclick="switchPTab('orders')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Orders${openOrders.length > 0 ? ` (${openOrders.length})` : ""}</button>
     </div>
 
-    <div id="ppane-hl">
+    <div id="ppane-all">
+      ${overviewHtml}
+    </div>
+
+    <div id="ppane-hl" style="display:none">
       ${equityCurveHtml}
       ${accountValue > 0.01 || usdcSpot > 0.001 ? `<div class="card"><table>
         <thead><tr><th>Asset</th><th>Value (USD)</th></tr></thead>
@@ -1768,7 +1808,7 @@ async function portfolioPage() {
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
-        ['hl','cb','kr','schwab','uni','vult','wal','orders'].forEach(t => {
+        ['all','hl','cb','kr','schwab','uni','vult','wal','orders'].forEach(t => {
           const pane = document.getElementById('ppane-' + t);
           const btn  = document.getElementById('ptab-' + t);
           if (pane) pane.style.display = t === tab ? '' : 'none';
@@ -6569,6 +6609,13 @@ let ACCESS_TOKEN = process.env.DASHBOARD_TOKEN || newAccessToken();
 let _scheduler = null;
 /** The desktop app hands over its scheduler so status/start routes use it. */
 export function attachScheduler(scheduler) { _scheduler = scheduler; }
+
+/**
+ * Reads every venue the way the Portfolio page does, which saves the hourly
+ * point for the value chart. Called by the app on a timer so the history does
+ * not depend on the page being opened.
+ */
+export async function recordPortfolioValue() { await portfolioPage(); }
 
 // `token`: the secret a request must carry (dashboard-access.mjs). The desktop
 // app makes one and gives it to its own window. Run on its own, the dashboard

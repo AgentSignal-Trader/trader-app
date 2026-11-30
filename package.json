@@ -24,7 +24,7 @@
     "@cosmjs/crypto": "^0.39.0",
     "@cosmjs/proto-signing": "^0.39.0",
     "@nktkas/hyperliquid": "^0.32.2",
-    "@vultisig/sdk": "^2.2.1",
+    "@vultisig/sdk": "^11.1.0",
     "@x402/core": "^2.9.0",
     "@x402/evm": "^2.9.0",
     "better-sqlite3": "^11.0.0",

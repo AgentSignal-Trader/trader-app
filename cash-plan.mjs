@@ -79,7 +79,7 @@ export function stepFor(source, item) {
   // On chain
   if (who === "elsewhere") base.flags.push("Watched only: the app holds no key for this wallet, so this has to be done in its own wallet app");
   if (item.type === "lp") {
-    return { ...base, action: "Remove the liquidity, then swap both tokens to USDC", cost_usd: cost(COST.lp), note: "Removing liquidity and swapping are not built yet", flags: [...base.flags, ...(item.thin ? ["One side is thinly traded: its price impact is not estimated"] : [])] };
+    return { ...base, action: "Remove the liquidity, then swap both tokens to USDC", cost_usd: cost(COST.lp), note: "Removing the liquidity is built (Yield, Manage position). Swapping the two tokens to USDC is not built yet", flags: [...base.flags, ...(item.thin ? ["One side is thinly traded: its price impact is not estimated"] : [])] };
   }
   if (item.type === "staked") return { ...base, action: `Unstake ${sym}, then swap to USDC`, cost_usd: cost(COST.swap), note: "Unstaking is not built yet", flags: [...base.flags, item.unbonding_days ? `Staked: ${item.unbonding_days} days to unstake before it can be sold` : "Staked: there may be a waiting period"] };
   if (item.type === "vault") return { ...base, action: `Withdraw from the ${sym} vault, then swap to USDC`, cost_usd: cost(COST.swap), note: "Not built yet" };

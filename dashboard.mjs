@@ -83,6 +83,9 @@ const SCHEDULES = parseSchedules();
 
 import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
 import { VAULT_DIALOG_CSS, vaultDialogScript } from "./vault-dialog.mjs";
+import { LP_PAGE_CSS, lpPageScript } from "./lp-page.mjs";
+import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
+import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
   getStrategies, getStrategy, upsertStrategy, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
@@ -1331,21 +1334,7 @@ async function portfolioPage() {
         const lpElsewhere = false;
         return { e, h, lpElsewhere, counted: countedUsd(h?.data, { lpCountedElsewhere: lpElsewhere }) };
       });
-      // A Cosmos key wallet with rewards waiting gets a button per chain (cosmos/actions.mjs)
-      try {
-        const keyed = walletCards.filter(c => c.e.kind === "cosmos_key" && !c.e.key_missing && c.h?.data);
-        const vaulted = walletCards.filter(c => c.e.source === "vault" && c.e.cosmos_address && c.h?.data);
-        if (keyed.length || vaulted.length) {
-          const { claimableChains } = await import("./cosmos/actions.mjs");
-          const { movable } = await import("./cosmos/ibc.mjs");
-          const { VAULT_COSMOS_CHAINS } = await import("./cosmos/vault-signer.mjs");
-          const { swappable } = await import("./cosmos/swap.mjs");
-          const { renderClaimButtons, renderMoveButtons, renderSwapButtons } = await import("./cosmos-page.mjs");
-          for (const c of keyed) c.actionsHtml = renderClaimButtons(c.e.id, claimableChains(c.h.data)) + renderMoveButtons(c.e.id, movable(c.h.data)) + renderSwapButtons(c.e.id, swappable(c.h.data));
-          // The vault signs on fewer chains than a key does (Osmosis is one of them)
-          for (const c of vaulted) c.actionsHtml = renderMoveButtons(c.e.id, movable(c.h.data, { chains: Object.keys(VAULT_COSMOS_CHAINS) })) + renderSwapButtons(c.e.id, swappable(c.h.data));
-        }
-      } catch (e) { console.error("[dashboard] cosmos actions:", e.message); }
+      // The cards here are for viewing. Claiming, moving and swapping on Cosmos are on the Yield page (staking-page.mjs).
       walletsUsd = walletCards.reduce((sum, c) => sum + c.counted, 0);
     }
   } catch (e) {
@@ -4739,6 +4728,9 @@ function renderUniswapPage() {
 .yl-chain .yl-total.zero { color: rgba(255,255,255,0.3); font-weight: 500; }
 .yl-chain .yl-body { border-top: 1px solid rgba(255,255,255,0.07); }
 ${VAULT_DIALOG_CSS}
+${LP_PAGE_CSS}
+${STAKING_CSS}
+${COSMOS_ACTIONS_CSS}
 </style>
 
 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem">
@@ -4751,11 +4743,15 @@ ${VAULT_DIALOG_CSS}
     style="margin-left:auto;margin-right:0.6rem;padding:0.4rem 0.9rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);color:#A8F1F7;font-size:0.8rem;text-decoration:none">
     Backtest an LP strategy ↗
   </a>
-  <button onclick="loadPositions()" id="uniRefreshBtn"
+  <button onclick="lpAddPool()" title="Add a liquidity pool by its contract address, to open a position in it"
+    style="margin-right:0.6rem;padding:0.4rem 0.8rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);background:transparent;color:#A8F1F7;cursor:pointer;font-size:0.95rem;line-height:1;white-space:nowrap" aria-label="Add a pool">
+    +
+  </button>
+  <button onclick="loadPositions()" id="uniRefreshBtn" title="Read the positions again" aria-label="Refresh"
     style="display:flex;align-items:center;gap:0.4rem;padding:0.4rem 0.9rem;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:transparent;color:rgba(255,255,255,0.6);cursor:pointer;font-size:0.8rem;transition:all 0.15s"
     onmouseover="this.style.borderColor='rgba(255,255,255,0.25)';this.style.color='#fafafa'"
     onmouseout="this.style.borderColor='rgba(255,255,255,0.12)';this.style.color='rgba(255,255,255,0.6)'">
-    <span id="uniRefreshIcon">↻</span> Refresh
+    <span id="uniRefreshIcon">↻</span>
   </button>
 </div>
 
@@ -4795,6 +4791,7 @@ ${VAULT_DIALOG_CSS}
 <div id="yOtherChains"></div>
 
 <script>${vaultDialogScript()}</script>
+<script>${lpPageScript()}</script>
 <script>
 const _uniPositions = [];
 let _uniAddress = '';
@@ -4839,7 +4836,7 @@ function ySetChain(chain, positions, note) {
   document.getElementById('sumInRange').textContent = all.reduce((s, c) => s + c.inRange, 0);
   document.getElementById('sumLiquidity').textContent = all.some(c => c.priced) ? yUsd(all.reduce((s, c) => s + c.liq, 0)) : '—';
   document.getElementById('sumFees').textContent = all.some(c => c.priced) ? yUsd(all.reduce((s, c) => s + c.fees, 0)) : '—';
-  if (count) document.getElementById('uniSummary').style.display = 'grid';
+  if (count || (typeof _cosmosStakeTotals !== 'undefined' && _cosmosStakeTotals)) document.getElementById('uniSummary').style.display = 'grid';
 }
 
 // Which wallet a position belongs to, by the name it has in Settings
@@ -5071,6 +5068,7 @@ function renderExpandedRow(pos) {
     '<div class="uni-detail-row"><span>' + pos.token1.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees1).toFixed(4) + (pos.fees1Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees1Usd) + ')</span>' : '') + '</span></div>' +
     '</div>' +
     '</div>' +
+    '<div style="margin-top:0.9rem"><button class="lp-manage-btn" data-tid="' + pos.tokenId + '" data-ver="' + (pos.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: this.dataset.ver, tokenId: this.dataset.tid })" title="Remove, add, put fees back in or move the range. Each shows a preview first">Manage position</button></div>' +
     '<div class="uni-pnl-section"><div id="upnl-' + pos.tokenId + '" style="color:rgba(255,255,255,0.35);font-size:0.8rem">Loading P&L…</div></div>';
 
   loadPnl(pos);
@@ -5220,6 +5218,17 @@ loadPositions();
 
 <!-- The other chains are drawn into #yOtherChains, under Base, by the script further down. -->
 
+<!-- ── Cosmos staking: one accordion per chain (staking-page.mjs, cosmos/staking-view.mjs) ── -->
+<div style="margin-top:2.5rem">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
+    <p class="section-label">Staking <span id="stakingNote" style="text-transform:none;letter-spacing:0;color:rgba(255,255,255,0.4);margin-left:0.5rem"></span></p>
+    <button onclick="loadStaking(true)" style="font-size:0.75rem;padding:0.3rem 0.75rem;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:transparent;color:rgba(255,255,255,0.6);cursor:pointer" title="Read the staked balances again" aria-label="Refresh">↻</button>
+  </div>
+  <div id="stakingChains"></div>
+</div>
+<script>${cosmosActionsScript()}</script>
+<script>${stakingScript()}</script>
+
 <!-- ── Staking Contracts ──────────────────────────────────────────────────── -->
 <div style="margin-top:2.5rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
@@ -5257,7 +5266,7 @@ const Y_OTHER = [
 document.getElementById('yOtherChains').innerHTML = Y_OTHER.map(c =>
   '<details class="yl-chain" id="ychain-' + c.key + '">' +
   '<summary><span class="yl-chev">▶</span><span class="yl-name">' + c.name + '</span><span class="yl-meta" id="ymeta-' + c.key + '">' + c.note + ' · loading…</span><span class="yl-fees" id="yfees-' + c.key + '"></span><span class="yl-total zero" id="ytotal-' + c.key + '">…</span></summary>' +
-  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th style="width:5rem"></th></tr></thead>' +
+  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th style="width:9rem"></th></tr></thead>' +
   '<tbody id="' + c.key + '-tbody"><tr class="uni-loading-row"><td colspan="5">Loading…</td></tr></tbody></table></div></details>').join('');
 
 async function loadChainPositions(c) {
@@ -5275,13 +5284,13 @@ async function loadChainPositions(c) {
       const liqSub = p.totalLiquidityUsd !== null && (p.amount0 > 0 || p.amount1 > 0)
         ? '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.1rem">' + p.amount0.toFixed(3) + ' ' + p.token0.symbol + ' + ' + p.amount1.toFixed(3) + ' ' + p.token1.symbol + '</div>' : '';
       const fees = p.totalFeesUsd !== null && p.totalFeesUsd !== undefined ? uFmt(p.totalFeesUsd) : '—';
-      const manage = c.app ? '<a href="https://app.uniswap.org/positions/' + (p.version === 'v4' ? 'v4' : 'v3') + '/' + c.app + '/' + p.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none">Manage ↗</a>' : '';
+      const manage = c.app ? '<a href="https://app.uniswap.org/positions/' + (p.version === 'v4' ? 'v4' : 'v3') + '/' + c.app + '/' + p.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none">Uniswap ↗</a>' : '';
       return '<tr style="cursor:default"><td><div style="font-weight:600;color:#fafafa">' + p.token0.symbol + '/' + p.token1.symbol + uVersionBadge(p.version || 'v3') + '</div>' +
         '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + uWallet(p.walletAddress) + '</div></td>' +
         '<td style="text-align:left">' + uStatusBadge(p) + '</td>' +
         '<td><div style="color:#fafafa;font-weight:500">' + liq + '</div>' + liqSub + '</td>' +
         '<td style="color:' + (p.hasFees ? '#A8F1F7' : 'rgba(255,255,255,0.3)') + '">' + fees + '</td>' +
-        '<td>' + manage + '</td></tr>';
+        '<td style="white-space:nowrap"><button class="lp-manage-btn" data-chain="' + c.key + '" data-tid="' + p.tokenId + '" data-ver="' + (p.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: this.dataset.chain, version: this.dataset.ver, tokenId: this.dataset.tid })">Manage</button>' + (manage ? ' ' + manage : '') + '</td></tr>';
     }).join('');
   } catch (e) {
     tbody.innerHTML = cell('Error: ' + e.message, 'color:#f87171');
@@ -5338,20 +5347,25 @@ async function loadStakingBalances() {
     }
   }
 
-  // Update top summary cards
-  const grandStaked = Object.values(_stakingTotals).reduce((s, v) => s + (v.stakedUsd ?? 0), 0);
-  const grandEarned = Object.values(_stakingTotals).reduce((s, v) => s + (v.earnedUsd ?? 0), 0);
-  const hasAnyUsd = Object.values(_stakingTotals).some(v => v.stakedUsd !== null);
-  if (hasAnyUsd) {
-    const fmt = (n) => '$' + n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    const stakedWrap = document.getElementById('sumStakedWrap');
-    const claimWrap = document.getElementById('sumClaimableWrap');
-    document.getElementById('sumStaked').textContent = fmt(grandStaked);
-    document.getElementById('sumClaimable').textContent = fmt(grandEarned);
-    if (stakedWrap) stakedWrap.style.display = '';
-    if (claimWrap) claimWrap.style.display = '';
-    document.getElementById('uniSummary').style.display = 'grid';
-  }
+  yStakeTiles();
+}
+
+// The "Total Staked" and "Claimable Rewards" tiles at the top: staking contracts plus Cosmos chains.
+// Cosmos totals arrive from staking-page.mjs when its read finishes; either may come first.
+let _cosmosStakeTotals = null;
+function yStakeTiles(cosmos) {
+  if (cosmos !== undefined) _cosmosStakeTotals = cosmos;
+  const c = _cosmosStakeTotals;
+  const contracts = Object.values(_stakingTotals);
+  if (!contracts.some(v => v.stakedUsd !== null) && !c) return;
+  const staked = contracts.reduce((s, v) => s + (v.stakedUsd ?? 0), 0) + (c ? c.staked_usd ?? 0 : 0);
+  const earned = contracts.reduce((s, v) => s + (v.earnedUsd ?? 0), 0) + (c ? c.rewards_usd ?? 0 : 0);
+  const fmt = (n) => '$' + n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  document.getElementById('sumStaked').textContent = fmt(staked);
+  document.getElementById('sumClaimable').textContent = fmt(earned);
+  document.getElementById('sumStakedWrap').style.display = '';
+  document.getElementById('sumClaimableWrap').style.display = '';
+  document.getElementById('uniSummary').style.display = 'grid';
 }
 
 // Preload staking contracts for balance lookups
@@ -6013,6 +6027,8 @@ const server = createServer(async (req, res) => {
     // ── Cosmos key wallets (cosmos/keys.mjs) and what they can do (cosmos/actions.mjs) ──
     // Every one of these is started by the owner from a screen. None runs on a timer.
     if (url.startsWith("/api/cosmos/") && method === "POST") {
+      // A claim, move or swap changes what is staked or waiting: the Yield page must read it again.
+      if (url.endsWith("/claim") || url.endsWith("/ibc") || url.endsWith("/swap")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
       try {
         const body = JSON.parse((await readBody()) || "{}");
         const keys = await import("./cosmos/keys.mjs");
@@ -6123,6 +6139,22 @@ const server = createServer(async (req, res) => {
         }
         return json({ ok: false, error: "Not found" }, 404);
       } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }); }
+    }
+
+    // Pools the owner listed on the Yield page (lp/pools.mjs). Read only.
+    if (url === "/api/lp/pools" && method === "GET") {
+      try { return json({ ok: true, ...(await (await import("./lp/routes.mjs")).handlePools(url, "GET")) }); }
+      catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
+    // ── Liquidity positions: remove, add, move (lp/actions.mjs). Owner's click only. ──
+    if (url.startsWith("/api/lp/") && method === "POST") {
+      try {
+        const { handleLp, handlePools } = await import("./lp/routes.mjs");
+        const body = JSON.parse((await readBody()) || "{}");
+        if (url.startsWith("/api/lp/pools/")) return json({ ok: true, ...(await handlePools(url, "POST", body)) });
+        return json({ ok: true, ...(await handleLp(url, body)) });
+      } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }, e.status ?? 200); }
     }
 
     // ── Keys out of files (key-migration.mjs) ──
@@ -6463,6 +6495,16 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         return send(shell("Move to cash", `<p class="hint" style="color:#f87171">The plan could not be built: ${escHtml(e.message)}</p>`, "cash"));
       }
+    }
+
+    // What every listed wallet has staked on Cosmos chains, chain by chain. Read only.
+    if (url.startsWith("/api/yield/staking") && method === "GET") {
+      try {
+        const [{ walletBook }, sv] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs")]);
+        const entries = sv.cosmosEntries(walletBook());
+        const view = await sv.stakingByChain(entries, { fresh: url.includes("fresh=1") });
+        return json({ ok: true, wallets: entries.length, ...view });
+      } catch (e) { return json({ ok: false, error: e.message }); }
     }
 
     if (url === "/uniswap/wallet" && method === "GET") {

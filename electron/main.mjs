@@ -397,6 +397,19 @@ app.whenReady().then(async () => {
   setTimeout(tradingKeyTick, 60_000);
   setInterval(tradingKeyTick, 30 * 60_000);
 
+  // Liquidity positions that left their range, or came back (lp/watch.mjs). Read only;
+  // the outcome is an ordinary alert, announced by checkAlerts above.
+  const lpRangeTick = async () => {
+    try {
+      const { checkRanges, rangeAlertsOn } = await import("../lp/watch.mjs");
+      if (!rangeAlertsOn() || !net.isOnline()) return;
+      const r = await checkRanges();
+      if (r.changed.length || r.failed.length) console.log(`[app] liquidity ranges: ${r.checked} checked, ${r.out} out of range, ${r.changed.length} changed${r.failed.length ? `, not read: ${r.failed.join("; ")}` : ""}`);
+    } catch (e) { console.warn("[app] liquidity range check failed:", e.message); }
+  };
+  setTimeout(lpRangeTick, 2 * 60_000);
+  setInterval(lpRangeTick, 15 * 60_000);
+
   // Orders placed by hand that are still resting: log the entry when the
   // exchange reports the fill and place the stop that was asked for with it.
   const pendingOrdersTick = async () => {

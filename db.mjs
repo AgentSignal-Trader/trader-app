@@ -942,6 +942,39 @@ export function getAlertsAfter(id = 0) {
   return db.prepare("SELECT * FROM alerts WHERE id > ? ORDER BY id ASC").all(id);
 }
 
+// ── Liquidity positions: in or out of range at the last look (lp/watch.mjs) ──
+// An alert is raised when this changes, not every time a position is seen out of
+// range: an alert the owner dismissed stays dismissed until the position moves.
+db.exec(`CREATE TABLE IF NOT EXISTS lp_range_state (
+  key TEXT PRIMARY KEY, in_range INTEGER NOT NULL, changed_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+export function listLpRangeStates() {
+  return db.prepare("SELECT key, in_range, changed_at FROM lp_range_state").all();
+}
+export function setLpRangeState(key, inRange) {
+  db.prepare(`INSERT INTO lp_range_state (key, in_range) VALUES (?, ?)
+              ON CONFLICT(key) DO UPDATE SET in_range = excluded.in_range, changed_at = datetime('now')`).run(key, inRange ? 1 : 0);
+}
+export function deleteLpRangeState(key) {
+  db.prepare("DELETE FROM lp_range_state WHERE key = ?").run(key);
+}
+
+// ── Liquidity pools the owner added to the Yield page (lp/pools.mjs) ─────────
+// A pool is listed so a position can be opened in it. Nothing here is a position or holds funds.
+db.exec(`CREATE TABLE IF NOT EXISTS lp_pools (
+  id TEXT PRIMARY KEY, chain TEXT NOT NULL, address TEXT NOT NULL, token0 TEXT NOT NULL, token1 TEXT NOT NULL,
+  sym0 TEXT NOT NULL, sym1 TEXT NOT NULL, dec0 INTEGER NOT NULL, dec1 INTEGER NOT NULL, fee INTEGER NOT NULL, tick_spacing INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+try { db.exec("ALTER TABLE lp_pools ADD COLUMN version TEXT NOT NULL DEFAULT 'v3'"); } catch {}
+try { db.exec("ALTER TABLE lp_pools ADD COLUMN hooks TEXT"); } catch {}          // a V4 pool's hook contract, NULL when it has none
+export function listLpPools() { return db.prepare("SELECT * FROM lp_pools ORDER BY created_at ASC").all(); }
+export function insertLpPool(r) {
+  db.prepare(`INSERT OR REPLACE INTO lp_pools (id, chain, address, token0, token1, sym0, sym1, dec0, dec1, fee, tick_spacing, version, hooks)
+              VALUES (@id, @chain, @address, @token0, @token1, @sym0, @sym1, @dec0, @dec1, @fee, @tick_spacing, @version, @hooks)`).run({ version: "v3", hooks: null, ...r });
+}
+export function deleteLpPool(id) { return db.prepare("DELETE FROM lp_pools WHERE id = ?").run(id).changes; }
+
 // ── Strategy reviews (see review.mjs) ────────────────────────────────────────
 // One row per review. `snapshot` is the rules and settings the review looked at,
 // so the next review can tell what changed since and whether it helped.

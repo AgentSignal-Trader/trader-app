@@ -18,7 +18,7 @@
  * Injective and TX derive their accounts differently and are not covered.
  */
 import { DirectSecp256k1Wallet } from "@cosmjs/proto-signing";
-import { Bip39, EnglishMnemonic, Slip10, Slip10Curve } from "@cosmjs/crypto";
+import { Bip39, EnglishMnemonic, Slip10, Slip10Curve, Secp256k1, sha256 } from "@cosmjs/crypto";
 import { makeCosmoshubPath } from "@cosmjs/amino";
 import { getSecret, setSecret, secretStoreKind, cosmosSecret } from "../secrets.mjs";
 import { insertCosmosKeyWallet, getCosmosKeyRow } from "../db.mjs";
@@ -109,5 +109,11 @@ export async function cosmosSigner(walletId, chainKey) {
   if ((await cosmosAddressOfKey(bytes)) !== row.address) throw new Error("The key in the Keychain does not match this wallet's address. Nothing was signed.");
   const wallet = await DirectSecp256k1Wallet.fromKey(bytes, chain.prefix);
   const [account] = await wallet.getAccounts();
-  return { wallet, address: account.address, pubkey: account.pubkey, chain, name: row.name };
+  // The key is read again from the Keychain for each signature and not kept in this object
+  const sign = async docBytes => {
+    const k = getSecret(cosmosSecret(walletId));
+    if (k !== hex) throw new Error("The key in the Keychain changed while this was being prepared. Nothing was signed.");
+    return (await Secp256k1.createSignature(sha256(docBytes), Uint8Array.from(Buffer.from(k, "hex")))).toFixedLength().slice(0, 64);
+  };
+  return { address: account.address, pubkey: account.pubkey, chain, name: row.name, sign, signs_with: "key" };
 }

@@ -27,7 +27,7 @@ export async function handleLp(path, body = {}, deps = {}) {
     if (body.confirm !== CONFIRM) throw new Error(`Confirm with "${CONFIRM}".`);
     return { result: await run(action, ref, options, deps) };
   }
-  if (path === "/api/lp/start") return { job: await start(action, ref, options, String(body.password ?? ""), deps) };
+  if (path === "/api/lp/start") return { job: await start(action, ref, options, String(body.password ?? ""), { ...deps, rememberPassword: body.remember === true }) };
   const e = new Error("Not found"); e.status = 404; throw e;
 }
 

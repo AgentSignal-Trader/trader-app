@@ -71,6 +71,10 @@ function lpPageClient() {
         + [0, 1].map(i => '<button type="button" class="lp-opt' + (o.amount !== "max" && o.token === i ? " on" : "") + '" data-set="token" data-value="' + i + '">' + esc(sym[i]) + "</button>").join("")
         + '<button type="button" class="lp-opt' + (o.amount === "max" ? " on" : "") + '" data-max>All the wallet holds</button></div>'
         + '<p class="lp-sub" style="margin:-0.4rem 0 0.7rem">Enter one token; the other is worked out from the range.</p>' + limit(o); } },
+    collect: { tab: "Collect fees", defaults: { toUsd: 0, slippagePct: 1 },
+      controls: (o, pos, ref) => { const usd = ref.chain === "robinhood" ? "USDG" : "USDC";
+        return '<div class="lp-row"><span>The fees</span><button type="button" class="lp-opt' + (o.toUsd ? "" : " on") + '" data-set="toUsd" data-value="0">Keep as they are</button>'
+          + '<button type="button" class="lp-opt' + (o.toUsd ? " on" : "") + '" data-set="toUsd" data-value="1">Swap all fees to ' + usd + "</button></div>" + (o.toUsd ? limit(o) : ""); } },
     compound: { tab: "Put fees back in", defaults: { slippagePct: 1 }, controls: o => limit(o) },
     rerange: { tab: "Move range", defaults: { widthPct: 10, slippagePct: 1 },
       controls: o => '<div class="lp-row"><span>New range</span>' + pick("widthPct", [2, 5, 10, 20, 50], o.widthPct, "%") + '<span class="lp-sub">either side of the price now</span></div>' + limit(o) },
@@ -140,9 +144,9 @@ function lpPageClient() {
   };
   setTimeout(() => window.lpLoadPools(), 0);
 
-  window.lpManage = function (ref, startWith) {
+  window.lpManage = function (ref, startWith, preset) {
     const forPool = !!ref.pool, ACTS = forPool ? { open: OPEN } : ACTIONS;
-    let action = ACTS[startWith] ? startWith : Object.keys(ACTS)[0], opts = Object.assign({}, ACTS[action].defaults), seq = 0, pos = null, changed = false;
+    let action = ACTS[startWith] ? startWith : Object.keys(ACTS)[0], opts = Object.assign({}, ACTS[action].defaults, preset || {}), seq = 0, pos = null, changed = false;
     const target = forPool ? { chain: ref.chain, pool: ref.pool, wallet: ref.wallet } : { chain: ref.chain, version: ref.version, tokenId: ref.tokenId };
     const body = (a, o, extra) => Object.assign({ action: a, options: o }, forPool ? { chain: ref.chain, pool: ref.pool, wallet: ref.wallet } : target, extra || {});
     // What the owner chose, as the server takes it. (A follow-up step's options come from the server and go back untouched.)
@@ -212,13 +216,15 @@ function lpPageClient() {
         intro: (done.length ? "<p>Done so far:</p>" + stagesHtml(done) : header(v.position)) + "<p>" + esc(v.summary) + ".</p>" + previewHtml(v),
         expect: "It should show a <strong>contract call on " + esc(v.position.chain_name) + " to " + short(v.first.to) + "</strong>, sending <strong>" + esc(v.first.value_eth) + " ETH</strong>. If it shows another address or another amount, do not approve.",
         share: v.signer.share,
-        start: password => post("/api/lp/start", body(a, o, { password })),
+        keepOpen: v.transactions > 1 || !!v.more,
+        doneLabel: () => (next ? "Next step" : "Done"),
+        start: (password, remember) => post("/api/lp/start", body(a, o, { password, remember: !!remember })),
         result: j => {
           const r = j.result;
           next = r.next || null;
           if (r.stage) { done = done.concat([r.stage]); changed = true; }
           if (r.done) return '<h3 class="vd-good">Done</h3>' + stagesHtml(done) + "<p>It is in the trade history.</p>";
-          if (next) return '<h3 class="vd-good">Step ' + done.length + " is on chain</h3>" + stagesHtml(done) + "<p>There is more to do. Close this and the next step is shown.</p>";
+          if (next) return '<h3 class="vd-good">Step ' + done.length + " is on chain</h3>" + stagesHtml(done) + "<p><strong>Not finished yet.</strong> There is more to sign: press Next step.</p>";
           return '<h3 class="vd-warn">' + (r.failed ? "It failed on chain" : "Signed, not yet seen on chain") + "</h3>" + (done.length ? "<p>Done so far:</p>" + stagesHtml(done) : "") + "<p>" + esc(r.note) + "</p>";
         },
         onDone: async () => {

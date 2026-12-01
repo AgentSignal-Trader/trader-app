@@ -2982,9 +2982,9 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
                 ${b.roles.map(r => `<option value="${r}" ${r === b.role ? "selected" : ""}>${ROLE_BADGE[r][0]}</option>`).join("")}
               </select>`;
             })()}
-            <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer" title="${bookById.get(w.id)?.role === "automated" ? "" : "Set this wallet to Automated before choosing it for trading"}">
+            <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer" title="${bookById.get(w.id)?.role === "automated" ? "Signs this app's Hyperliquid trades and pays for signals (USDC on Base). Other exchanges use their own API keys." : "Set this wallet to Automated before choosing it for Hyperliquid"}">
               <input type="radio" name="tradingWallet" value="${w.id}" ${isTrading ? "checked" : ""} onchange="setTradingWallet('${w.id}')" style="accent-color:#A8F1F7" />
-              Trading
+              Hyperliquid
             </label>
             <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
               <input type="checkbox" ${w.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${w.id}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />
@@ -3061,9 +3061,9 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         <div style="font-size:0.72rem;font-family:monospace;color:rgba(255,255,255,0.35);margin-top:0.15rem">${vstatus.address.slice(0,6)}…${vstatus.address.slice(-4)} · ${vstatus.localPartyId}</div>
       </div>
       <div style="display:flex;align-items:center;gap:1rem;font-size:0.75rem;color:rgba(255,255,255,0.45)">
-        <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
+        <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer" title="Signs this app's Hyperliquid trades and pays for signals (USDC on Base). Other exchanges use their own API keys.">
           <input type="radio" name="tradingWallet" value="vultisig" ${vaultActive ? "checked" : ""} onchange="setTradingWallet('vultisig')" style="accent-color:#A8F1F7" />
-          Trading
+          Hyperliquid
         </label>
         <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
           <input type="checkbox" ${val("VAULT_SHOW_ON_PORTFOLIO") === "true" ? "checked" : ""} onchange="setVaultFlag('portfolio',this.checked)" style="accent-color:#A8F1F7" />
@@ -3152,7 +3152,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       <p style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-bottom:1.25rem">Used for Hyperliquid, Uniswap, and x402 signal payments.</p>
       ${keysCard}
       <p class="section-label" style="margin-bottom:0.75rem">Wallets</p>
-      <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#fbbf24">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be the trading wallet.</p>
+      <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#fbbf24">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be chosen for <strong>Hyperliquid</strong>: the one wallet that signs this app's Hyperliquid trades and pays for signals.</p>
       ${vaultWalletRow}
       ${walletRows}
       ${vaultsSection.html}
@@ -4987,22 +4987,21 @@ function yCanCollect(pos) {
   const w = _walletNames && pos.walletAddress && _walletNames[String(pos.walletAddress).toLowerCase()];
   return !w || w.canKey;
 }
-// Offered only when the position pays out WETH. Off unless ticked; the choice is remembered on this computer.
+// "Swap all fees to USDC": off unless ticked; the choice is remembered on this computer. Ticked, the Collect button
+// opens the Manage dialog's Collect tab with the swap chosen (lp/actions.mjs: collect, then tousd), which shows every step first.
 const Y_WETH = '0x4200000000000000000000000000000000000006';
 function ySwapChoice(pos) {
-  const hasWeth = [pos.token0, pos.token1].some(t => String(t.address).toLowerCase() === Y_WETH);
-  if (!hasWeth) return '';
   let on = false;
   try { on = localStorage.getItem('collectSwapWeth') === '1'; } catch {}
-  return '<label onclick="event.stopPropagation()" title="After collecting, swap the WETH received to USDC in a second transaction" style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.7rem;color:rgba(255,255,255,0.55);cursor:pointer;margin-right:0.5rem;white-space:nowrap">' +
-    '<input type="checkbox" id="uswap-' + pos.tokenId + '"' + (on ? ' checked' : '') + ' onchange="try{localStorage.setItem(&quot;collectSwapWeth&quot;, this.checked ? &quot;1&quot; : &quot;0&quot;)}catch(e){}" style="accent-color:#A8F1F7">Swap WETH to USDC</label>';
+  return '<label onclick="event.stopPropagation()" title="After collecting, swap each fee token that has a Uniswap V3 route to USDC. Opens a preview first." style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.7rem;color:rgba(255,255,255,0.55);cursor:pointer;margin-right:0.5rem;white-space:nowrap">' +
+    '<input type="checkbox" id="uswap-' + pos.tokenId + '"' + (on ? ' checked' : '') + ' onchange="try{localStorage.setItem(&quot;collectSwapWeth&quot;, this.checked ? &quot;1&quot; : &quot;0&quot;)}catch(e){}" style="accent-color:#A8F1F7">Swap all fees to USDC</label>';
 }
 function yWhyNoCollect(pos) {
   const w = _walletNames && pos.walletAddress && _walletNames[String(pos.walletAddress).toLowerCase()];
   if (!w || w.canKey || !pos.hasFees) return '';
   // A vault share added in Settings (it has an id of its own) can collect a V3 position with its other device
   if (w.isShare && pos.version === 'v3') {
-    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="yVaultCollect(event,this.dataset.tid)">Collect fees</button></div>';
+    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)">Collect fees</button></div>';
   }
   const why = w.isShare ? 'Collecting a V4 position with a vault is not built yet.' : w.signsWith === 'password' ? 'This is the older vault from Settings; collecting with it is not built.' : 'This wallet is watched: the app holds no key for it.';
   return '<div style="font-size:0.7rem;color:rgba(255,255,255,0.4);margin:0.2rem 0 0.4rem">' + why + '</div>';
@@ -5061,8 +5060,8 @@ function renderExpandedRow(pos) {
     '<div class="uni-detail-section">' +
     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.5rem">' +
     '<div class="dlabel">Uncollected Fees</div>' +
-    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? ySwapChoice(pos) + '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="doCollect(event,this.dataset.tid)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
-    (pos.hasFees && pos.version === 'v4' ? '<a href="https://app.uniswap.org/positions/v4/base/' + pos.tokenId + '" target="_blank" rel="noopener noreferrer" class="uni-collect-btn" style="text-decoration:none;display:inline-block">Collect fees ↗</a>' : '') +
+    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="'''+open_+'''" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v4' ? '<button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v4&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
     '</div>' + yWhyNoCollect(pos) +
     '<div class="uni-detail-row"><span>' + pos.token0.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees0).toFixed(4) + (pos.fees0Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees0Usd) + ')</span>' : '') + '</span></div>' +
     '<div class="uni-detail-row"><span>' + pos.token1.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees1).toFixed(4) + (pos.fees1Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees1Usd) + ')</span>' : '') + '</span></div>' +
@@ -5176,6 +5175,8 @@ async function doCollect(e, tokenId) {
   e.stopPropagation();
   const btn = document.getElementById('ucollect-' + tokenId);
   if (!btn) return;
+  // With "Swap all fees to USDC" ticked, the dialog does it: it previews the collection and each swap.
+  if ((document.getElementById('uswap-' + tokenId) || {}).checked) { lpManage({ chain: 'base', version: 'v3', tokenId: tokenId }, 'collect', { toUsd: 1 }); return; }
   btn.disabled = true;
   btn.textContent = 'Collecting…';
   try {
@@ -5183,7 +5184,7 @@ async function doCollect(e, tokenId) {
     const body = {
       tokenId,
       walletAddress: pos?.walletAddress || _uniAddress || undefined,
-      swap: !!(document.getElementById('uswap-' + tokenId) || {}).checked,
+      swap: false,
       token0: pos ? { address: pos.token0.address, symbol: pos.token0.symbol, decimals: pos.token0.decimals } : null,
       token1: pos ? { address: pos.token1.address, symbol: pos.token1.symbol, decimals: pos.token1.decimals } : null,
     };
@@ -6129,6 +6130,7 @@ const server = createServer(async (req, res) => {
         if (url === "/api/vaults/remove") return json({ ok: true, ...v.removeShare(String(body.id)) });
         if (url === "/api/vaults/test") return json({ ok: true, job: v.startPairingTest({ id: String(body.id), password: String(body.password ?? "") }) });
         if (url === "/api/vaults/cancel") return json({ ok: true, job: v.cancelJob(String(body.id)) });
+        if (url === "/api/vaults/forget") return json({ ok: true, ...v.forgetPassword(String(body.id)) });
         if (url === "/api/vaults/collect-preview" || url === "/api/vaults/collect") {
           // Collect a Uniswap position's fees with a vault and its other device (vault-actions.mjs)
           const a = await import("./vault-actions.mjs");

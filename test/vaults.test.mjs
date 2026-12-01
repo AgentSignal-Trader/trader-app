@@ -9,7 +9,7 @@ import "./helpers.mjs";
 const db = await import("../db.mjs");
 const { walletBook, setRole, chooseTradingWallet, removeWatched } = await import("../wallet-book.mjs");
 const {
-  previewShare, addShare, listShares, shareInfo, removeShare, startSigning, startPairingTest, getJob, cancelJob, VAULTS_DIR, _clearJobs,
+  previewShare, addShare, listShares, shareInfo, removeShare, startSigning, startPairingTest, getJob, cancelJob, VAULTS_DIR, _clearJobs, passwordRemembered, forgetPassword,
 } = await import("../vaults.mjs");
 const { migrationStatus } = await import("../key-migration.mjs");
 
@@ -202,4 +202,34 @@ test("a Secure Vault's pairing test signs a transaction the other device can sho
   // A failure inside it is reported like any other
   const failing = async () => { throw new Error("Relay signing failed: Timeout waiting for devices. Got 1/2 devices."); };
   assert.match((await until(startPairingTest({ id }, { signTest: failing }).id, j => j.status === "failed")).error, /Timeout waiting for devices/);
+});
+
+test("a password is remembered only when asked, only once it has signed, only for the time given, and only in memory", async () => {
+  fresh();
+  const v = fakeVault({ encrypted: true });
+  const { id } = await addShare({ content: v.content, password: "right" }, { inspect: v.inspect });
+  const seen = [];
+  const run = async ctx => { seen.push(ctx.password); if (ctx.password !== "right") throw new Error("wrong password"); return { ok: true }; };
+
+  // Not asked to remember: nothing is kept
+  await until(startSigning({ id, password: "right", purpose: "t", run }).id, j => j.status === "done");
+  assert.equal(passwordRemembered(id), 0);
+  assert.throws(() => startSigning({ id, purpose: "t", run }), e => e.code === "password_required");
+
+  // A password that did not sign is not kept
+  await until(startSigning({ id, password: "wrong", purpose: "t", run, remember: true }).id, j => j.status === "failed");
+  assert.equal(passwordRemembered(id), 0);
+
+  // Asked, and it signed: the next step needs none
+  await until(startSigning({ id, password: "right", purpose: "t", run, remember: true }, { rememberMs: 60_000 }).id, j => j.status === "done");
+  assert.ok(passwordRemembered(id) > 50 && passwordRemembered(id) <= 60);
+  await until(startSigning({ id, purpose: "t", run }).id, j => j.status === "done");
+  assert.equal(seen.at(-1), "right");
+  assert.equal(passwordRemembered(id, Date.now() + 61_000), 0);                       // time up
+  assert.equal(JSON.stringify(getJob(startSigning({ id, password: "right", purpose: "t", run, remember: true }).id)).includes("right"), false);   // never in what the page is sent
+
+  // Forget
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(forgetPassword(id), { forgotten: true });
+  assert.throws(() => startSigning({ id, purpose: "t", run }), e => e.code === "password_required");
 });

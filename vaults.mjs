@@ -14,6 +14,10 @@
  *
  * Nothing here stores a password. A share file that is encrypted stays
  * encrypted on disk, and its password is asked for when it is needed.
+ * When the owner ticks "remember for 10 minutes", a password that has just
+ * worked is held in this process's memory for that long (`remembered`), so the
+ * steps of one action do not each ask for it. It is never written anywhere and
+ * is gone when the app quits, the time is up, or the owner clicks Forget.
  *
  * The share to import is the one from the device that will NOT be scanning:
  * two parties with the same share cannot sign together (the same reason a
@@ -147,6 +151,14 @@ export function removeShare(id) {
 const JOB_TIMEOUT_MS = 5 * 60_000;
 const jobs = new Map();
 
+// Passwords the owner asked to be remembered: id → { password, until }. Memory only.
+export const REMEMBER_MS = 10 * 60_000;
+const remembered = new Map();
+const recall = (id, now = Date.now()) => { const r = remembered.get(id); if (r && r.until > now) return r.password; remembered.delete(id); return ""; };
+/** Seconds a vault's password is still remembered for; 0 when it is not. Never the password. */
+export function passwordRemembered(id, now = Date.now()) { return recall(id, now) ? Math.ceil((remembered.get(id).until - now) / 1000) : 0; }
+export function forgetPassword(id) { const had = remembered.delete(id); return { forgotten: had }; }
+
 const publicJob = j => ({
   id: j.id, vault_id: j.vault_id, status: j.status, purpose: j.purpose,
   qr_svg: j.status === "waiting" || j.status === "joined" ? j.qr_svg : null,      // useless once signing is over
@@ -174,7 +186,9 @@ export function cancelJob(id) {
  *   starting → waiting (QR shown) → joined → done | failed | cancelled
  * `loadAccount` and `qrSvg` are replaceable for tests.
  */
-export function startSigning({ id, password, digest = null, purpose, message = null, run = null }, deps = {}) {
+export function startSigning({ id, password, digest = null, purpose, message = null, run = null, remember = false }, deps = {}) {
+  const typed = !!password;
+  password = password || recall(id);
   const info = shareInfo(id);
   const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
   if (!info || !row) throw new Error("No vault share with that id.");
@@ -211,7 +225,7 @@ export function startSigning({ id, password, digest = null, purpose, message = n
       let result;
       if (run) {
         // The caller signs something of its own (a transaction). It gets the share and the callbacks.
-        result = await run({ vultPath: shareFile(id), password: password || undefined, address: row.address, ...callbacks });
+        result = await run({ vultPath: shareFile(id), password: password || undefined, address: row.address, kind: info.kind, ...callbacks });
       } else {
         const account = await loadAccount({ vultPath: shareFile(id), password: password || undefined });
         if (account.address && account.address.toLowerCase() !== row.address) throw new Error(`The share on disk belongs to ${short(account.address)}, not to this entry (${short(row.address)}).`);
@@ -220,6 +234,8 @@ export function startSigning({ id, password, digest = null, purpose, message = n
       }
       // Once both have signed (a stage is set), the outcome is reported even if the owner closed the dialog.
       if ((job.status === "cancelled" || job.status === "failed") && !job.stage) return;
+      // It signed, so the password was right. Ten minutes from when it was typed, not from each use.
+      if (remember && typed) remembered.set(id, { password, until: Date.now() + (deps.rememberMs ?? REMEMBER_MS) });
       job.result = result;
       job.status = "done";
     } catch (e) {
@@ -279,4 +295,4 @@ export function startPairingTest({ id, password }, deps = {}) {
 }
 
 /** Tests only. */
-export function _clearJobs() { jobs.clear(); }
+export function _clearJobs() { jobs.clear(); remembered.clear(); }

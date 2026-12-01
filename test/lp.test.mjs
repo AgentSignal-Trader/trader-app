@@ -456,3 +456,82 @@ test("range alerts: raised when a position leaves its range or comes back, and o
   assert.equal(rangeAlertsOn({}), true);
   assert.equal(rangeAlertsOn({ LP_RANGE_ALERTS: "off" }), false);
 });
+
+// ── Collect fees, and "Swap all fees to USDC" (lp/tousd.mjs) ─────────────────
+const tousd = await import("../lp/tousd.mjs");
+const USDC = tousd.usdToken("base");
+/** A pool at a round price: `perSell` of `buy` (in whole tokens) for one whole `sell`. */
+function hop(sell, buy, perSell, fee, pool) {
+  const zeroForOne = BigInt(sell.address) < BigInt(buy.address);
+  // price of token1 in token0's smallest units: raw1 per raw0
+  const raw = zeroForOne ? perSell * 10 ** (buy.decimals - sell.decimals) : 1 / (perSell * 10 ** (buy.decimals - sell.decimals));
+  const sqrtPriceX96 = BigInt(Math.round(Math.sqrt(raw) * 2 ** 48)) << 48n;
+  return { pool: getAddress("0x" + pool.repeat(20)), fee, sqrtPriceX96, sell: sell.address, buy: buy.address, zeroForOne, depth: 10n ** 12n };
+}
+const WETH_USDC = hop(WETH, USDC, 2000, 500, "b1"), VVV_WETH = hop(VVV, WETH, 0.01, 10000, "b2");
+const routes = { WETH: { hops: [WETH_USDC], usd: USDC, native: false }, VVV: { hops: [VVV_WETH, WETH_USDC], usd: USDC, native: false } };
+
+test("a route's sums: what it pays after each pool's fee, the path the router is given, and a price far from the market's refused", () => {
+  const one = 10n ** 18n;
+  const weth = Number(tousd.routeOut(routes.WETH, one)) / 1e6, vvv = Number(tousd.routeOut(routes.VVV, one)) / 1e6;
+  assert.ok(Math.abs(weth - 2000 * 0.9995) < 0.01, String(weth));
+  assert.ok(Math.abs(vvv - 20 * 0.99 * 0.9995) < 0.01, String(vvv));
+  assert.equal(tousd.routeWords(routes.VVV, VVV), "VVV → WETH → USDC (1% and 0.05% pools)");
+
+  const single = tousd.toUsdTx("base", WETH, routes.WETH, { amountIn: one, amountOutMinimum: 5n, owner: OWNER });
+  assert.deepEqual([single.functionName, single.to, single.value], ["exactInputSingle", LP_CHAINS.base.v3.router, 0n]);
+  assert.deepEqual([single.args[0].tokenIn, single.args[0].tokenOut, single.args[0].fee, single.args[0].recipient, single.args[0].amountOutMinimum], [WETH.address, USDC.address, 500, OWNER, 5n]);
+  assert.deepEqual([single.watch.address, single.watch.args], [WETH_USDC.pool, { recipient: OWNER }]);          // the pool that pays the owner
+  const two = tousd.toUsdTx("base", VVV, routes.VVV, { amountIn: one, amountOutMinimum: 5n, owner: OWNER });
+  assert.equal(two.functionName, "exactInput");
+  assert.equal(two.args[0].path.toLowerCase(), ("0x" + VVV.address.slice(2) + "002710" + WETH.address.slice(2) + "0001f4" + USDC.address.slice(2)).toLowerCase());
+  // ETH itself: sent with the call, no allowance
+  assert.equal(tousd.toUsdTx("base", { symbol: "ETH", decimals: 18, native: true }, { ...routes.WETH, native: true }, { amountIn: one, amountOutMinimum: 5n, owner: OWNER }).value, one);
+
+  assert.equal(tousd.offMarket(routes.WETH, WETH, one, 2000), null);
+  assert.equal(tousd.offMarket(routes.WETH, WETH, one, 0), null);                                             // no market price: nothing to compare with
+  assert.match(tousd.offMarket(routes.WETH, WETH, one, 2200), /pays 9\.\d% less than the market price for WETH/);
+  assert.match(tousd.offMarket(routes.WETH, WETH, one, 100), /far above the market price/);
+});
+
+test("collect fees: one transaction, liquidity untouched; with the swap chosen, each fee token goes to USDC in its own steps", async () => {
+  const p = position(), base = world();
+  const plain = await preview("collect", REF, {}, base);
+  assert.deepEqual([plain.steps, plain.more, plain.note], [["Collect the fees of WETH/VVV position #1234567 on Base"], false, "The fees go to the wallet as they are. Nothing is swapped."]);
+  await assert.rejects(() => preview("collect", REF, {}, { ...base, readPosition: async () => position({ fees0: 0n, fees1: 0n }) }), /no fees to collect/);
+
+  const sent = [], allowed = [];
+  const w = { ...base, findRoute: async (_c, token) => routes[token.symbol] ?? { none: "no pool" },
+    readBalances: async () => ({ balance0: 10n ** 18n, balance1: 10n ** 18n }), allowance: async () => 0n,
+    sendWithKey: async (_c, tx) => { sent.push(tx); if (tx.functionName === "approve") allowed.push(tx.args); return { hash: "0x" + "cd".repeat(32), receipt: { status: "success", logs: [] }, confirmed: true }; },
+    netChanges: async (_c, _r, _o, tokens) => (tokens[1].symbol === "USDC" ? [-1n, 1_234_567n] : [p.fees0, p.fees1]) };
+  const v = await preview("collect", REF, { toUsd: 1 }, w);
+  assert.equal(line(v, "Then swapped to USDC"), "WETH: about 0.9995 USDC");                                      // 0.0005 WETH at $2000, less the pool's 0.05%
+  assert.equal(line(v, "Stays as it is"), "VVV: too little to be worth a swap");                                 // 0.002 VVV at $20 is four cents
+  assert.equal(v.more, true);
+
+  const r = await runAction("collect", REF, { toUsd: 1 }, w);
+  assert.equal(r.done, true);
+  assert.deepEqual(sent.map(s => s.functionName), ["collect", "approve", "exactInputSingle"]);                    // VVV: under five cents, left alone
+  assert.deepEqual(allowed, [[LP_CHAINS.base.v3.router, p.fees0]]);                                               // exactly what is swapped, to Uniswap's router
+  const swap = sent[2].args[0];
+  assert.equal(swap.amountIn, p.fees0);
+  assert.equal(swap.amountOutMinimum, math.lessBps(tousd.routeOut(routes.WETH, p.fees0), 100));                   // the pool's price less the 1% limit
+  assert.deepEqual(r.stages.map(s => s.title), ["Fees collected", "Allow Uniswap to move WETH on Base", "Swapped to USDC"]);
+  assert.match(r.stages.at(-1).detail, /for 1\.2346 USDC$/);                                                      // what arrived, not the quote
+  assert.deepEqual(db.getTradeHistory("uniswap", 2).map(t => t.action).sort(), ["COLLECT FEES", "SWAP"]);
+
+  // Both worth swapping: two swaps, the second through WETH in one transaction
+  sent.length = 0;
+  const big = position({ fees1: 5n * 10n ** 18n });
+  const r2 = await runAction("collect", REF, { toUsd: 1 }, { ...w, readPosition: async () => big, netChanges: async (_c, _r, _o, tokens) => (tokens[1].symbol === "USDC" ? [-1n, 1n] : [big.fees0, big.fees1]) });
+  assert.deepEqual(sent.map(s => s.functionName), ["collect", "approve", "exactInputSingle", "approve", "exactInput"]);
+  assert.equal(r2.done, true);
+
+  // A pool that pays far under the market price is not used; nothing to swap means the fees are just collected
+  const thin = await preview("collect", REF, { toUsd: 1 }, { ...w, usdPrices: async () => ({ [WETH.address.toLowerCase()]: 3000, [VVV.address.toLowerCase()]: 20 }) });
+  assert.match(line(thin, "Stays as it is"), /WETH: the pool pays 33\.\d% less than the market price/);
+  assert.equal(thin.more, false);
+  const none = await preview("collect", REF, { toUsd: 1 }, { ...w, findRoute: async () => ({ none: "there is no Uniswap V3 pool on Base deep enough" }) });
+  assert.match(none.note, /Nothing here can be swapped to USDC/);
+});

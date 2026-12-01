@@ -49,31 +49,43 @@ function vaultDialogClient() {
    *   title        heading of the first screen
    *   intro        HTML: what is about to happen
    *   expect       HTML: what the other device should show before approving
-   *   share        { name, mine, other, encrypted, kind }
-   *   start        (password) => Promise<{ ok, job, error }>
+   *   share        { name, mine, other, encrypted, kind, id, remembered }   remembered: seconds the app still holds the password for
+   *   start        (password, remember) => Promise<{ ok, job, error }>
    *   result       (job) => HTML for the finished screen
    *   onDone       () => void, after a finished job's screen is closed
+ *   doneLabel    (job) => text of the finished screen's button (default "Done")
+ *   keepOpen     true when another step follows this one: the "Signed" screen then asks to stay
    */
   window.vaultSign = function (o) {
     const share = o.share || {};
     const secure = share.kind !== "fast_vault";
     const other = share.other || "the vault's other device", mine = share.mine || "";
-    const needsPw = !!share.encrypted || !secure;
+    const wantsPw = !!share.encrypted || !secure;
+    const held = wantsPw && share.remembered > 0;            // typed a few minutes ago and kept in the app's memory
+    const needsPw = wantsPw && !held;
+    const mins = Math.max(1, Math.round((share.remembered || 0) / 60));
+    const keep = () => { try { return localStorage.getItem("vdRemember") === "1"; } catch (e) { return false; } };
     const finished = s => s === "done" || s === "failed" || s === "cancelled";
 
     const box = draw("<h3>" + esc(o.title) + "</h3>" + o.intro
       + (secure ? "<p>You approve on <strong>" + esc(other) + "</strong>. That device shows the transaction, co-signs it and <strong>sends it</strong>; the vault pays the network fee.</p>" : "")
-      + (needsPw ? "<label>" + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vdPw" autocomplete="off"></label>' : "")
+      + (needsPw ? "<label>" + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vdPw" autocomplete="off"></label>'
+          + '<label style="display:flex;align-items:center;gap:0.4rem;cursor:pointer"><input type="checkbox" id="vdKeep"' + (keep() ? " checked" : "") + "> Remember it for 10 minutes. Kept in this app's memory only, never saved.</label>" : "")
+      + (held ? '<p style="font-size:0.76rem;color:rgba(255,255,255,0.55)">Password remembered for about ' + mins + " more minute" + (mins === 1 ? "" : "s") + '. <a href="#" id="vdForget" style="color:#A8F1F7">Forget it now</a></p>' : "")
       + '<div class="vd-actions">' + closeBtn() + '<button type="button" class="vd-btn solid" id="vdGo">Continue</button></div>');
     const go = box.querySelector("#vdGo");
     const begin = async () => {
       go.disabled = true; go.textContent = "Preparing…";
       const pwEl = box.querySelector("#vdPw");
-      const r = await o.start(pwEl ? pwEl.value : "");
+      const keepEl = box.querySelector("#vdKeep");
+      if (keepEl) { try { localStorage.setItem("vdRemember", keepEl.checked ? "1" : "0"); } catch (e) {} }
+      const r = await o.start(pwEl ? pwEl.value : "", !!(keepEl && keepEl.checked));
       if (!r.ok) { go.disabled = false; go.textContent = "Continue"; draw("<h3>Could not start</h3><p class=\"vd-bad\">" + esc(r.error || "Unknown error") + "</p><p>Nothing was signed.</p><div class=\"vd-actions\">" + closeBtn("Close") + "</div>"); return; }
       follow(r.job);
     };
     go.addEventListener("click", begin);
+    const forget = box.querySelector("#vdForget");
+    if (forget) forget.addEventListener("click", async e => { e.preventDefault(); await post("/api/vaults/forget", { id: share.id }); share.remembered = 0; window.vaultSign(o); });
     const pw = box.querySelector("#vdPw");
     if (pw) { pw.focus(); pw.addEventListener("keydown", e => { if (e.key === "Enter") begin(); }); }
 
@@ -83,7 +95,8 @@ function vaultDialogClient() {
       const show = j => {
         if (j.status === "done") {
           onClose = () => { if (o.onDone) o.onDone(); };
-          draw(o.result(j) + '<div class="vd-actions">' + closeBtn("Done") + "</div>");
+          const html = o.result(j);                                // first: it decides what the button says
+          draw(html + '<div class="vd-actions">' + closeBtn(o.doneLabel ? o.doneLabel(j) : "Done").replace('class="vd-btn"', 'class="vd-btn solid"') + "</div>");
           return;
         }
         if (j.status === "failed" || j.status === "cancelled") {
@@ -94,7 +107,7 @@ function vaultDialogClient() {
           return;
         }
         if (j.stage) {                                            // signed; waiting for it to land
-          if (!signedShown) { signedShown = true; draw('<h3 class="vd-good">Signed</h3><p class="vd-status" id="vdStatus"></p><p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">You can close this; the transaction is on its way either way.</p><div class="vd-actions">' + closeBtn("Close") + "</div>"); onClose = () => { stopped = true; }; }
+          if (!signedShown) { signedShown = true; draw('<h3 class="vd-good">Signed</h3><p class="vd-status" id="vdStatus"></p>' + (o.keepOpen ? '<p class="vd-warn">Keep this open. More steps follow, and the next one is shown here once this one is on chain.</p><div class="vd-actions">' + closeBtn("Stop here") : '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">You can close this; the transaction is on its way either way.</p><div class="vd-actions">' + closeBtn("Close")) + "</div>"); onClose = () => { stopped = true; }; }
           const st = shade && shade.querySelector("#vdStatus"); if (st) st.textContent = j.stage;
           return;
         }

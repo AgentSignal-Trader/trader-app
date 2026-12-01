@@ -37,6 +37,7 @@ import { amountsForLiquidity, liquidityForAmounts, lessBps, shareOf, priceFromSq
 import { removeTx, addTx, mintTx, collectTx, swapTx, approveTx, permit2ApproveTx, PERMIT2_ABI } from "./calls.mjs";
 import { signerFor, publicSigner, dryRun, networkFee, sendWithKey, vaultRun, netChanges } from "./send.mjs";
 import { usdPrices } from "./prices.mjs";
+import { findRoute, routeOut, routeWords, offMarket, toUsdTx, usdToken } from "./tousd.mjs";
 
 const num = n => String(+Number(n).toPrecision(5));
 const money = n => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -212,6 +213,95 @@ async function planAdd(ref, options, deps) {
   };
 }
 
+/** What of these amounts of the position's two tokens can be swapped to the chain's dollar token, and how; or why not. */
+async function usdRoutes(p, amounts, prices, deps) {
+  const out = [];
+  for (const [i, token] of [p.token0, p.token1].entries()) {
+    const amount = amounts[i];
+    if (!(amount > 0n)) continue;
+    let route;
+    const market = prices[token.address.toLowerCase()];
+    try { route = await findRoute(p.chain, token, deps, amount, r => !offMarket(r, token, amount, market)); } catch (e) { route = { none: `the pools could not be read (${String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 80)})` }; }
+    if (route.none) { out.push({ i, token, amount, why: route.none, usd: /already the dollar token/.test(route.none) }); continue; }
+    // A swap is at least one transaction; under five cents it costs more than it brings.
+    const why = toNumber(routeOut(route, amount), route.usd.decimals) < 0.05 ? "too little to be worth a swap" : offMarket(route, token, amount, market);
+    out.push(why ? { i, token, amount, why } : { i, token, amount, route });
+  }
+  return out;
+}
+
+/**
+ * Swap what is named of the position's tokens to the chain's dollar token: one token per run of this plan,
+ * then itself again for the other. Only reached as a follow-up (after collecting fees); `fixed` is what to swap.
+ */
+async function planToUsd(ref, options, deps) {
+  const lim = slippage(options);
+  const p = await (deps.readPosition ?? readPosition)(ref, deps);
+  if (!options.fixed) throw new Error("Nothing was named to swap.");
+  const bal = await (deps.readBalances ?? readBalances)(p, p.owner, deps);
+  // Never more than is there; and a native side keeps enough ETH for network fees.
+  const cap = (want, have, t) => { const room = t.native ? (have > ETH_RESERVE ? have - ETH_RESERVE : 0n) : have; return want < room ? want : room; };
+  const amounts = [cap(big(options.fixed.amount0), bal.balance0, p.token0), cap(big(options.fixed.amount1), bal.balance1, p.token1)];
+  const prices = await pricesOf(p, deps), items = await usdRoutes(p, amounts, prices, deps);
+  const item = items.find(x => x.route), stay = items.filter(x => x.why && !x.usd);
+  if (!item) throw new Error(stay.length ? `Nothing was swapped: ${stay.map(x => `${x.token.symbol}, ${x.why}`).join("; ")}. The fees are in the wallet.` : "There is nothing left to swap.");
+  const { token, amount, route } = item, usd = route.usd, router = lpChain(p.chain).v3.router;
+  const expected = routeOut(route, amount), minOut = lessBps(expected, lim.slipBps);
+  const allowance = token.native ? amount : deps.allowance ? await deps.allowance(token, router) : await (deps.client ?? lpClient(p.chain)).readContract({ address: token.address, abi: ERC20_ABI, functionName: "allowance", args: [p.owner, router] });
+  const swap = toUsdTx(p.chain, token, route, { amountIn: amount, amountOutMinimum: minOut, owner: p.owner });
+  const steps = [...(allowance < amount ? [approveTx(p.chain, token, router, amount, p.owner)] : []), swap];
+  const sells = `${num(toNumber(amount, token.decimals))} ${token.symbol}`, gets = `${num(toNumber(expected, usd.decimals))} ${usd.symbol}`;
+  const rest = items.filter(x => x.route && x !== item);
+  const keep = i => (rest.some(x => x.i === i) ? amounts[i].toString() : "0");
+  return {
+    p, lim, steps, prices, warnings: [], title: `Swap ${token.symbol} to ${usd.symbol}`, button: "Swap",
+    lines: [["Swap", `${sells} for about ${gets}`], ["Route", routeWords(route, token)], ["At least", `${num(toNumber(minOut, usd.decimals))} ${usd.symbol}, or the chain refuses the swap`],
+      ...(rest.length ? [["Next", rest.map(x => `${x.token.symbol} to ${usd.symbol}`).join(", ")]] : []), ...stay.map(x => ["Stays as it is", `${x.token.symbol}: ${x.why}`])],
+    summary: `Swap ${sells} for about ${gets} on ${p.chainName}`,
+    note: steps.length > 1 ? "An allowance first, for exactly the amount being swapped." : null,
+    resume: { fixed: { amount0: amounts[0].toString(), amount1: amounts[1].toString() }, slippagePct: lim.slippagePct },
+    settle: async (sent, signer) => {
+      const got = sent.receipt ? await (deps.netChanges ?? netChanges)(p.chain, sent.receipt, p.owner, [token, usd], deps).catch(() => [null, null]) : [null, null];
+      const sold = got[0] != null && got[0] < 0n ? -got[0] : amount, bought = got[1] != null && got[1] > 0n ? got[1] : null;
+      const detail = `Swapped ${num(toNumber(sold, token.decimals))} ${token.symbol} for ${bought != null ? num(toNumber(bought, usd.decimals)) : "at least " + num(toNumber(minOut, usd.decimals))} ${usd.symbol}`;
+      const value = toNumber(bought ?? minOut, usd.decimals);
+      await record(deps, "SWAP", p, signer, value, { hash: sent.hash, swapped: detail });
+      return { title: `Swapped to ${usd.symbol}`, detail, value_usd: value };
+    },
+    ...(rest.length ? { follow: () => ({ action: "tousd", options: { fixed: { amount0: keep(0), amount1: keep(1) }, slippagePct: lim.slippagePct } }) } : {}),
+  };
+}
+
+/** Fees to the wallet, liquidity untouched. V3: `collect`. V4: a decrease of nothing, which pays the fees out. */
+async function planCollect(ref, options, deps) {
+  const lim = slippage(options);
+  const p = await (deps.readPosition ?? readPosition)(ref, deps);
+  if (p.fees0 === 0n && p.fees1 === 0n) throw new Error("There are no fees to collect right now.");
+  const prices = await pricesOf(p, deps), fees = words(p, p.fees0, p.fees1, prices);
+  const tx = p.version === "v4"
+    ? { ...removeTx(p, { liquidity: 0n, amount0Min: 0n, amount1Min: 0n, now: deps.now?.() ?? Date.now() }), label: `Collect the fees of ${p.pair} position #${p.tokenId} on ${p.chainName}` }
+    : collectTx(p);
+  // "Swap all fees to USDC": each fee token that has a way there is swapped after the collection, one at a time.
+  const toUsd = options.toUsd === true || options.toUsd === 1, usd = usdToken(p.chain);
+  const items = toUsd ? await usdRoutes(p, [p.fees0, p.fees1], prices, deps) : [], go = items.filter(x => x.route), stay = items.filter(x => x.why && !x.usd);
+  return { p, lim, steps: [tx], prices, warnings: [], title: "Collect fees", button: "Collect fees",
+    lines: [["Fees now", fees.text], ["Liquidity", "stays in the position"],
+      ...(go.length ? [[`Then swapped to ${usd.symbol}`, go.map(x => `${x.token.symbol}: about ${num(toNumber(routeOut(x.route, x.amount), usd.decimals))} ${usd.symbol}`).join(", ")]] : []),
+      ...stay.map(x => ["Stays as it is", `${x.token.symbol}: ${x.why}`])],
+    summary: `Collect the fees of ${p.pair} position #${p.tokenId} on ${p.chainName}: about ${fees.text}${go.length ? `, then swap ${go.map(x => x.token.symbol).join(" and ")} to ${usd.symbol}` : ""}`,
+    note: !toUsd ? "The fees go to the wallet as they are. Nothing is swapped."
+      : go.length ? `After the collection, each swap is its own step${go.some(x => !x.token.native) ? ", with an allowance first for exactly the amount being swapped" : ""}. If a swap cannot go ahead, that token stays in the wallet.`
+      : `Nothing here can be swapped to ${usd.symbol}, so the fees go to the wallet as they are.`,
+    settle: async (sent, signer) => {
+      const got = await moved(p, sent, deps), known = got.every(g => g != null), w = known ? words(p, got[0], got[1], prices) : fees;
+      await record(deps, "COLLECT FEES", p, signer, w.usd, { collectHash: sent.hash, collected: w.text });
+      return { title: "Fees collected", detail: `Collected ${w.text}`, value_usd: w.usd, got: known ? got : null };
+    },
+    ...(go.length ? { follow: stage => { const got = stage.got ?? [p.fees0, p.fees1];
+      return { action: "tousd", options: { fixed: { amount0: (got[0] > 0n ? got[0] : 0n).toString(), amount1: (got[1] > 0n ? got[1] : 0n).toString() }, slippagePct: lim.slippagePct } }; } } : {}),
+  };
+}
+
 async function planCompound(ref, options, deps) {
   const lim = slippage(options);
   const p = await (deps.readPosition ?? readPosition)(ref, deps);
@@ -258,14 +348,15 @@ function ticksFor(p, options) {
   return rangeAround(p.tick, spacing, width);
 }
 
-/** The swap that would fit `h0`/`h1` to a range, or null when it is not worth one (within half a percent already). */
+/** The swap that would fit `h0`/`h1` to a range, or null when it is not worth one: what is held already puts in at least 98% of what a swap would.
+ * A swap is two more transactions (an allowance and the swap), so a sliver left in the wallet is the better trade. */
 function swapNeeded(p, tickLower, tickUpper, h0, h1) {
   const s = swapForRange(p.sqrtPriceX96, tickLower, tickUpper, h0, h1, p.fee);
   if (s.amountIn === 0n) return null;
   const after = s.zeroForOne ? [h0 - s.amountIn, h1 + s.expectedOut] : [h0 + s.expectedOut, h1 - s.amountIn];
   const withSwap = liquidityForAmounts(p.sqrtPriceX96, tickLower, tickUpper, after[0], after[1]);
   const without = liquidityForAmounts(p.sqrtPriceX96, tickLower, tickUpper, h0, h1);
-  return without * 1000n >= withSwap * 995n ? null : { ...s, after };
+  return without * 1000n >= withSwap * 980n ? null : { ...s, after };
 }
 
 /** Amounts the owner typed for a new position: a number, "max", or nothing for each token. Never more than the wallet holds. */
@@ -371,7 +462,7 @@ async function planRerange(ref, options, deps) {
   };
 }
 
-const PLANS = { remove: planRemove, add: planAdd, compound: planCompound, rerange: planRerange, open: planOpen };
+const PLANS = { remove: planRemove, add: planAdd, collect: planCollect, tousd: planToUsd, compound: planCompound, rerange: planRerange, open: planOpen };
 /** For tests and read-only checks against a chain: the plan itself, transactions included. */
 export const _plan = (action, ref, options = {}, deps = {}) => PLANS[action](ref, options, deps);
 export const ACTIONS = Object.keys(PLANS);
@@ -446,7 +537,7 @@ export async function start(action, ref, options = {}, password = "", deps = {})
   const { startSigning } = deps.vaults ?? await import("../vaults.mjs");
   const runTx = deps.run ?? vaultRun(p.chain, tx, deps);
   return startSigning({
-    id: signer.share.id, password, purpose: `lp_${action}`, message: tx.label,
+    id: signer.share.id, password, remember: !!deps.rememberPassword, purpose: `lp_${action}`, message: tx.label,
     run: async ctx => {
       const sent = await runTx(ctx);
       if (!sent.seen) return { done: false, failed: !!sent.failed, note: sent.note };

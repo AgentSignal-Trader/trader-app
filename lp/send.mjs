@@ -7,6 +7,8 @@
  *          other device shows it, co-signs and SENDS it. The app recognises it on
  *          chain by the event in `tx.watch`. If it has not appeared after a while
  *          the app hands in the same signed bytes (same nonce: never a second one).
+ *          A Fast Vault's other party is Vultisig's server, which signs and sends
+ *          nothing: there the app sends the signed transaction at once.
  *          Same rules as vault-actions.mjs, which this follows step for step.
  *
  * Nothing here decides what to sign. Callers pass a transaction from calls.mjs.
@@ -38,10 +40,10 @@ export async function signerFor(owner, chainKey, deps = {}) {
   const row = db.listWalletBookRows().find(r => r.is_vault && r.address === me);
   if (row) {
     if (!chain.vault) return { kind: null, name: row.name, reason: `${row.name} is a vault, and Vultisig cannot sign on ${chain.name}. This position can only be changed from a wallet that holds it by key.` };
-    const { shareInfo } = deps.vaults ?? await import("../vaults.mjs");
+    const { shareInfo, passwordRemembered } = deps.vaults ?? await import("../vaults.mjs");
     const info = shareInfo(row.id);
     if (!info) return { kind: null, name: row.name, reason: "The record of this vault share is missing. Remove the entry in Settings and add the share again." };
-    return { kind: "vault", name: row.name, share: { id: row.id, name: row.name, kind: info.kind, encrypted: !!info.encrypted, mine: info.localPartyId ?? "", other: (info.signers ?? []).filter(s => s !== info.localPartyId).join(", ") } };
+    return { kind: "vault", name: row.name, share: { id: row.id, name: row.name, kind: info.kind, encrypted: !!info.encrypted, mine: info.localPartyId ?? "", other: (info.signers ?? []).filter(s => s !== info.localPartyId).join(", "), remembered: passwordRemembered?.(row.id) ?? 0 } };
   }
   if (me && me === String(process.env.VAULT_ADDRESS ?? "").toLowerCase()) return { kind: null, name: "Vultisig vault", reason: "This is the older vault from Settings. Changing a position with it is not built; add the vault as a share in Settings → Wallets to sign with its other device." };
   return { kind: null, name: short(owner), reason: "This position belongs to an address the app only watches. It holds no key for it." };
@@ -98,7 +100,8 @@ async function findLog(client, watch, fromBlock) {
  *   { seen: true, hash, receipt, sent_by } | { seen: false, failed?: true, note }
  */
 export function vaultRun(chainKey, tx, deps = {}) {
-  return async ({ vultPath, password, address, signal, onQRCodeReady, onDeviceJoined, setStage }) => {
+  return async ({ vultPath, password, address, kind, signal, onQRCodeReady, onDeviceJoined, setStage }) => {
+    const fast = kind === "fast_vault";
     const chain = lpChain(chainKey), client = deps.client ?? lpClient(chainKey);
     const { Vultisig, MemoryStorage, Chain } = await import("@vultisig/sdk");
     const sdk = new Vultisig({ storage: new MemoryStorage(), onPasswordRequired: password ? async () => password : undefined });
@@ -121,25 +124,31 @@ export function vaultRun(chainKey, tx, deps = {}) {
     const { toCheckedEvmSignature } = await import("../vultisig-account.mjs");
     await toCheckedEvmSignature(signature, "0x" + String(messageHashes[0]).replace(/^0x/, ""), address);
 
-    setStage?.(`Signed by both. Waiting for the transaction to appear on ${chain.name}…`);
-    let log = null, submittedHere = false, used = false;
+    setStage?.(fast ? `Signed. Sending it to ${chain.name}…` : `Signed by both. Waiting for the transaction to appear on ${chain.name}…`);
+    let log = null, submittedHere = false, used = false, sendError = null;
+    if (fast) {
+      // Nobody else will send it. If this fails, the loop below tries the same bytes once more.
+      try { await vault.broadcastTx({ chain: vaultChain, keysignPayload: transaction, signature }); submittedHere = true; setStage?.(`Sent. Waiting for it to appear on ${chain.name}…`); }
+      catch (e) { sendError = firstLine(e); }
+    }
     const started = Date.now();
     while (!log && Date.now() - started < (deps.followMs ?? 150_000)) {
-      if (signal?.aborted) throw new Error("Stopped watching. The transaction was already signed and may still be sent by the other device.");
+      if (signal?.aborted) throw new Error(fast ? "Stopped watching. The transaction was already signed and sent; it may still appear." : "Stopped watching. The transaction was already signed and may still be sent by the other device.");
       await wait(deps.pollMs ?? 3000);
       log = await findLog(client, tx.watch, fromBlock).catch(() => null);
       if (log) break;
       // The vault's next transaction number was used and the event is not there: it was mined and did nothing.
       if (used) return { seen: false, failed: true, note: `The transaction was sent and failed on ${chain.name}. Nothing changed but the network fee. The usual cause is the price moving past the limit; start again for a fresh quote.` };
       used = (await client.getTransactionCount({ address: me }).catch(() => nonceBefore)) > nonceBefore;
-      if (!used && !submittedHere && Date.now() - started > (deps.resubmitAfterMs ?? 40_000)) {
+      if (!used && !submittedHere && Date.now() - started > (fast ? (deps.pollMs ?? 3000) * 2 : deps.resubmitAfterMs ?? 40_000)) {
         submittedHere = true;
-        try { await vault.broadcastTx({ chain: vaultChain, keysignPayload: transaction, signature }); } catch { /* already known, or the other device got there first */ }
+        try { await vault.broadcastTx({ chain: vaultChain, keysignPayload: transaction, signature }); sendError = null; } catch (e) { if (fast) sendError = firstLine(e); /* else: already known, or the other device got there first */ }
       }
     }
-    if (!log) return { seen: false, note: `Both devices signed, but the transaction has not appeared on ${chain.name} yet. Check the vault's activity in a few minutes before trying again: trying again now would be a second attempt.` };
+    if (!log && fast && sendError) return { seen: false, note: `It was signed, but ${chain.name} did not take the transaction (${sendError}). Nothing changed. Check the vault's activity before trying again.` };
+    if (!log) return { seen: false, note: `${fast ? "It was signed and sent" : "Both devices signed"}, but the transaction has not appeared on ${chain.name} yet. Check the vault's activity in a few minutes before trying again: trying again now would be a second attempt.` };
     const receipt = await client.getTransactionReceipt({ hash: log.transactionHash }).catch(() => null);
-    return { seen: true, hash: log.transactionHash, receipt, sent_by: submittedHere ? "this app or the other device" : "the other device" };
+    return { seen: true, hash: log.transactionHash, receipt, sent_by: fast ? "this app" : submittedHere ? "this app or the other device" : "the other device" };
   };
 }
 

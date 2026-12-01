@@ -406,6 +406,12 @@ app.whenReady().then(async () => {
       const r = await checkRanges();
       if (r.changed.length || r.failed.length) console.log(`[app] liquidity ranges: ${r.checked} checked, ${r.out} out of range, ${r.changed.length} changed${r.failed.length ? `, not read: ${r.failed.join("; ")}` : ""}`);
     } catch (e) { console.warn("[app] liquidity range check failed:", e.message); }
+    // Fee collections made outside this app (on Uniswap's site, or before the app): into the history, once each (lp/history.mjs).
+    try {
+      if (!net.isOnline()) return;
+      const h = await (await import("../lp/history.mjs")).importPastCollections();
+      if (h.added.length || h.failed.length) console.log(`[app] liquidity history: ${h.added.length} past collection(s) added${h.failed.length ? `, not read: ${h.failed.join("; ")}` : ""}`);
+    } catch (e) { console.warn("[app] liquidity history import failed:", e.message); }
   };
   setTimeout(lpRangeTick, 2 * 60_000);
   setInterval(lpRangeTick, 15 * 60_000);

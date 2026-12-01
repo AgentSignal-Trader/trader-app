@@ -413,6 +413,18 @@ export function insertLiquidationTrade(fill, strategyId) {
 }
 
 
+/** A trade that happened before the app saw it (lp/history.mjs): dated when it happened, written once per `fill_hash`. → true when added. */
+export function insertPastTrade({ strategy_id, action, asset, size, date, created_at, fill_hash, result }) {
+  if (!fill_hash) throw new Error("A past trade needs the transaction it came from.");
+  if (hasTradeFill(fill_hash)) return false;
+  db.prepare("INSERT INTO trades (strategy_id, date, action, asset, size, price, leverage, pnl, result_json, fill_hash, created_at) VALUES (?, ?, ?, ?, ?, 1, 1, NULL, ?, ?, ?)")
+    .run(strategy_id, date, action, asset, size ?? null, result ? JSON.stringify(result) : null, fill_hash, created_at);
+  return true;
+}
+export function hasTradeFill(fill_hash) { return !!db.prepare("SELECT id FROM trades WHERE fill_hash = ?").get(fill_hash); }
+/** Every row's result for one strategy id: for finding what is already recorded. */
+export function listTradeResults(strategy_id) { return db.prepare("SELECT id, result_json FROM trades WHERE strategy_id = ?").all(strategy_id); }
+
 export function getTradeHistory(strategy_id, limit = 30) {
   return db.prepare(`
     SELECT * FROM trades WHERE strategy_id = ?

@@ -535,3 +535,33 @@ test("collect fees: one transaction, liquidity untouched; with the swap chosen, 
   const none = await preview("collect", REF, { toUsd: 1 }, { ...w, findRoute: async () => ({ none: "there is no Uniswap V3 pool on Base deep enough" }) });
   assert.match(none.note, /Nothing here can be swapped to USDC/);
 });
+
+// ── Collections made outside the app, into the history (lp/history.mjs) ──────
+test("past collections: fees only, each written once, dated when it happened, and what the app recorded itself is skipped", async () => {
+  const history = await import("../lp/history.mjs");
+  const p = position(), h = n => "0x" + n.repeat(32);
+  const log = (kind, hash, blockNumber, logIndex, amount0, amount1) => ({ kind, transactionHash: hash, blockNumber, logIndex, args: { amount0, amount1 } });
+  // 1: plain fees. 2: liquidity taken out. 3: a later collect pays that liquidity and some fees. 4: fees the app recorded itself.
+  const logs = [log("got", h("a1"), 10n, 0, 500n, 700n), log("out", h("a2"), 20n, 0, 1000n, 2000n), log("got", h("a3"), 30n, 0, 1040n, 2000n), log("got", h("a4"), 40n, 0, 9n, 9n)];
+  const client = { getLogs: async ({ event }) => logs.filter(l => l.kind === (event.name === "Collect" ? "got" : "out")), getBlock: async ({ blockNumber }) => ({ timestamp: 1_700_000_000n + blockNumber * 86_400n }) };
+  assert.deepEqual((await history.pastCollections(p, { client })).map(c => [c.hash, c.fees0, c.fees1, c.with_removal]),
+    [[h("a1"), 500n, 700n, false], [h("a3"), 40n, 0n, true], [h("a4"), 9n, 9n, false]]);
+
+  db.insertTrade({ strategy_id: "uniswap", action: "COLLECT FEES", asset: "WETH/VVV", size: 1, price: 1, leverage: 1, pnl: null, result: { collectHash: h("a4").toUpperCase().replace("0X", "0x") } });
+  const before = db.listTradeResults("uniswap").length;
+  const deps = { client, refs: [REF], readPosition: async () => p, walletRows: [{ address: OWNER.toLowerCase(), name: "LBP" }],
+    pricesAt: async () => ({ [WETH.address.toLowerCase()]: 2000 }) };                       // VVV had no price then
+
+  const dry = await history.importPastCollections(deps, { dry: true });
+  assert.equal(dry.added.length, 2);
+  assert.equal(db.listTradeResults("uniswap").length, before);                               // a dry run writes nothing
+
+  const r = await history.importPastCollections(deps);
+  assert.deepEqual(r.added.map(a => [a.hash, a.date]), [[h("a1"), "2023-11-24"], [h("a3"), "2023-12-14"]]);
+  assert.deepEqual(r.failed, []);
+  const rows = db.listTradeResults("uniswap").slice(before).map(x => JSON.parse(x.result_json));
+  assert.deepEqual(rows.map(x => [x.wallet, x.signedWith, x.imported, x.valueUsd, x.unpriced]), [["LBP", "outside this app", true, null, ["VVV"]], ["LBP", "outside this app", true, 40 / 1e18 * 2000, []]]);
+  assert.match(rows[1].note, /also paid out liquidity/);
+  assert.equal((await history.importPastCollections(deps)).added.length, 0);                 // a second run adds nothing
+  assert.match((await history.importPastCollections({ ...deps, readPosition: async () => { throw new Error("rpc down"); } })).failed[0], /Base #1234567: rpc down/);
+});

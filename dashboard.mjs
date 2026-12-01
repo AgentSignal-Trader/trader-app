@@ -5060,7 +5060,7 @@ function renderExpandedRow(pos) {
     '<div class="uni-detail-section">' +
     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.5rem">' +
     '<div class="dlabel">Uncollected Fees</div>' +
-    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="'''+open_+'''" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
     (pos.hasFees && pos.version === 'v4' ? '<button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v4&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
     '</div>' + yWhyNoCollect(pos) +
     '<div class="uni-detail-row"><span>' + pos.token0.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees0).toFixed(4) + (pos.fees0Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees0Usd) + ')</span>' : '') + '</span></div>' +

@@ -373,6 +373,25 @@ export async function getFundingRate(asset) {
   };
 }
 
+/**
+ * Hourly funding rates of one market since `sinceMs`, oldest first, as
+ * [{ t, rate }] where `rate` is the fraction paid per hour. Public data.
+ * The exchange returns at most 500 rows a call, so this pages forward.
+ */
+export async function getFundingHistory(asset, sinceMs) {
+  const info = new InfoClient({ transport });
+  const out = [];
+  let startTime = sinceMs;
+  for (let page = 0; page < 10; page++) {
+    const rows = await info.fundingHistory({ coin: asset.toUpperCase(), startTime });
+    if (!Array.isArray(rows) || !rows.length) break;
+    for (const r of rows) out.push({ t: Number(r.time), rate: parseFloat(r.fundingRate) });
+    if (rows.length < 500) break;
+    startTime = Number(rows.at(-1).time) + 1;
+  }
+  return out;
+}
+
 export async function getCandleSnapshots(asset, interval, count = 100) {
   const INTERVAL_MS = {
     "1m": 60000, "3m": 180000, "5m": 300000, "15m": 900000, "30m": 1800000,

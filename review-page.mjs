@@ -63,6 +63,30 @@ function positionsHtml(positions) {
   </div>`;
 }
 
+function journalHtml(j) {
+  if (!j) return "";
+  const cells = t => `<td>${esc(t.positions)}</td><td>${esc(t.wins)} (${esc(t.win_pct)}%)</td><td style="${tone(t.mean_move_pct)}">${signed(t.mean_move_pct)}</td><td style="${tone(t.net_usd)}">${money(t.net_usd)}</td>`;
+  const head = `<thead><tr><th></th><th>Positions</th><th>Made money</th><th>Average move</th><th>Result after fees</th></tr></thead>`;
+  const endings = j.by_ending.map(e => `<tr><td>${esc(ENDED[e.ended] ?? e.ended)}</td>${cells(e)}</tr>`).join("");
+  const factors = j.factors.map(f => {
+    if (f.too_few) return `<p style="font-size:0.8rem;${muted};margin-top:0.9rem">${esc(f.name)}: known for ${esc(f.positions)} position${f.positions === 1 ? "" : "s"}, too few to compare.</p>`;
+    return `<p style="font-size:0.82rem;margin:1rem 0 0.35rem">${esc(f.name)}${f.small_sample ? ` <span style="${muted}">· fewer than 10 positions in a group: not evidence yet</span>` : ""}</p>
+      <div style="overflow-x:auto"><table>${head}<tbody>
+        <tr><td>${esc(f.lower.from)} to ${esc(f.lower.to)}</td>${cells(f.lower)}</tr>
+        <tr><td>${esc(f.upper.from)} to ${esc(f.upper.to)}</td>${cells(f.upper)}</tr>
+      </tbody></table></div>`;
+  }).join("");
+  return `<div class="card">
+    <p class="section-label">Journal: every closed position this app has reviewed, ${esc(j.from)} to ${esc(j.to)}</p>
+    <p style="font-size:0.8rem;${muted};margin-bottom:0.7rem">Kept beyond the review period. Moves are price moves with leverage taken out. Each comparison below puts the positions opened on the lower half of a reading next to the upper half; it shows what happened and is not advice to change a rule.${j.small_sample ? " With this few positions, differences are mostly chance." : ""}</p>
+    <div style="overflow-x:auto"><table>${head}<tbody>
+      <tr><td>All</td>${cells(j.all)}</tr>
+      ${endings}
+    </tbody></table></div>
+    ${factors}
+  </div>`;
+}
+
 function rulesHtml(facts) {
   if (!facts.rules) return "";
   const cond = c => `<li>${esc(c.text)} — ${c.true_pct == null ? "not measured" : `true ${c.true_pct}% of the time`}${c.lowest != null ? ` <span style="${muted}">(lowest ${esc(c.lowest)}, highest ${esc(c.highest)})</span>` : ""}</li>`;
@@ -387,6 +411,7 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
     ${summary}
     <div style="margin-bottom:1.5rem">${findingsHtml(review.findings)}</div>
     ${positionsHtml(f.positions)}
+    ${journalHtml(f.journal)}
     ${rulesHtml(f)}
     ${uptimeHtml(f.uptime)}
     ${variationsHtml(f.site, builderUrl, { reviewId: review.id, canApply, canWatch, waitNote })}

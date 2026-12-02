@@ -1069,6 +1069,52 @@ export function setReviewSummary(id, summary) {
   db.prepare("UPDATE strategy_reviews SET summary = ?, summary_at = datetime('now') WHERE id = ?").run(summary, id);
 }
 
+// ── Trade journal (see journal.mjs) ──────────────────────────────────────────
+// One row per closed position, taken from the exchange's fills when a review
+// runs. A review only looks back a set number of days; the journal keeps every
+// position it has seen, with what the entry rule read when it opened.
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS trade_journal (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id TEXT NOT NULL,
+    side        TEXT NOT NULL,
+    open_ms     INTEGER NOT NULL,
+    close_ms    INTEGER NOT NULL,
+    entry_price REAL,
+    exit_price  REAL,
+    size        REAL,
+    move_pct    REAL,
+    pnl         REAL,
+    fees        REAL,
+    ended       TEXT,
+    context     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(strategy_id, open_ms)
+  )
+`);
+
+/**
+ * Add a closed position. A position already in the journal is left as it is:
+ * its context records the rules in force when it was first seen, and a later
+ * review, run after the rules changed, must not rewrite that.
+ * Returns true when a row was added.
+ */
+export function addJournalRow(row) {
+  const info = db.prepare(`
+    INSERT INTO trade_journal (strategy_id, side, open_ms, close_ms, entry_price, exit_price, size, move_pct, pnl, fees, ended, context)
+    VALUES (@strategy_id, @side, @open_ms, @close_ms, @entry_price, @exit_price, @size, @move_pct, @pnl, @fees, @ended, @context)
+    ON CONFLICT(strategy_id, open_ms) DO NOTHING
+  `).run({ ...row, context: JSON.stringify(row.context ?? {}) });
+  return info.changes > 0;
+}
+
+/** Every journal row of a strategy, oldest first, with `context` parsed. */
+export function getJournal(strategy_id) {
+  return db.prepare("SELECT * FROM trade_journal WHERE strategy_id = ? ORDER BY open_ms ASC").all(strategy_id)
+    .map(r => { let context = {}; try { context = JSON.parse(r.context ?? "{}"); } catch {} return { ...r, context }; });
+}
+
 /** When each run of the strategy happened (UTC text), oldest first — for uptime. */
 export function getRunTimes(strategy_id, sinceIso) {
   return db.prepare(`

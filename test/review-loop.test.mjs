@@ -251,7 +251,7 @@ test("the latest review carries the change in force with its Undo, and old-forma
   assert.ok(!after.includes("Change in force"));
   assert.ok(!after.includes("is on trial ("));
 
-  assert.equal(second.facts.format, 3);
+  assert.equal(second.facts.format, 4);
   assert.match(renderReviewBody({ strategy, review: second, builderUrl: "x", outdated: true }), /made by an earlier version of the app/);
   assert.ok(!renderReviewBody({ strategy, review: second, builderUrl: "x" }).includes("earlier version of the app"));
 });

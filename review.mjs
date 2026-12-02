@@ -33,7 +33,7 @@ const DEFAULT_WINDOW_DAYS = 30;
  * (a verdict, the trial of an applied change, …). The page compares a saved
  * review's number with this and says when it is worth running again.
  */
-export const REVIEW_FORMAT = 3;
+export const REVIEW_FORMAT = 4;
 const INTERVAL_MS = {
   "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
   "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000,
@@ -315,6 +315,35 @@ export function replayRule({ rules, candles, fromMs, positions = null, side = "l
     })),
     per_position: perPosition?.map(p => ({ ...p, best_gain_pct: r1(p.best_gain_pct), worst_drop_pct: r1(p.worst_drop_pct) })) ?? null,
   };
+}
+
+/**
+ * Pure. What each condition of a rule read on the last candle that had closed
+ * when a position opened: the values the rule was looking at when it bought.
+ * A condition this cannot work out has `value: null`. Returns null when there
+ * is no candle before `atMs`.
+ */
+export function readingsAt({ rules, candles, atMs }) {
+  if (!hasConds(rules) || atMs == null || !candles?.length) return null;
+  const step = candles[1] ? candles[1].t - candles[0].t : 0;
+  let i = -1;
+  for (let j = 0; j < candles.length; j++) { if (candles[j].t + step <= atMs) i = j; else break; }
+  if (i < 0) return null;
+  const upto = candles.slice(Math.max(0, i - 99), i + 1).map(k => k.c);
+  const conditions = rules.conditions
+    .filter(c => !ENTRY_RELATIVE.has(String(c.field ?? "").toLowerCase()))
+    .map(c => {
+      const f = String(c.field ?? "close").toLowerCase();
+      const period = parseInt(c.period ?? 14);
+      let actual = null;
+      if (f === "rsi") actual = rsiOf(upto, period);
+      else if (f === "sma") actual = smaOf(upto, period);
+      else if (f === "ema") actual = emaOf(upto, period);
+      else if (PRICE.has(f)) actual = candles[i].c;
+      const met = actual == null ? null : (OPS[c.op] ?? (() => false))(actual, Number(c.value));
+      return { name: conditionName(c), text: conditionText(c), value: r2(actual), met };
+    });
+  return { candle: isoMin(candles[i].t), conditions };
 }
 
 // ── Settings that disagree ───────────────────────────────────────────────────
@@ -794,6 +823,20 @@ export async function gatherFacts(strategy, { windowDays = DEFAULT_WINDOW_DAYS, 
     if (entry) facts.entry_rule = entry;
   }
 
+  // What each position was opened on: the entry rule's readings and the funding
+  // rate at that moment. Kept per position by the journal (journal.mjs).
+  const shortEntry = site && hasConds(site.short_entry) ? site.short_entry : null;
+  let funding = [];
+  if (exchange && typeof exchange.getFundingHistory === "function" && facts.positions.some(p => p.open_ms)) {
+    try { funding = await exchange.getFundingHistory(asset, fromMs - DAY); } catch (e) { facts.funding_error = e.message; }
+  }
+  const { fundingAt } = await import("./journal.mjs");
+  for (const p of facts.positions) {
+    if (!p.open_ms) continue;
+    if (candles.length) p.entry = readingsAt({ rules: p.side === "long" ? longEntry : shortEntry, candles, atMs: p.open_ms });
+    p.funding_apr_pct = fundingAt(funding, p.open_ms);
+  }
+
   // How much the app ran, and whether a sell was missed while it was off
   const runTimes = getRunTimes(strategy.id, sqlTime(fromMs)).map(utcMs);
   facts.uptime = uptimeFacts(runTimes, strategy.interval_minutes ?? 60, fromMs, now);
@@ -875,6 +918,12 @@ export async function reviewStrategy(strategyId, { trigger = "manual", windowDay
   if (!strategy) throw new Error("Strategy not found");
   const previous = getLatestReview(strategyId);
   const { facts, snapshot } = await gatherFacts(strategy, { windowDays, previous, deps });
+  // Closed positions go into the journal, which outlives the review's window.
+  try {
+    const { saveJournal, summarise } = await import("./journal.mjs");
+    saveJournal(strategy, facts);
+    facts.journal = summarise((await import("./db.mjs")).getJournal(strategyId));
+  } catch (e) { facts.journal_error = e.message; }
   const findings = buildFindings(facts);
   const id = insertReview({ strategy_id: strategyId, trigger, window_days: windowDays, facts, findings, snapshot });
   return getReview(id);

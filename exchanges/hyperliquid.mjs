@@ -90,6 +90,11 @@ export class HyperliquidExchange {
     return hlGetUserFills(this.address, sinceMs);
   }
 
+  /** Hourly funding of a market since `sinceMs` (read-only, public; used by review.mjs). */
+  async getFundingHistory(asset, sinceMs) {
+    return (await import("../hyperliquid.mjs")).getFundingHistory(asset, sinceMs);
+  }
+
   /** What the exchange says became of one order of this account ("open", "filled", "canceled", "unknownOid", …). */
   async getOrderStatus(oid) {
     return (await import("../hyperliquid.mjs")).getOrderStatus(this.address, oid);

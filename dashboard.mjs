@@ -2590,12 +2590,14 @@ async function strategiesPage() {
 
 async function signalsPage() {
   const signals = getRecentSignalEvents(48);
-  // Today's COMPASS, RADAR and Crypto RADAR, from the site's free endpoints
+  // Today's COMPASS, RADAR and Crypto RADAR. The site's newest report needs a plan, so the
+  // account's API key is sent; without one the page shows the reading one behind.
   let marketHtml = "";
   try {
     const ms = await import("./market-signals.mjs");
     const base = getSignalUrl();
-    marketHtml = ms.renderSignalCards(await ms.fetchMarketSignals({ base }), { base });
+    const apiKey = process.env.AGENT_API_KEY?.trim() ?? "";
+    marketHtml = ms.renderSignalCards(await ms.fetchMarketSignals({ base, apiKey }), { base });
   } catch (e) {
     console.error("[dashboard] market signals:", e.message);
     marketHtml = `<p class="hint" style="color:#f87171">The current signals could not be shown: ${escHtml(e.message)}</p>`;

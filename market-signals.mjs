@@ -1,47 +1,69 @@
 /**
  * Today's COMPASS, RADAR and Crypto RADAR for the Signals page.
  *
- * Read from the site's free, read-only endpoints (no payment, no key):
+ * Read from the site's read-only endpoints:
  *   /api/oracle/compass?date=   /api/oracle/radar?date=   /api/crypto-radar
  * COMPASS and RADAR are published once a day, so early in the UTC day today's
  * is not out yet: the most recent of the last few days is shown, with its date.
+ *
+ * Since 2026-12-02 the site's newest report is not free: it needs an account on
+ * a plan. The app's API key (AGENT_API_KEY) is sent with these requests, and
+ * with a plan the newest reading comes back as before. Without one the site
+ * refuses the newest date (403, naming the newest free date) and asks payment
+ * for Crypto RADAR (402). That is shown as "one behind" or "needs a plan", not
+ * as an error.
  */
 
 const KEEP_MS = 10 * 60_000;
 const LOOK_BACK_DAYS = 4;
-let cache = { at: 0, base: "", data: null };
+let cache = { at: 0, base: "", keyed: false, data: null };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
 
-async function getJson(fetcher, url) {
-  const r = await fetcher(url, { signal: AbortSignal.timeout(8000) });
+async function getJson(fetcher, url, headers) {
+  const r = await fetcher(url, { signal: AbortSignal.timeout(8000), ...(headers ? { headers } : {}) });
   if (r.status === 404) return null;
+  // The newest reading needs a plan: 403 from the dated routes (the body names the newest
+  // free date), 402 from Crypto RADAR.
+  if (r.status === 403 || r.status === 402) {
+    const body = await r.json().catch(() => ({}));
+    return { locked: true, newestFreeDate: typeof body?.newestFreeDate === "string" ? body.newestFreeDate : null };
+  }
   if (!r.ok) throw new Error(`the site answered ${r.status}`);
   return r.json();
 }
 
-// The most recent day that has a report, today first
-async function latestDaily(fetcher, base, path, now) {
+// The most recent day that has a report, today first. When the newest needs a plan, the
+// newest free one is returned and marked `behind`.
+async function latestDaily(fetcher, base, path, now, headers) {
   for (let back = 0; back < LOOK_BACK_DAYS; back++) {
-    const got = await getJson(fetcher, `${base}/api/oracle/${path}?date=${dayOf(now - back * 86_400_000)}`);
+    const got = await getJson(fetcher, `${base}/api/oracle/${path}?date=${dayOf(now - back * 86_400_000)}`, headers);
+    if (got?.locked) {
+      if (!got.newestFreeDate) continue;
+      const free = await getJson(fetcher, `${base}/api/oracle/${path}?date=${got.newestFreeDate}`, headers);
+      return free && !free.locked ? { ...free, behind: true } : { locked: true };
+    }
     if (got) return got;
   }
   return null;
 }
 
 /** { compass, radar, crypto }: each is the report, null (none published), or { error }. */
-export async function fetchMarketSignals({ base, fetcher = fetch, now = Date.now(), fresh = false } = {}) {
-  if (!fresh && cache.data && cache.base === base && now - cache.at < KEEP_MS) return cache.data;
+export async function fetchMarketSignals({ base, fetcher = fetch, now = Date.now(), fresh = false, apiKey = "" } = {}) {
+  const keyed = !!apiKey;
+  if (!fresh && cache.data && cache.base === base && cache.keyed === keyed && now - cache.at < KEEP_MS) return cache.data;
+  // The key goes only to the site it belongs to (`base`), never anywhere else.
+  const headers = keyed ? { Authorization: `Bearer ${apiKey}` } : undefined;
   const safe = p => p.catch(e => ({ error: String(e.message ?? e).slice(0, 120) }));
   const [compass, radar, crypto] = await Promise.all([
-    safe(latestDaily(fetcher, base, "compass", now)),
-    safe(latestDaily(fetcher, base, "radar", now)),
-    safe(getJson(fetcher, `${base}/api/crypto-radar`)),
+    safe(latestDaily(fetcher, base, "compass", now, headers)),
+    safe(latestDaily(fetcher, base, "radar", now, headers)),
+    safe(getJson(fetcher, `${base}/api/crypto-radar`, headers)),
   ]);
   const data = { compass, radar, crypto, today: dayOf(now) };
   // A failed read is not kept: the next visit tries again
-  if (![compass, radar, crypto].some(x => x?.error)) cache = { at: now, base, data };
+  if (![compass, radar, crypto].some(x => x?.error)) cache = { at: now, base, keyed, data };
   return data;
 }
 
@@ -71,10 +93,12 @@ function card({ name, what, link, report, today, body }) {
   const head = `<div class="ms-head"><span class="ms-name">${name}</span><a href="${esc(link)}" target="_blank" rel="noopener" title="Open on agentsignal.app">↗</a></div>`;
   if (report?.error) return `<div class="card ms-card">${head}<p class="ms-what">${what}</p><p class="ms-miss">Could not be read: ${esc(report.error)}.</p></div>`;
   if (!report) return `<div class="card ms-card">${head}<p class="ms-what">${what}</p><p class="ms-miss">No report in the last ${LOOK_BACK_DAYS} days.</p></div>`;
+  // The newest reading is not free on the site, and there was no earlier one to show.
+  if (report.locked) return `<div class="card ms-card">${head}<p class="ms-what">${what}</p><p class="ms-miss">Today's reading needs an AgentSignal plan. Add the API key of an account on a plan in Settings, or open it on the site.</p></div>`;
   const date = String(report.date ?? "").slice(0, 10);
   const old = date && date !== today;
   return `<div class="card ms-card">${head}<p class="ms-what">${what}</p>${body(report)}
-    <p class="ms-date${old ? " old" : ""}">${esc(when(date, today))}${old ? " · today's is not out yet" : ""}</p></div>`;
+    <p class="ms-date${old ? " old" : ""}">${esc(when(date, today))}${report.behind ? " · the newest needs a plan" : old ? " · today's is not out yet" : ""}</p></div>`;
 }
 
 const tone = n => n > 0 ? "up" : n < 0 ? "down" : "flat";

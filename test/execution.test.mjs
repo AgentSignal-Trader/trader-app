@@ -458,3 +458,68 @@ test("SMA and EMA without a period mean 50, and long periods get enough candles"
   await tryLocalEval(strategy, rule({ field: "rsi", op: "lte", value: 45, interval: "1h" }), c);
   assert.deepEqual(c.asked, [100]);
 });
+
+// ── Position snapshot sent to the site ───────────────────────────────────────
+
+test("snapshot: reports the exchange position, not the stored signal", () => {
+  const { buildPositionSnapshot } = engine;
+  const strategies = [
+    { id: "a", name: "Manual long", symbol: "NEAR-USD", exchange: "hyperliquid", leverage: 3 },
+    { id: "b", name: "Stopped out", symbol: "BTC-USD", exchange: "hyperliquid", leverage: 2 },
+    { id: "c", name: "Unread", symbol: "ETH-USD", exchange: "hyperliquid", leverage: 1 },
+  ];
+  const readings = new Map([
+    ["a", { coin: "NEAR", szi: "12.5", entryPx: "4.2", leverage: { type: "cross", value: 5 } }],
+    ["b", null],
+  ]);
+  const stored = new Map([
+    ["a", { signal: "FLAT", price: 4.1, entry: null }],
+    ["b", { signal: "LONG", price: 60000, entry: { price: 59000, leverage: 2 } }],
+    ["c", { signal: "SHORT", price: 3000, entry: { price: 3100, leverage: 1 } }],
+  ]);
+  const others = [
+    { exchange: "hyperliquid", pos: { coin: "NEAR", szi: "12.5", entryPx: "4.2" } },   // already a strategy's
+    { exchange: "hyperliquid", pos: { coin: "SOL", szi: "-3", entryPx: "150", leverage: { value: 10 } } },
+    { exchange: "hyperliquid", pos: { coin: "DOGE", szi: "0", entryPx: "0" } },
+  ];
+  const rows = buildPositionSnapshot(strategies, readings, others, stored);
+  const by = Object.fromEntries(rows.map(r => [r.strategy_id, r]));
+
+  // opened by hand: signal still FLAT, position is there
+  assert.deepEqual([by.a.signal, by.a.position, by.a.position_size, by.a.entry_price, by.a.leverage], ["FLAT", "LONG", 12.5, 4.2, 5]);
+  // closed on the exchange: signal still LONG, no position and no entry price
+  assert.deepEqual([by.b.signal, by.b.position, by.b.entry_price, by.b.leverage], ["LONG", "FLAT", null, 2]);
+  // could not be read: unknown, with the logged entry as before
+  assert.deepEqual([by.c.signal, by.c.position, by.c.entry_price], ["SHORT", null, 3100]);
+  // a position no strategy trades gets its own row; a strategy's market and a zero size do not
+  assert.equal(rows.length, 4);
+  const sol = by["position:hyperliquid:SOL"];
+  assert.deepEqual([sol.asset, sol.signal, sol.position, sol.position_size, sol.entry_price, sol.leverage], ["SOL", "NONE", "SHORT", 3, 150, 10]);
+});
+
+test("sync: sends every strategy given, reads a shared market once, survives a failed read", async () => {
+  const { syncPositions } = engine;
+  const a = makeStrategy(db, {}), b = makeStrategy(db, {});
+  let reads = 0;
+  const ex = {
+    address: "0xabc",
+    async getPosition() { reads++; return { coin: "NEAR", szi: "2", entryPx: "5" }; },
+    async getOpenPositions() { return [{ coin: "NEAR", szi: "2", entryPx: "5" }, { coin: "HYPE", szi: "1", entryPx: "30" }]; },
+  };
+  const broken = { id: "zz", name: "Broken", symbol: "XRP-USD", exchange: "kraken" };
+  const exchangeFor = async s => { if (s.exchange === "kraken") throw new Error("no keys"); return ex; };
+  const realFetch = globalThis.fetch, hadKey = process.env.AGENT_API_KEY;
+  let sent = null;
+  globalThis.fetch = async (url, init) => { sent = JSON.parse(init.body).positions; return { ok: true, json: async () => ({ synced: sent.length }) }; };
+  process.env.AGENT_API_KEY = "a307_test";
+  try {
+    const n = await syncPositions({ strategies: [db.getStrategy(a.id), db.getStrategy(b.id), broken], exchangeFor });
+    assert.equal(n, 4);
+    assert.equal(reads, 1, "two strategies on one market: one read");
+    assert.deepEqual(sent.map(r => r.position), ["LONG", "LONG", null, "LONG"]);
+    assert.equal(sent[3].strategy_id, "position:hyperliquid:HYPE");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (hadKey === undefined) delete process.env.AGENT_API_KEY; else process.env.AGENT_API_KEY = hadKey;
+  }
+});

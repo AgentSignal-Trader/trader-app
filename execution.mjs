@@ -21,7 +21,7 @@ import {
   setTpState, getTpState, updateTpTrailMode, updateTpHighWater, clearTpState,
   logFetch, getLastTradeTime, setSubscriptionExpiry, setStrategyRiskMode,
   getTradingWallet, setStrategyAdaptiveSl, setStrategyStopOrderId, getStrategyStopOrderId,
-  getLastStrategyEntry, raiseAlert, resolveAlert,
+  getLastStrategyEntry, raiseAlert, resolveAlert, getActiveStrategies,
 } from "./db.mjs";
 
 import { HyperliquidExchange } from "./exchanges/hyperliquid.mjs";
@@ -1272,25 +1272,123 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
 
 // ── Position snapshot → AgentSignal account ──────────────────────────────────
 
-export async function syncPositions(strategies) {
-  const apiKey = process.env.AGENT_API_KEY?.trim();
-  if (!apiKey || !strategies?.length) return null;
-  try {
-    const snapshot = strategies.map(s => {
-      const latest = getLatestSignal(s.id);
-      const signal = latest?.signal ?? "FLAT";
-      const entry  = signal !== "FLAT" ? getLastStrategyEntry(s.id) : null;
-      return {
-        strategy_id:   s.id,
-        strategy_name: s.name,
-        asset:         s.symbol,
-        exchange:      s.exchange ?? "hyperliquid",
-        signal,
-        signal_price:  latest?.price ?? null,
-        entry_price:   entry?.price ?? null,
-        leverage:      entry?.leverage ?? s.leverage ?? 1,
-      };
+// The snapshot is what the exchange holds, not what the last signal said. Until 2026-12-02
+// it was built from each strategy's stored signal, so a position opened by hand never
+// showed (the signal stayed FLAT), one closed by a stop still showed as open, and a
+// position on a market with no strategy had no row at all.
+
+/** Pure. An exchange position → { position, position_size, entry_price, leverage }. */
+export function positionFields(pos) {
+  const size = parseFloat(pos?.szi ?? "0");
+  if (!pos || !Number.isFinite(size) || size === 0) return { position: "FLAT", position_size: null, entry_price: null, leverage: null };
+  const entry = parseFloat(pos.entryPx ?? "0");
+  const lev = Number(pos.leverage?.value ?? NaN);
+  return {
+    position: size > 0 ? "LONG" : "SHORT",
+    position_size: Math.abs(size),
+    entry_price: Number.isFinite(entry) && entry > 0 ? entry : null,   // spot balances carry no entry price
+    leverage: Number.isFinite(lev) && lev > 0 ? Math.round(lev) : null,
+  };
+}
+
+/**
+ * Pure. The rows sent to the site.
+ * `readings`: strategy id → exchange position (null = flat); a strategy missing from the
+ *             map could not be read, and its position is sent as unknown (null).
+ * `others`:   [{ exchange, pos }] every open position on an account, used to add the ones
+ *             no active strategy trades.
+ * `stored`:   strategy id → { signal, price, entry } from the local database.
+ */
+export function buildPositionSnapshot(strategies, readings, others = [], stored = new Map()) {
+  const rows = [];
+  const covered = new Set();
+  for (const s of strategies) {
+    const exchange = s.exchange ?? "hyperliquid";
+    covered.add(`${exchange}:${assetOf(s).toUpperCase()}`);
+    const st = stored.get(s.id) ?? {};
+    const signal = st.signal ?? "FLAT";
+    const known = readings.has(s.id);
+    const f = known ? positionFields(readings.get(s.id)) : null;
+    rows.push({
+      strategy_id:   s.id,
+      strategy_name: s.name,
+      asset:         s.symbol,
+      exchange,
+      signal,
+      signal_price:  st.price ?? null,
+      position:      f ? f.position : null,
+      position_size: f ? f.position_size : null,
+      // Unknown position: the last logged entry, as before.
+      entry_price:   f ? f.entry_price : (signal !== "FLAT" ? st.entry?.price ?? null : null),
+      leverage:      f?.leverage ?? st.entry?.leverage ?? s.leverage ?? 1,
     });
+  }
+  for (const { exchange, pos } of others) {
+    const coin = String(pos?.coin ?? "");
+    const f = positionFields(pos);
+    if (!coin || f.position === "FLAT") continue;
+    const key = `${exchange}:${coin.toUpperCase()}`;
+    if (covered.has(key)) continue;
+    covered.add(key);
+    rows.push({
+      strategy_id:   `position:${key}`,
+      strategy_name: "No active strategy",
+      asset:         coin,
+      exchange,
+      signal:        "NONE",
+      signal_price:  null,
+      position:      f.position,
+      position_size: f.position_size,
+      entry_price:   f.entry_price,
+      leverage:      f.leverage ?? 1,
+    });
+  }
+  return rows;
+}
+
+/** Sends every active strategy and every open position, whichever strategies ran. */
+export async function syncPositions({ strategies = getActiveStrategies(), exchangeFor = getExchange } = {}) {
+  const apiKey = process.env.AGENT_API_KEY?.trim();
+  if (!apiKey) return null;
+  try {
+    const readings = new Map();
+    const seen = new Map();        // exchange:account:asset → position, so a shared market is read once
+    const accounts = new Map();    // exchange:account → an exchange that can list its positions
+    for (const s of strategies) {
+      try {
+        const ex = await exchangeFor(s);
+        const name = s.exchange ?? "hyperliquid";
+        const acct = `${name}:${ex.address ?? ""}`;
+        if (typeof ex.getOpenPositions === "function") accounts.set(acct, { name, ex });
+        const key = `${acct}:${assetOf(s).toUpperCase()}`;
+        if (!seen.has(key)) seen.set(key, await withRetry(() => ex.getPosition(assetOf(s))));
+        readings.set(s.id, seen.get(key));
+      } catch (e) {
+        console.warn(`[trader] ⚠️  Position of ${s.name} not read: ${e.message}`);
+      }
+    }
+    // With no Hyperliquid strategy active, the trading wallet may still hold positions.
+    if (![...accounts.values()].some(a => a.name === "hyperliquid")) {
+      try {
+        const ex = await exchangeFor({ exchange: "hyperliquid" });
+        if (typeof ex.getOpenPositions === "function") accounts.set(`hyperliquid:${ex.address ?? ""}`, { name: "hyperliquid", ex });
+      } catch {}
+    }
+    const others = [];
+    for (const { name, ex } of accounts.values()) {
+      try {
+        for (const pos of await withRetry(() => ex.getOpenPositions())) others.push({ exchange: name, pos });
+      } catch (e) {
+        console.warn(`[trader] ⚠️  Open positions on ${name} not read: ${e.message}`);
+      }
+    }
+    const stored = new Map(strategies.map(s => {
+      const latest = getLatestSignal(s.id);
+      return [s.id, { signal: latest?.signal, price: latest?.price, entry: getLastStrategyEntry(s.id) }];
+    }));
+    const snapshot = buildPositionSnapshot(strategies, readings, others, stored);
+    // Nothing read and nothing to say: leave the site's last snapshot alone.
+    if (!snapshot.length && !accounts.size) return null;
     const res = await fetch(`${getSignalUrl()}/api/account/positions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },

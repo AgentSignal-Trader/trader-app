@@ -94,4 +94,4 @@ for (const strategy of strategies) {
 console.log(`\n[trader] Done.`);
 
 // Sync position snapshot to AgentSignal account
-await syncPositions(strategies);
+await syncPositions();

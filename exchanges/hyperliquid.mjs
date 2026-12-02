@@ -16,6 +16,7 @@ import {
   cancelOrder as hlCancelOrder,
   getCandleSnapshots as hlGetCandles,
   getUserFills as hlGetUserFills,
+  getAccountState as hlGetAccountState,
 } from "../hyperliquid.mjs";
 
 export class HyperliquidExchange {
@@ -41,6 +42,12 @@ export class HyperliquidExchange {
   async getPosition(asset) {
     return hlGetPosition(this.address, asset);
     // Returns { szi, entryPx, ... } or null
+  }
+
+  /** Every open perp position on the account: [{ coin, szi, entryPx, leverage, ... }]. */
+  async getOpenPositions() {
+    const state = await hlGetAccountState(this.address);
+    return (state?.assetPositions ?? []).map(p => p.position).filter(p => p && parseFloat(p.szi ?? "0") !== 0);
   }
 
   async setLeverage(asset, leverage) {

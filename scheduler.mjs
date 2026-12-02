@@ -97,7 +97,7 @@ export function createScheduler({ tickMs = 60_000, onEvent = () => {}, isOnline 
         if (!result.fetchFailed && !isDryRun()) touchStrategyRun(strategy.id);
         results.push({ id: strategy.id, name: strategy.name, at: Date.now(), ...result });
       }
-      await syncPositions(due);
+      await syncPositions();   // every active strategy, not only those that ran: the site replaces the whole list
       st.lastCycleAt = Date.now();
       st.lastResults = results;
       st.lastError = results.find(r => !r.ok)?.error ?? null;

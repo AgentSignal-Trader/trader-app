@@ -3711,6 +3711,12 @@ function addStrategyPage(error = "") {
 
 // ── API handlers ──────────────────────────────────────────────────────────────
 
+// After an order placed by hand, send the site the new positions without waiting for the next run.
+function pushPositions(result) {
+  if (result?.ok) import("./execution.mjs").then(m => m.syncPositions()).catch(() => {});
+  return result;
+}
+
 async function handleClose(body) {
   const { asset, exchange } = JSON.parse(body);
 
@@ -5629,7 +5635,7 @@ const server = createServer(async (req, res) => {
     // API routes
     if (url === "/api/close" && method === "POST") {
       const body = await readBody();
-      return json(await handleClose(body).catch(e => ({ ok: false, error: e.message })));
+      return json(pushPositions(await handleClose(body).catch(e => ({ ok: false, error: e.message }))));
     }
     if (url === "/api/toggle" && method === "POST") {
       const body = await readBody();
@@ -5664,7 +5670,7 @@ const server = createServer(async (req, res) => {
     }
     if (url === "/api/add-to-position" && method === "POST") {
       const body = await readBody();
-      return json(await handleAddToPosition(body).catch(e => ({ ok: false, error: e.message })));
+      return json(pushPositions(await handleAddToPosition(body).catch(e => ({ ok: false, error: e.message }))));
     }
 
     if (url.startsWith("/api/open-advice") && method === "GET") {
@@ -5678,7 +5684,7 @@ const server = createServer(async (req, res) => {
 
     if (url === "/api/open" && method === "POST") {
       const body = await readBody();
-      return json(await handleOpen(body).catch(e => ({ ok: false, error: e.message })));
+      return json(pushPositions(await handleOpen(body).catch(e => ({ ok: false, error: e.message }))));
     }
 
     if (url === "/api/vault/create" && method === "POST") {

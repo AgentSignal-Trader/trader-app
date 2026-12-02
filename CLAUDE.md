@@ -128,6 +128,7 @@ L1 (RSI band) and L2 (EMA50) were removed on purpose — they blocked mean-rever
 - **Scalpers enter on signal + no position, no flip needed.** Signal events are `flip` only when the signal changed.
 - **TP/trail is direction-aware.** `tp_state.high_water` = best price seen (lowest for a short).
 - **Alerts** (`alerts` table) surface as a dashboard banner and desktop notifications.
+- **The local rule check (`tryLocalEval`) must agree with agentsignal.app on entries (fixed 2026-12-02).** It evaluates price, RSI, SMA and EMA conditions and the two funding-rate gates. Every other entry gate is in `SERVER_ONLY_GATES` (Crypto RADAR, funding-crowded, SMA-200, COMPASS): with one set and no position open it returns null and the server's signal is used ($0.01 a check while flat). Before this the SMA-200 and COMPASS gates were never read, and a strategy with long rules only skipped the funding gates too, so the app could open positions the site blocks. **A gate added on the site must be added to that list or evaluated here.** Also fixed: an SMA/EMA condition with no period means 50, as on the site (`periodOf`; it read 14), and candles are fetched for 3× the longest period (SMA(200) on the old fixed 100 candles had no value and read false for ever).
 
 ## Signal Flow
 

@@ -240,6 +240,22 @@ const PRICE_FIELDS       = new Set(["close", "price", "last", "mark", "open", "h
 const INDICATOR_FIELDS   = new Set(["rsi", "sma", "ema"]);
 const PASSTHROUGH_FIELDS = new Set(["pct_above_entry", "pct_below_entry"]);
 const KNOWN_FIELDS       = new Set([...PRICE_FIELDS, ...INDICATOR_FIELDS, ...PASSTHROUGH_FIELDS]);
+/** The period a condition means when it names none: the same as agentsignal.app (RSI 14, SMA and EMA 50). */
+export const periodOf = c => parseInt(c.period ?? (String(c.field ?? "").toLowerCase() === "rsi" ? 14 : 50));
+// Entry gates this check does not work out. With one set and no position open, the server
+// decides the entry; it applies every gate. (Found 2026-12-02: the SMA-200 and COMPASS gates
+// were never read here, so a strategy using them opened positions the site blocks.)
+const SERVER_ONLY_GATES = [
+  ["crypto_radar_long_gate", "Crypto RADAR"], ["crypto_radar_short_gate", "Crypto RADAR"],
+  ["funding_crowded_long_gate", "Funding-crowded"], ["funding_crowded_short_gate", "Funding-crowded"],
+  ["sma200_long_gate", "SMA-200"], ["sma200_short_gate", "SMA-200"],
+  ["compass_long_gate", "COMPASS"], ["compass_short_gate", "COMPASS"],
+];
+/** Pure. The name of the first entry gate in `risk` that only the server evaluates, or null. */
+export function serverOnlyGate(risk) {
+  const hit = SERVER_ONLY_GATES.find(([key]) => risk?.[key] != null && risk[key] !== false);
+  return hit ? hit[1] : null;
+}
 
 /**
  * True when the strategy has exit rules for the held side that this machine can
@@ -329,18 +345,11 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
     const hasPosition = parseFloat(position?.szi ?? "0") !== 0;
     const isLong      = parseFloat(position?.szi ?? "0") > 0;
 
-    // Crypto RADAR gate blocks new entries only — if flat, defer entry decision to server.
-    // When already in a position, evaluate exit conditions locally; RADAR is irrelevant to exits.
-    if (!hasPosition && (risk.crypto_radar_long_gate != null || risk.crypto_radar_short_gate != null)) {
-      console.log(`[trader] 📡 Crypto RADAR gate configured — deferring entry signal to server`);
-      return null;
-    }
-
-    // "Funding is crowded" gates (agentsignal.app, 2026-12-02) need 30 days of funding
-    // history and the site's regime rules. Same treatment: the server decides entries,
-    // exits are still checked here.
-    if (!hasPosition && (risk.funding_crowded_long_gate || risk.funding_crowded_short_gate)) {
-      console.log(`[trader] 📡 Funding-crowded gate configured — deferring entry signal to server`);
+    // These gates block new entries only. With no position open, the server decides;
+    // with one open, the exit rules are checked here and the gates do not matter.
+    const gate = hasPosition ? null : serverOnlyGate(risk);
+    if (gate) {
+      console.log(`[trader] 📡 ${gate} gate configured — deferring entry signal to server`);
       return null;
     }
 
@@ -360,17 +369,25 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
     if (needsCandles) {
       if (typeof exchange.getCandles !== "function") return null; // exchange doesn't support candles
       const defaultInterval = minutesToInterval(strategy.interval_minutes ?? 60);
-      const intervals = new Set(relevantConds.map(c => c.interval ?? defaultInterval));
+      // Only the intervals an indicator is read on: a plain price condition needs no candles.
+      const intervals = new Set(relevantConds
+        .filter(c => indicatorFlds.has((c.field ?? "close").toLowerCase()))
+        .map(c => c.interval ?? defaultInterval));
       const candlesByInterval = {};
       for (const iv of intervals) {
-        const candles = await withRetry(() => exchange.getCandles(asset, iv, 100));
+        // Enough history for the longest period on this interval: SMA(200) on 100 candles
+        // has no value, and the condition would read false for ever.
+        const longest = Math.max(0, ...relevantConds
+          .filter(c => indicatorFlds.has((c.field ?? "close").toLowerCase()) && (c.interval ?? defaultInterval) === iv)
+          .map(periodOf));
+        const candles = await withRetry(() => exchange.getCandles(asset, iv, Math.min(1000, Math.max(100, longest * 3))));
         candlesByInterval[iv] = candles.map(c => parseFloat(c.c));
       }
       for (const c of relevantConds) {
         const field = (c.field ?? "close").toLowerCase();
         if (!indicatorFlds.has(field)) continue;
         const iv     = c.interval ?? defaultInterval;
-        const period = parseInt(c.period ?? 14);
+        const period = periodOf(c);
         const key    = `${field}_${period}_${iv}`;
         if (indicatorValues[key] !== undefined) continue;
         const closes = candlesByInterval[iv];
@@ -391,7 +408,7 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
         const v     = parseFloat(c.value);
         let actual;
         if (indicatorFlds.has(field)) {
-          const period = parseInt(c.period ?? 14);
+          const period = periodOf(c);
           const iv     = c.interval ?? defaultInterval;
           actual = indicatorValues[`${field}_${period}_${iv}`];
         } else {
@@ -453,10 +470,12 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
         else                                            signal = "FLAT";
       }
     } else {
-      // Legacy long-only model
+      // Long only. A strategy built with separate long rules has gates, and they apply
+      // without short rules too; the older single entry/exit model has none.
+      const gated = hasConditions(parse(def.long_entry));
       signal = hasPosition
         ? (evalRules(exit)  ? "FLAT" : "LONG")
-        : (evalRules(entry) ? "LONG" : "FLAT");
+        : (evalRules(entry) && (!gated || longGateOk) ? "LONG" : "FLAT");
     }
 
     const indLog = Object.entries(indicatorValues)

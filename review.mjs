@@ -44,6 +44,8 @@ const num = v => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Numb
 const r1 = n => (n == null ? null : Math.round(n * 10) / 10);
 const r2 = n => (n == null ? null : Math.round(n * 100) / 100);
 const parse = v => { try { return typeof v === "string" ? JSON.parse(v) : (v ?? null); } catch { return null; } };
+/** Same defaults as agentsignal.app: RSI 14, SMA and EMA 50. */
+const periodOf = c => parseInt(c.period ?? (String(c.field ?? "").toLowerCase() === "rsi" ? 14 : 50));
 const hasConds = r => Array.isArray(r?.conditions) && r.conditions.length > 0;
 const utcMs = text => Date.parse(String(text).replace(" ", "T") + (String(text).endsWith("Z") ? "" : "Z"));
 const isoMin = ms => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -220,9 +222,9 @@ const ENTRY_RELATIVE = new Set(["pct_above_entry", "pct_below_entry"]);
 function conditionName(c) {
   const f = String(c.field ?? "close").toLowerCase();
   const iv = c.interval ? `, ${c.interval}` : "";
-  if (f === "rsi") return `RSI(${c.period ?? 14}${iv})`;
-  if (f === "sma") return `SMA(${c.period ?? 14}${iv})`;
-  if (f === "ema") return `EMA(${c.period ?? 14}${iv})`;
+  if (f === "rsi") return `RSI(${periodOf(c)}${iv})`;
+  if (f === "sma") return `SMA(${periodOf(c)}${iv})`;
+  if (f === "ema") return `EMA(${periodOf(c)}${iv})`;
   if (f === "pct_above_entry") return "gain since entry";
   if (f === "pct_below_entry") return "loss since entry";
   if (PRICE.has(f)) return "price";
@@ -248,6 +250,8 @@ export function replayRule({ rules, candles, fromMs, positions = null, side = "l
   if (!fields.every(f => INDICATORS.has(f) || PRICE.has(f) || ENTRY_RELATIVE.has(f))) return null;
 
   const closes = candles.map(k => k.c);
+  // Closes handed to each indicator: enough for the longest period (SMA(200) needs 200).
+  const span = Math.max(100, 3 * Math.max(0, ...conds.map(periodOf)));
   const stats = conds.map(c => ({ text: conditionText(c), true_candles: 0, candles: 0, min: null, max: null, entry_relative: ENTRY_RELATIVE.has(String(c.field).toLowerCase()) }));
   const perPosition = positions ? positions.map(() => ({ candles_held: 0, rule_true_candles: 0, best_gain_pct: null, worst_drop_pct: null })) : null;
   let total = 0, ruleTrue = 0;
@@ -255,7 +259,7 @@ export function replayRule({ rules, candles, fromMs, positions = null, side = "l
   for (let i = 0; i < candles.length; i++) {
     const k = candles[i];
     if (k.t < fromMs) continue;
-    const upto = closes.slice(Math.max(0, i - 99), i + 1);
+    const upto = closes.slice(Math.max(0, i - span + 1), i + 1);
     const closeMs = k.t + (candles[1] ? candles[1].t - candles[0].t : 0);
     // An exit rule only means something while a position on that side is open.
     const pi = positions ? positions.findIndex(p => p.side === side && (p.open_ms ?? -Infinity) <= closeMs && (p.close_ms == null || p.close_ms > k.t)) : -1;
@@ -265,7 +269,7 @@ export function replayRule({ rules, candles, fromMs, positions = null, side = "l
 
     const results = conds.map((c, ci) => {
       const f = String(c.field ?? "close").toLowerCase();
-      const period = parseInt(c.period ?? 14);
+      const period = periodOf(c);
       const sign = side === "long" ? 1 : -1;
       let actual = null;
       if (f === "rsi") actual = rsiOf(upto, period);
@@ -329,12 +333,13 @@ export function readingsAt({ rules, candles, atMs }) {
   let i = -1;
   for (let j = 0; j < candles.length; j++) { if (candles[j].t + step <= atMs) i = j; else break; }
   if (i < 0) return null;
-  const upto = candles.slice(Math.max(0, i - 99), i + 1).map(k => k.c);
+  const span = Math.max(100, 3 * Math.max(0, ...rules.conditions.map(periodOf)));
+  const upto = candles.slice(Math.max(0, i - span + 1), i + 1).map(k => k.c);
   const conditions = rules.conditions
     .filter(c => !ENTRY_RELATIVE.has(String(c.field ?? "").toLowerCase()))
     .map(c => {
       const f = String(c.field ?? "close").toLowerCase();
-      const period = parseInt(c.period ?? 14);
+      const period = periodOf(c);
       let actual = null;
       if (f === "rsi") actual = rsiOf(upto, period);
       else if (f === "sma") actual = smaOf(upto, period);

@@ -378,3 +378,83 @@ test("a funding-crowded gate sends the entry decision to the server; exits stay 
   assert.equal((await tryLocalEval(strategy, rules({ funding_crowded_long_gate: true }), long)).signal, "LONG");
   assert.equal(flat.calls.length + long.calls.length, 0);
 });
+
+test("SMA-200 and COMPASS gates also send the entry decision to the server", async () => {
+  const { tryLocalEval, serverOnlyGate } = engine;
+  const strategy = makeStrategy(db);
+  const J = JSON.stringify;
+  const buy = J({ operator: "AND", conditions: [{ field: "close", op: "lte", value: 100 }] });
+  const never = J({ operator: "AND", conditions: [{ field: "close", op: "gte", value: 1000 }] });
+  const def = (risk, withShort = true) => ({
+    long_entry: buy, long_exit: never, ...(withShort ? { short_entry: never, short_exit: buy } : {}),
+    risk: J({ mode: "scalp", ...risk }),
+  });
+  const flat = new FakeExchange({ mid: 4 });
+
+  for (const risk of [{ sma200_long_gate: true }, { sma200_short_gate: true }, { compass_long_gate: -3 }, { compass_short_gate: 0 }, { crypto_radar_long_gate: 1 }]) {
+    assert.equal(await tryLocalEval(strategy, def(risk), flat), null, J(risk));
+    assert.equal(await tryLocalEval(strategy, def(risk, false), flat), null, `long only ${J(risk)}`);
+  }
+  // A gate switched off in the builder is stored as null or false: not a gate.
+  assert.equal((await tryLocalEval(strategy, def({ sma200_long_gate: null, compass_long_gate: null, sma200_short_gate: false }), flat)).signal, "LONG");
+  assert.equal(serverOnlyGate({ compass_long_gate: 0 }), "COMPASS");       // 0 is a real threshold
+  assert.equal(serverOnlyGate({}), null);
+  assert.equal(serverOnlyGate(undefined), null);
+
+  // With a position open the gates do not matter: the exit rule is checked here.
+  const long = new FakeExchange({ mid: 4, szi: 5, entryPx: 3.9 });
+  assert.equal((await tryLocalEval(strategy, def({ sma200_long_gate: true, compass_long_gate: -3 }), long)).signal, "LONG");
+});
+
+test("a funding gate applies to a strategy with long rules only", async () => {
+  const { tryLocalEval } = engine;
+  const strategy = makeStrategy(db);
+  const J = JSON.stringify;
+  const buy = J({ operator: "AND", conditions: [{ field: "close", op: "lte", value: 100 }] });
+  const never = J({ operator: "AND", conditions: [{ field: "close", op: "gte", value: 1000 }] });
+  const flat = new FakeExchange({ mid: 4 });
+  const realFetch = globalThis.fetch;
+  // Hyperliquid's market list, with NEAR funding at +0.01% an hour.
+  globalThis.fetch = async () => ({ json: async () => [{ universe: [{ name: "NEAR" }] }, [{ funding: "0.0001" }]] });
+  try {
+    // Longs are only allowed at or below −0.01% an hour: blocked.
+    assert.equal((await tryLocalEval(strategy, { long_entry: buy, long_exit: never, risk: J({ mode: "scalp", funding_long_gate: -0.0001 }) }, flat)).signal, "FLAT");
+    // At or below +0.02%: allowed.
+    assert.equal((await tryLocalEval(strategy, { long_entry: buy, long_exit: never, risk: J({ mode: "scalp", funding_long_gate: 0.0002 }) }, flat)).signal, "LONG");
+    // The older single entry/exit model has no gates on the site either.
+    assert.equal((await tryLocalEval(strategy, { entry: buy, exit: never, risk: J({ funding_long_gate: -0.0001 }) }, flat)).signal, "LONG");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("SMA and EMA without a period mean 50, and long periods get enough candles", async () => {
+  const { tryLocalEval, periodOf } = engine;
+  assert.equal(periodOf({ field: "rsi" }), 14);
+  assert.equal(periodOf({ field: "sma" }), 50);
+  assert.equal(periodOf({ field: "EMA" }), 50);
+  assert.equal(periodOf({ field: "sma", period: "20" }), 20);
+
+  class CandleExchange extends FakeExchange {
+    constructor(opts) { super(opts); this.asked = []; }
+    // Closes fall from 250 to 1: the last 50 average 25.5, the last 14 average 7.5, the last 200 average 100.5.
+    async getCandles(asset, interval, count) { this.asked.push(count); return Array.from({ length: 250 }, (_, i) => ({ c: String(250 - i) })); }
+  }
+  const strategy = makeStrategy(db);
+  const J = JSON.stringify;
+  const never = J({ operator: "AND", conditions: [{ field: "close", op: "gte", value: 1000 }] });
+  const rule = (c) => ({ long_entry: J({ operator: "AND", conditions: [c] }), long_exit: never, risk: J({ mode: "scalp" }) });
+
+  // No period: SMA(50) = 25.5, so "SMA ≥ 20" is true. Read as SMA(14) = 7.5 it would be false.
+  const a = new CandleExchange({ mid: 4 });
+  assert.equal((await tryLocalEval(strategy, rule({ field: "sma", op: "gte", value: 20, interval: "1h" }), a)).signal, "LONG");
+  assert.deepEqual(a.asked, [150]);
+
+  // SMA(200) needs more than the 100 candles that used to be fetched.
+  const b = new CandleExchange({ mid: 4 });
+  assert.equal((await tryLocalEval(strategy, rule({ field: "sma", op: "gte", value: 100, period: 200, interval: "1h" }), b)).signal, "LONG");
+  assert.deepEqual(b.asked, [600]);
+
+  // RSI alone still asks for 100.
+  const c = new CandleExchange({ mid: 4 });
+  await tryLocalEval(strategy, rule({ field: "rsi", op: "lte", value: 45, interval: "1h" }), c);
+  assert.deepEqual(c.asked, [100]);
+});

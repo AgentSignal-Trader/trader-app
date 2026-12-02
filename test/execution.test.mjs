@@ -353,3 +353,28 @@ test("sl_fixed: the user's stop is used, no adaptive stop; TP/trail set to 0 sta
   await run(s, ex, "LONG", def);
   assert.ok(ex.szi > 0, "still holding: TP/trail is off");
 });
+
+// ── gates the local check cannot evaluate ────────────────────────────────────
+
+test("a funding-crowded gate sends the entry decision to the server; exits stay local", async () => {
+  const { tryLocalEval } = engine;
+  const strategy = makeStrategy(db);
+  const rules = (risk) => ({
+    long_entry: JSON.stringify({ operator: "AND", conditions: [{ field: "close", op: "lte", value: 100 }] }),
+    long_exit: JSON.stringify({ operator: "AND", conditions: [{ field: "close", op: "gte", value: 100 }] }),
+    risk: JSON.stringify({ mode: "scalp", ...risk }),
+  });
+
+  // Flat, no gate: the price rule is decided here.
+  const flat = new FakeExchange({ mid: 4 });
+  assert.equal((await tryLocalEval(strategy, rules({}), flat)).signal, "LONG");
+
+  // Flat, with either gate: no local answer, so the caller asks the server.
+  assert.equal(await tryLocalEval(strategy, rules({ funding_crowded_long_gate: true }), flat), null);
+  assert.equal(await tryLocalEval(strategy, rules({ funding_crowded_short_gate: true }), flat), null);
+
+  // In a position: the gate only concerns entries, the exit rule is still checked here.
+  const long = new FakeExchange({ mid: 4, szi: 5, entryPx: 3.9 });
+  assert.equal((await tryLocalEval(strategy, rules({ funding_crowded_long_gate: true }), long)).signal, "LONG");
+  assert.equal(flat.calls.length + long.calls.length, 0);
+});

@@ -336,6 +336,14 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
       return null;
     }
 
+    // "Funding is crowded" gates (agentsignal.app, 2026-12-02) need 30 days of funding
+    // history and the site's regime rules. Same treatment: the server decides entries,
+    // exits are still checked here.
+    if (!hasPosition && (risk.funding_crowded_long_gate || risk.funding_crowded_short_gate)) {
+      console.log(`[trader] 📡 Funding-crowded gate configured — deferring entry signal to server`);
+      return null;
+    }
+
     // When in a position, only the relevant exit conditions matter.
     // Unknown fields in entry rules (e.g. macd_cross) shouldn't block exit evaluation.
     const relevantConds = hasPosition

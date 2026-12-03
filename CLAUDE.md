@@ -353,3 +353,10 @@ Yield page → **Manage position** on any Uniswap V3 or V4 position (Base, Ether
 
 ## Signals page and the site's paid newest report (2026-12-02)
 The dashboard's Signals page (`market-signals.mjs`) shows COMPASS, RADAR and Crypto RADAR from agentsignal.app. The site's newest report is no longer free: the dated routes refuse the newest date with 403 (the body gives `newestFreeDate`) and `/api/crypto-radar` answers 402. `fetchMarketSignals` now sends `AGENT_API_KEY` with those three requests, only to the site's own address. With an account on a plan the newest readings come back as before. Without one, COMPASS and RADAR show the reading one behind, marked "the newest needs a plan", and Crypto RADAR says it needs a plan; neither is treated as an error. Trading is not affected: signals come from the signal route, which already sent the key.
+
+## Crypto.com Exchange: balances, read only (2026-12-02)
+`exchanges/cryptocom.mjs` reads what a Crypto.com **Exchange** account holds (`private/user-balance`) and has no other call: no order, cancel, transfer or withdraw, and a test asserts that. Keys `CRYPTOCOM_API_KEY` / `CRYPTOCOM_API_SECRET` in `.env`, set in Settings → Crypto.com; the owner was told to make the key with read permission only. The phone App has no API.
+- Portfolio: its own tab, counted in Total Value, Liquid USDC and the All tab's ring; a failed read is an error on the tab and holds back that hour's value point, like any venue. Cash plan: a source that says "sell it there".
+- Not a trading venue: it is not in the strategy exchange dropdowns, `execution.mjs`, the History tabs or the wallet list (which marks exchanges as able to trade).
+- **The signed call has not been run with a real key.** The docs site refused automated reading on the day, so signing and the response fields were written from the API as known; only the public ticker was checked live. The first read with the owner's key is the test. If it is refused the tab shows the exchange's code and message.
+- Next, if wanted: spot orders (then it joins the exchange lists above), sub-accounts, staking/Earn balances (not in `user-balance`).

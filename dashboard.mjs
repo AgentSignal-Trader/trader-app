@@ -1092,6 +1092,7 @@ function writeEnvValues(updates) {
 async function portfolioPage() {
   let coinbaseAccounts = [], coinbaseUsdValues = {}, krakenBalances = {}, krakenUsdValues = {}, openOrders = [];
   let hlAddress = null;
+  let cryptocomBalances = [], cryptocomError = null;     // Crypto.com Exchange, read only (exchanges/cryptocom.mjs)
   let krakenError = null;      // shown on the Kraken tab: a failed request is not "no balances"
   let coinbaseError = null, vaultError = null;
 
@@ -1150,6 +1151,17 @@ async function portfolioPage() {
     } catch (e) {
       console.error("[dashboard] Kraken balance fetch error:", e.message);
       krakenError = e.message;
+    }
+  }
+
+  // Crypto.com Exchange: balances only. Under one cent is dust; a row with no value given stays.
+  if (process.env.CRYPTOCOM_API_KEY && process.env.CRYPTOCOM_API_SECRET) {
+    try {
+      const { CryptoComExchange } = await import("./exchanges/cryptocom.mjs");
+      cryptocomBalances = (await new CryptoComExchange(process.env.CRYPTOCOM_API_KEY, process.env.CRYPTOCOM_API_SECRET).listBalances()).filter(b => b.usd == null || Math.abs(b.usd) >= 0.01);
+    } catch (e) {
+      console.error("[dashboard] Crypto.com balance fetch error:", e.message);
+      cryptocomError = e.message;
     }
   }
 
@@ -1377,7 +1389,8 @@ async function portfolioPage() {
   // ── Summary calculations ────────────────────────────────────────────────────
   const cbTotalUsd = Object.values(coinbaseUsdValues).reduce((s, v) => s + (v ?? 0), 0);
   const krTotalUsd = Object.values(krakenUsdValues).reduce((s, v) => s + (v ?? 0), 0);
-  const totalValue = hlEquity + cbTotalUsd + krTotalUsd + uniswapLiqUsd + schwabTotalUsd + walletsUsd;
+  const cdcTotalUsd = cryptocomBalances.reduce((s, b) => s + (b.usd ?? 0), 0);
+  const totalValue = hlEquity + cbTotalUsd + krTotalUsd + cdcTotalUsd + uniswapLiqUsd + schwabTotalUsd + walletsUsd;
 
   // Liquid USDC/USD across all exchanges
   const cbUsdcTotal = coinbaseAccounts
@@ -1386,7 +1399,8 @@ async function portfolioPage() {
   const krUsdcTotal = Object.entries(krakenBalances)
     .filter(([k]) => ["ZUSD","USDC","USDT"].includes(k))
     .reduce((s, [, v]) => s + parseFloat(v), 0);
-  const totalUsdc = hlAvailable + cbUsdcTotal + krUsdcTotal;
+  const cdcUsdcTotal = cryptocomBalances.filter(b => b.cash).reduce((s, b) => s + Math.max(0, b.amount - b.reserved), 0);
+  const totalUsdc = hlAvailable + cbUsdcTotal + krUsdcTotal + cdcUsdcTotal;
 
   // YTD P&L
   // Hyperliquid's own records where they can be read: the app's trade log misses
@@ -1460,6 +1474,7 @@ async function portfolioPage() {
       { name: "Hyperliquid", usd: hlTotalValue },
       { name: "Coinbase", usd: cbTotalUsd },
       { name: "Kraken", usd: krTotalUsd },
+      { name: "Crypto.com", usd: cdcTotalUsd },
       { name: "Schwab", usd: schwabTotalUsd },
       { name: hlAddress ? `Pools, ${shortAddr(hlAddress)}` : "Pools", usd: uniswapLiqUsd },
       ...walletCards.map(c => ({ name: c.e.name, usd: c.counted })),
@@ -1468,6 +1483,7 @@ async function portfolioPage() {
       hlAccounts.some(a => a.error) ? "Hyperliquid" : "",
       coinbaseError ? "Coinbase" : "",
       krakenError ? "Kraken" : "",
+      cryptocomError ? "Crypto.com" : "",
       schwabError ? "Schwab" : "",
       vaultError ? "Vultisig vault" : "",
       walletsError ? "Wallets on chain" : "",
@@ -1516,6 +1532,7 @@ async function portfolioPage() {
       <button id="ptab-hl"     onclick="switchPTab('hl')"     style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Hyperliquid</button>
       ${process.env.COINBASE_API_KEY ? `<button id="ptab-cb" onclick="switchPTab('cb')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Coinbase</button>` : ""}
       ${process.env.KRAKEN_API_KEY   ? `<button id="ptab-kr" onclick="switchPTab('kr')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Kraken</button>` : ""}
+      ${process.env.CRYPTOCOM_API_KEY ? `<button id="ptab-cdc" onclick="switchPTab('cdc')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Crypto.com</button>` : ""}
       ${schwab ? `<button id="ptab-schwab" onclick="switchPTab('schwab')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Schwab</button>` : ""}
       ${poolCount > 0 ? `<button id="ptab-uni" onclick="switchPTab('uni')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Pools (${poolCount})</button>` : ""}
       ${walletCards.length || walletsError ? `<button id="ptab-wal" onclick="switchPTab('wal')" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;border:none;cursor:pointer;transition:all 0.15s;background:transparent;color:rgba(255,255,255,0.5)">Wallets (${walletCards.length})</button>` : ""}
@@ -1610,6 +1627,27 @@ async function portfolioPage() {
         : `<p class="hint">No Kraken balances found.</p>`}
     </div>
 
+    <div id="ppane-cdc" style="display:none">
+      <div class="card" style="margin-bottom:1.5rem">
+        <div style="display:flex;gap:2rem;align-items:flex-start">
+          <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
+          <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${cdcTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
+        </div>
+      </div>
+      ${cryptocomBalances.length > 0 ? `<div class="card"><table>
+        <thead><tr><th>Asset</th><th>Balance</th><th>In open orders</th><th>Value (USD)</th></tr></thead>
+        <tbody>${cryptocomBalances.map(b => `<tr>
+            <td style="font-weight:600">${escHtml(b.currency)}</td>
+            <td>${(+b.amount.toPrecision(8)).toLocaleString(undefined, {maximumFractionDigits:8})}</td>
+            <td>${b.reserved > 0 ? (+b.reserved.toPrecision(8)).toLocaleString(undefined, {maximumFractionDigits:8}) : "—"}</td>
+            <td>${b.usd != null ? "$" + b.usd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—"}</td>
+          </tr>`).join("")}</tbody>
+      </table></div>
+      <p class="hint">Read only: the app shows this account and cannot trade or move anything on it.</p>` : cryptocomError
+        ? `<p class="hint" style="color:#f87171">Crypto.com could not be read: ${escHtml(cryptocomError)}. The balances here are missing from Total Value until this is fixed.</p>`
+        : `<p class="hint">No Crypto.com balances found.</p>`}
+    </div>
+
     <div id="ppane-schwab" style="display:none">
       ${schwab && !schwab.isAuthorized() ? `
         <div class="card" style="text-align:center;padding:2.5rem">
@@ -1693,7 +1731,7 @@ async function portfolioPage() {
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
-        ['all','hl','cb','kr','schwab','uni','wal','orders'].forEach(t => {
+        ['all','hl','cb','kr','cdc','schwab','uni','wal','orders'].forEach(t => {
           const pane = document.getElementById('ppane-' + t);
           const btn  = document.getElementById('ptab-' + t);
           if (pane) pane.style.display = t === tab ? '' : 'none';
@@ -2869,6 +2907,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     { key: "agentsignal",  icon: `<img src="/public/logo.png" alt="" style="width:16px;height:16px;border-radius:3px;vertical-align:middle">`,  label: "AgentSignal" },
     { key: "kraken",       icon: "🦑",  label: "Kraken" },
     { key: "coinbase",     icon: "🔵",  label: "Coinbase" },
+    { key: "cryptocom",    icon: "🦁",  label: "Crypto.com" },
     { key: "schwab",       icon: "📈",  label: "Schwab" },
     { key: "alpaca",       icon: "🦙",  label: "Alpaca" },
     { key: "alchemy",      icon: "🔮",  label: "Alchemy" },
@@ -3241,6 +3280,11 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         <input type="checkbox" name="ALPACA_PAPER" value="true" id="alpacaPaper" ${val("ALPACA_PAPER") === "true" ? "checked" : ""} style="width:auto;accent-color:#A8F1F7" />
         <label for="alpacaPaper" style="font-size:0.78rem;color:rgba(255,255,255,0.5);cursor:pointer">Paper trading mode</label>
       </div>
+    `,
+    cryptocom: `
+      <p style="font-size:0.78rem;color:rgba(255,255,255,0.5);line-height:1.5;margin:0">Crypto.com <strong>Exchange</strong> account (not the phone App, which has no API). Balances only: the app shows what the account holds on the Portfolio page and cannot trade or move anything. Make the key with <strong>read</strong> permission only, trading and withdrawals off.</p>
+      ${field("API Key", "CRYPTOCOM_API_KEY", val("CRYPTOCOM_API_KEY"), "password")}
+      ${field("API Secret", "CRYPTOCOM_API_SECRET", val("CRYPTOCOM_API_SECRET"), "password")}
     `,
     coinbase: `
       ${field("API Key", "COINBASE_API_KEY", val("COINBASE_API_KEY"), "password")}
@@ -5630,6 +5674,7 @@ const server = createServer(async (req, res) => {
                           "KRAKEN_API_KEY","KRAKEN_API_SECRET",
                           "ALPACA_API_KEY","ALPACA_API_SECRET",
                           "COINBASE_API_KEY","COINBASE_API_SECRET","COINBASE_API_PASSPHRASE",
+                          "CRYPTOCOM_API_KEY","CRYPTOCOM_API_SECRET",
                           "X402_PAYMENT_NETWORK","ALCHEMY_API_KEY",
                           "SCHWAB_API_KEY","SCHWAB_APP_SECRET","SCHWAB_REDIRECT_URI",
                           "AGENT_API_KEY","CLAUDE_ANALYST_MODEL","CLAUDE_ANALYST_DAILY_CAP"]) {

@@ -68,7 +68,7 @@ export function stepFor(source, item) {
 
   if (source.kind === "exchange") {
     const rate = COST[source.venue.toLowerCase()] ?? 0.005;
-    const s = { ...base, action: `Sell ${sym} for dollars at market`, cost_usd: cost(rate), note: "The app can reach this exchange; a one-step sell is not built yet" };
+    const s = { ...base, action: `Sell ${sym} for dollars at market`, cost_usd: cost(rate), note: source.signs === "none" ? "The app only reads this exchange: sell it there" : "The app can reach this exchange; a one-step sell is not built yet" };
     if (item.type === "staked") { s.action = `Unstake ${sym}, then sell`; s.flags.push("Staked: unstaking can take days before it can be sold"); }
     return s;
   }
@@ -175,6 +175,22 @@ export async function gatherSources({ env = process.env } = {}) {
         try { value = amount * await kr.getMidPrice(sym === "DOGE" ? "XDG" : sym); } catch {}
         if (value != null && value < 0.25) { src.hidden = (src.hidden ?? 0) + 1; continue; }
         src.items.push({ asset: sym, amount, value_usd: value, type: staked ? "staked" : "spot" });
+      }
+    });
+    if (got?.error) src.error = got.error;
+    sources.push(src);
+  }
+
+  // Crypto.com Exchange: read only, so every step there is done on the exchange itself
+  if (env.CRYPTOCOM_API_KEY && env.CRYPTOCOM_API_SECRET) {
+    const src = { id: "cryptocom", venue: "Crypto.com", name: "Crypto.com", kind: "exchange", signs: "none", role: "watch", items: [] };
+    const got = await settle("Crypto.com", async () => {
+      const { CryptoComExchange } = await import("./exchanges/cryptocom.mjs");
+      for (const b of await new CryptoComExchange(env.CRYPTOCOM_API_KEY, env.CRYPTOCOM_API_SECRET).listBalances()) {
+        if (!(b.amount > 0)) continue;
+        if (CASH_SYMBOLS.has(b.currency)) { src.items.push({ asset: b.currency, amount: b.amount, value_usd: b.usd ?? b.amount, type: "cash" }); continue; }
+        if (b.usd != null && b.usd < 0.25) { src.hidden = (src.hidden ?? 0) + 1; continue; }
+        src.items.push({ asset: b.currency, amount: b.amount, value_usd: b.usd, type: "spot" });
       }
     });
     if (got?.error) src.error = got.error;

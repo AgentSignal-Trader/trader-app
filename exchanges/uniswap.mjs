@@ -14,7 +14,7 @@
  *   - No resting stop order. A stop-loss is only looked at when the strategy runs.
  *   - The signal is worked out from another venue's price. A swap is refused when the
  *     pool's price is more than 3% from the market price (lp/swap.mjs). That price must be
- *     under five minutes old: a buy without one is refused, a sale goes ahead without the check.
+ *     under fifteen minutes old: a buy without one is refused, a sale goes ahead without the check.
  *   - A swap that was sent and not yet seen on chain is remembered. Nothing else is
  *     traded for the strategy until it is settled, so it can never be sent twice.
  *   - Buys through one wallet are capped per day (UNISWAP_MAX_DAILY_USD, default 100).

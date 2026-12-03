@@ -37,13 +37,17 @@ export const SWAP_CHAINS = ["base"];
 /** A pool must hold this many times what a trade takes out of it. */
 export const THIN = 20n;
 export const MAX_OFF_MARKET = MAX_UNDER_MARKET;
-/** A market price older than this is not used to judge a pool: it says where the price was, not where it is. */
-export const MAX_MARKET_AGE_S = 300;
+/**
+ * A market price older than this is not used to judge a pool: it says where the price was, not where it is.
+ * Fifteen minutes, because the source was seen 1 to 5.5 minutes behind on 2026-12-02 (its answers are held
+ * per address for several minutes), and the check is for a pool 3% or more from reality, not for the last tick.
+ */
+export const MAX_MARKET_AGE_S = 900;
 const LLAMA = { base: "base", ethereum: "ethereum", arbitrum: "arbitrum" };
 
 /**
  * The token's price away from its pool, with its age.  → { price, ageS, fresh } | null (none known, or the source did not answer)
- * The source (DefiLlama) refreshes on its own clock, a minute or two behind as a rule and sometimes more,
+ * The source (DefiLlama) refreshes on its own clock, one to several minutes behind,
  * so every answer carries when it was taken. lp/prices.mjs drops that; it is for showing, this is for judging.
  */
 export async function marketPrice(chainKey, token, deps = {}) {

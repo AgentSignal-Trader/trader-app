@@ -230,14 +230,14 @@ test("the market price carries its age: an old one or none stops a buy, and a sa
   const at = Date.parse("2026-12-02T12:00:00Z"), stamp = at / 1000;
   const answer = (timestamp, price = 2000) => ({ fetch: async () => ({ ok: true, json: async () => ({ coins: { ["base:" + WETH.address.toLowerCase()]: { price, timestamp } } }) }), now: () => at });
   assert.deepEqual(await swap.marketPrice("base", WETH, answer(stamp - 90)), { price: 2000, ageS: 90, fresh: true });
-  assert.deepEqual(await swap.marketPrice("base", WETH, answer(stamp - 900)), { price: 2000, ageS: 900, fresh: false });
+  assert.deepEqual(await swap.marketPrice("base", WETH, answer(stamp - 1800)), { price: 2000, ageS: 1800, fresh: false });
   assert.equal(await swap.marketPrice("base", WETH, { fetch: async () => ({ ok: true, json: async () => ({ coins: {} }) }) }), null);
   assert.equal(await swap.marketPrice("base", WETH, { fetch: async () => { throw new Error("down"); } }), null);
 
   const { x, deps, swaps } = venue("v-8");
   await x.getMidPrice(); await x.placeMarketOrder("ETH", "buy", 0.01);
-  deps.marketPrice = async () => ({ price: 1500, ageS: 900, fresh: false });
-  await assert.rejects(x.placeMarketOrder("ETH", "buy", 0.01), /Nothing was bought: the market price for WETH is 15 minutes old/);
+  deps.marketPrice = async () => ({ price: 1500, ageS: 1800, fresh: false });
+  await assert.rejects(x.placeMarketOrder("ETH", "buy", 0.01), /Nothing was bought: the market price for WETH is 30 minutes old/);
   deps.marketPrice = async () => null;
   await assert.rejects(x.placeMarketOrder("ETH", "buy", 0.01), /Nothing was bought: there is no market price for WETH/);
   assert.equal(swaps.length, 1);

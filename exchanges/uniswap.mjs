@@ -3,7 +3,8 @@
  * chain's dollar token, FLAT sells it back. Same five methods as the other venues.
  *
  * Owner's decisions, 2026-12-02:
- *   - A strategy may swap unattended, but only from a wallet whose role is Automated.
+ *   - A strategy may swap unattended, but only from a wallet whose role is Automated. That is a wallet whose key
+ *     the app holds, or (2026-12-03) a Fast Vault the owner allowed to sign unattended (vaults.mjs `storePassword`).
  *     Liquidity actions (lp/actions.mjs) stay "owner's click only".
  *   - The position is what THIS strategy bought and still holds (db `swap_holdings`),
  *     never the wallet's whole balance. FLAT sells only that.
@@ -73,18 +74,45 @@ export async function uniswapExchangeFor(strategy, deps = {}) {
   if ((strategy.leverage ?? 1) > 1) throw new Error(`${strategy.name} is set to ${strategy.leverage}x. A Uniswap strategy buys the token itself, so there is no leverage: set it to 1x.`);
   const w = strategy.wallet_id ? db.getWallet(strategy.wallet_id) : db.getTradingWallet();
   if (!w) throw new Error(strategy.wallet_id ? "The wallet chosen for this strategy is no longer in the app." : "No trading wallet is set. Pick one in Settings → Wallets.");
-  if (!w.key) throw new Error(`${w.name} cannot sign on its own (a watched address or a vault), so a strategy cannot swap with it unattended.`);
-  if (w.hl_account) throw new Error(`${w.name} is a Hyperliquid trading-only key. It holds nothing on chain, so it cannot swap. Choose a wallet with funds on ${lpChain(chainKey).name} for this strategy.`);
   const { walletBook } = deps.walletBook ? deps : await import("../wallet-book.mjs");
   const entry = walletBook().find(e => e.id === w.id);
+  let sender = null;
+  if (w.vault) {
+    // A vault share. Only a Fast Vault whose password the owner stored for this can sign with nobody at the screen.
+    if (entry?.kind !== "fast_vault") throw new Error(`${w.name} is a Secure Vault: every signature needs its other device, so a strategy cannot swap with it unattended.`);
+    if (!entry.unattended) throw new Error(`${w.name} is a Fast Vault that may not sign unattended yet. Allow it on the vault's row in Settings → Wallets, or choose another wallet.`);
+    if (!lpChain(chainKey).vault) throw new Error(`Vultisig cannot sign on ${lpChain(chainKey).name}, so ${w.name} cannot swap there.`);
+    sender = (deps.vaultSender ?? vaultSender)(w.id, entry.address);
+  } else if (!w.key) throw new Error(`${w.name} cannot sign on its own (a watched address), so a strategy cannot swap with it unattended.`);
+  if (w.hl_account) throw new Error(`${w.name} is a Hyperliquid trading-only key. It holds nothing on chain, so it cannot swap. Choose a wallet with funds on ${lpChain(chainKey).name} for this strategy.`);
   if (entry?.role !== "automated") throw new Error(`${w.name} is not set to Automated, so a strategy may not swap with it unattended. Change its role in Settings → Wallets, or choose another wallet.`);
   const token = await tokenFor(strategy, deps);
-  return new UniswapExchange({ strategyId: strategy.id, chain: chainKey, token, key: w.key, db, deps, dailyLimitUsd: w.daily_buy_limit_usd ?? null, walletName: w.name });
+  return new UniswapExchange({ strategyId: strategy.id, chain: chainKey, token, key: w.key, sender, db, deps, dailyLimitUsd: w.daily_buy_limit_usd ?? null, walletName: w.name });
+}
+
+/**
+ * How a Fast Vault sends a transaction for a strategy: Vultisig's server co-signs with the stored password and the app
+ * sends it (lp/send.mjs `vaultRun`, the path the owner's first vault swap on Base took on 2026-12-01).
+ * A transaction that was signed and not seen in time has no hash yet: `confirmed: false, hash: null`.
+ */
+export function vaultSender(vaultId, address) {
+  return {
+    owner: getAddress(address), vaultId,
+    async send(chainKey, tx, deps = {}) {
+      const { signUnattended } = await import("../vaults.mjs");
+      const { vaultRun } = await import("../lp/send.mjs");
+      const r = await signUnattended(vaultId, vaultRun(chainKey, tx, deps));
+      if (r.seen) return { hash: r.hash, receipt: r.receipt, confirmed: !!r.receipt };
+      if (r.failed) throw new Error(r.note);
+      console.warn(`[uniswap] ${r.note}`);
+      return { hash: null, receipt: null, confirmed: false };
+    },
+  };
 }
 
 export class UniswapExchange {
   /** `dailyLimitUsd`: the most strategies may buy through this wallet in a UTC day, set by the owner. Null = no limit. */
-  constructor({ strategyId, chain = "base", token, key, db, deps = {}, dailyLimitUsd = null, walletName = "this wallet" }) {
+  constructor({ strategyId, chain = "base", token, key = null, sender = null, db, deps = {}, dailyLimitUsd = null, walletName = "this wallet" }) {
     this.strategyId = strategyId;
     this.dailyLimitUsd = dailyLimitUsd > 0 ? Number(dailyLimitUsd) : null;
     this.walletName = walletName;
@@ -92,7 +120,8 @@ export class UniswapExchange {
     this.token = token;
     this.usd = usdToken(this.chain);
     this.key = key;
-    this.owner = getAddress(privateKeyToAccount(key).address);
+    this.sender = sender;                      // a Fast Vault signing unattended, in place of a key
+    this.owner = getAddress(sender ? sender.owner : privateKeyToAccount(key).address);
     this.db = db;
     this.deps = deps;
     this.now = deps.now ?? Date.now;
@@ -142,24 +171,27 @@ export class UniswapExchange {
     if (!h?.pending) return;
     const p = JSON.parse(h.pending);
     const [tokenIn, tokenOut] = p.side === "buy" ? [this.usd, this.token] : [this.token, this.usd];
-    const done = await (this.deps.settleSwap ?? swap.settleSwap)(this.chain, { hash: p.hash, owner: this.owner, tokenIn, tokenOut }, this.deps);
+    const done = await (this.deps.settleSwap ?? swap.settleSwap)(this.chain, { hash: p.hash, owner: this.owner, tokenIn, tokenOut, find: p.find ?? null }, this.deps);
+    const named = p.hash ?? "signed by the vault";
     if (!done) {
-      const known = await this._client.getTransaction({ hash: p.hash }).catch(() => null);
+      // A vault's transaction has no hash until it is seen; nobody else holds the signed copy, so half an hour unseen is dropped.
+      const known = p.hash ? await this._client.getTransaction({ hash: p.hash }).catch(() => null) : null;
       if (!known && this.now() - p.sent_at > DROPPED_AFTER_MS) {
-        console.warn(`[uniswap] The swap ${p.hash} was never mined and the chain no longer knows it. Forgotten; nothing changed.`);
+        console.warn(`[uniswap] The swap (${named}) was never mined and the chain no longer knows it. Forgotten; nothing changed.`);
         this.db.setSwapPending(this.strategyId, this._ref, null);
         return;
       }
-      throw new Error(`A swap sent earlier (${p.hash}) has not been seen on ${lpChain(this.chain).name} yet. Nothing else is traded for this strategy until it is.`);
+      throw new Error(`A swap sent earlier (${named}) has not been seen on ${lpChain(this.chain).name} yet. Nothing else is traded for this strategy until it is.`);
     }
-    if (done.failed) { this.db.setSwapPending(this.strategyId, this._ref, null); console.warn(`[uniswap] The swap ${p.hash} failed on chain. Nothing changed but the network fee.`); return; }
+    if (done.failed) { this.db.setSwapPending(this.strategyId, this._ref, null); console.warn(`[uniswap] The swap (${named}) failed on chain. Nothing changed but the network fee.`); return; }
+    const hash = done.hash ?? p.hash;
     const before = this.db.getSwapHolding(this.strategyId);
-    const f = this._record(p.side, p.hash, done.spent, done.received);
+    const f = this._record(p.side, hash, done.spent, done.received);
     this.db.setSwapPending(this.strategyId, this._ref, null);
     const cost = before && BigInt(before.amount_raw) > 0n ? Number(formatUnits(BigInt(before.cost_usd_raw), this.usd.decimals)) / Number(formatUnits(BigInt(before.amount_raw), this.token.decimals)) : 0;
     const action = p.side === "buy" ? `ENTERED LONG ${f.tokens} ${this.token.symbol} @ ~$${f.price.toLocaleString()} (1x, seen late)` : `CLOSED ${f.tokens} ${this.token.symbol} @ ~$${f.price.toLocaleString()} (seen late)`;
     this.db.insertTrade({ strategy_id: this.strategyId, action, asset: p.asset ?? this.token.symbol, size: f.tokens, price: f.price, leverage: 1,
-      pnl: p.side === "sell" && cost > 0 ? Math.round((f.price - cost) * f.tokens * 100) / 100 : null, result: filled(f.tokens, f.price, { chain: this.chain, hash: p.hash, side: p.side }) });
+      pnl: p.side === "sell" && cost > 0 ? Math.round((f.price - cost) * f.tokens * 100) / 100 : null, result: filled(f.tokens, f.price, { chain: this.chain, hash, side: p.side }) });
   }
 
   /** What the strategy holds, in the token's smallest unit: its ledger amount, or the wallet's balance when that is less. */
@@ -189,10 +221,10 @@ export class UniswapExchange {
 
   async _swap(side, amountIn, asset) {
     const marketUsd = await this._marketUsd(side);
-    const r = await (this.deps.runSwap ?? swap.runSwap)(this.chain, { token: this.token, side, amountIn, marketUsd, key: this.key }, this.deps);
+    const r = await (this.deps.runSwap ?? swap.runSwap)(this.chain, { token: this.token, side, amountIn, marketUsd, key: this.key, sender: this.sender }, this.deps);
     if (!r.confirmed) {
-      this.db.setSwapPending(this.strategyId, this._ref, { hash: r.hash, side, asset, sent_at: this.now() });
-      throw new Error(`The swap was sent (${r.hash}) and has not been seen on ${lpChain(this.chain).name} yet. It is looked for again on the next run; nothing is sent twice.`);
+      this.db.setSwapPending(this.strategyId, this._ref, { hash: r.hash ?? null, find: r.find ?? null, side, asset, sent_at: this.now() });
+      throw new Error(`The swap was sent (${r.hash ?? "signed by the vault"}) and has not been seen on ${lpChain(this.chain).name} yet. It is looked for again on the next run; nothing is sent twice.`);
     }
     const f = this._record(side, r.hash, r.spent, r.received);
     console.log(`[uniswap] ${side === "buy" ? "Bought" : "Sold"} ${f.tokens} ${this.token.symbol} for $${f.dollars.toFixed(2)} (${r.quote?.words ?? "Uniswap V3"}) ${r.hash}`);

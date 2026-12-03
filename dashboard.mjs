@@ -479,10 +479,11 @@ const ROLE_BADGE = { watch: ["Watch", "rgba(255,255,255,0.45)"], manual: ["Manua
  */
 function uniswapWalletOptions() {
   let rows = [];
-  try { rows = walletBook().filter(e => e.source === "wallets" && e.kind === "eoa" && e.can_sign && !e.is_vault && !e.key_missing); } catch { /* the first choice still works */ }
+  // Key wallets, and Fast Vaults (which can sign unattended once the owner allows it). Never a Secure Vault: it needs the phone.
+  try { rows = walletBook().filter(e => e.source === "wallets" && e.can_sign && !e.key_missing && (e.kind === "eoa" || e.kind === "fast_vault")); } catch { /* the first choice still works */ }
   const short = a => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
   return `<option value="">The trading wallet</option>` + rows.map(e =>
-    `<option value="${escHtml(e.id)}">${escHtml(e.name)} ${short(e.address)}${e.is_trading ? " (the trading wallet)" : ""}${e.role === "automated" ? "" : " — not set to Automated"}</option>`).join("");
+    `<option value="${escHtml(e.id)}">${escHtml(e.name)} ${short(e.address)}${e.kind === "fast_vault" ? " (Fast Vault)" : ""}${e.is_trading ? " (the trading wallet)" : ""}${e.role === "automated" ? "" : e.kind === "fast_vault" ? " — unattended signing not allowed yet" : " — not set to Automated"}</option>`).join("");
 }
 
 function escHtml(v) {
@@ -6320,6 +6321,14 @@ const server = createServer(async (req, res) => {
         if (url === "/api/vaults/remove") return json({ ok: true, ...v.removeShare(String(body.id)) });
         if (url === "/api/vaults/test") return json({ ok: true, job: v.startPairingTest({ id: String(body.id), password: String(body.password ?? "") }) });
         if (url === "/api/vaults/cancel") return json({ ok: true, job: v.cancelJob(String(body.id)) });
+        // Unattended signing with a Fast Vault (vaults.mjs storePassword): the password is proved, kept in the Keychain,
+        // and the vault becomes Automated in one step, because that is the one thing the owner is agreeing to.
+        if (url === "/api/vaults/allow-unattended") {
+          const out = await v.storePassword({ id: String(body.id), password: String(body.password ?? "") });
+          (await import("./wallet-book.mjs")).setRole(String(body.id), "automated");
+          return json({ ok: true, ...out });
+        }
+        if (url === "/api/vaults/stop-unattended") return json({ ok: true, ...v.removeStoredPassword(String(body.id)) });
         if (url === "/api/vaults/forget") return json({ ok: true, ...v.forgetPassword(String(body.id)) });
         if (url === "/api/vaults/collect-preview" || url === "/api/vaults/collect") {
           // Collect a Uniswap position's fees with a vault and its other device (vault-actions.mjs)

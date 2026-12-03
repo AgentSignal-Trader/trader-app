@@ -6,7 +6,8 @@
  *
  *   quoteSwap   reads the pools and says what a trade would pay. Signs nothing.
  *   routeTx     the swap as one transaction.
- *   runSwap     allowance for the exact amount, then the swap, with a key the app holds.
+ *   runSwap     allowance for the exact amount, then the swap, with a key the app holds or with a
+ *               `sender` (a Fast Vault allowed to sign unattended: exchanges/uniswap.mjs `vaultSender`).
  *
  * Everything is an ERC-20: "ETH" is bought and held as WETH, so no ETH is sent with a call.
  *
@@ -189,13 +190,16 @@ async function feeCheck(chainKey, tx, owner, deps) {
 /**
  * Do a swap with a key the app holds.
  * → { hash, confirmed: true, spent, received, quote, allowanceHash }      spent/received in smallest units, read from the receipt
- *   { hash, confirmed: false, quote }                                    sent, no receipt yet: it may still land. Never send it again.
+ *   { hash, confirmed: false, quote, find }                              sent, not seen yet: it may still land. Never send it again.
+ *                                                                        A vault's transaction has no hash until it is seen: `hash` is then null
+ *                                                                        and `find` says where to look for it (settleSwap).
+ * `sender` instead of `key`: { owner, send(chainKey, tx, deps) → { hash, receipt, confirmed } }.
  * Throws when nothing was swapped, saying why. A step that already happened (the allowance) is named in the message.
  * `deps.preview` returns the quote and signs nothing.
  */
-export async function runSwap(chainKey, { token, side, amountIn, slippageBps, marketUsd = null, key }, deps = {}) {
+export async function runSwap(chainKey, { token, side, amountIn, slippageBps, marketUsd = null, key, sender = null }, deps = {}) {
   const chain = swapChain(chainKey), client = deps.client ?? lpClient(chainKey);
-  const owner = getAddress(privateKeyToAccount(key).address);
+  const owner = getAddress(sender ? sender.owner : privateKeyToAccount(key).address);
   const quote = await (deps.quoteSwap ?? quoteSwap)(chainKey, { token, side, amountIn, slippageBps, marketUsd }, deps);
   if (!quote.ok) throw new Error(quote.reason);
   if (deps.preview) return { preview: true, quote, owner };
@@ -203,16 +207,17 @@ export async function runSwap(chainKey, { token, side, amountIn, slippageBps, ma
   const held = await client.readContract({ address: quote.tokenIn.address, abi: ERC20_ABI, functionName: "balanceOf", args: [owner] });
   if (held < quote.amountIn) throw new Error(`The wallet holds ${units(held, quote.tokenIn.decimals)} ${quote.tokenIn.symbol} on ${chain.name}, less than the ${units(quote.amountIn, quote.tokenIn.decimals)} this swap needs. Nothing was sent.`);
 
-  const dryRun = deps.dryRun ?? send.dryRun, sendWithKey = deps.sendWithKey ?? send.sendWithKey;
+  const dryRun = deps.dryRun ?? send.dryRun;
+  const sendTx = sender ? tx => sender.send(chainKey, tx, deps) : tx => (deps.sendWithKey ?? send.sendWithKey)(chainKey, tx, key, deps);
   let allowanceHash = null;
   const allowed = await (deps.allowanceOf ?? send.allowanceOf)(client, quote.tokenIn, owner, chain.v3.router);
   if (allowed < quote.amountIn) {
     const approve = approveTx(chainKey, quote.tokenIn, chain.v3.router, quote.amountIn, owner);
     await dryRun(chainKey, approve, owner, deps);
     await feeCheck(chainKey, approve, owner, deps);
-    const a = await sendWithKey(chainKey, approve, key, deps);
+    const a = await sendTx(approve);
     allowanceHash = a.hash;
-    if (!a.confirmed) throw new Error(`The allowance was sent (${a.hash}) and has not been seen on ${chain.name} yet. Nothing was swapped.`);
+    if (!a.confirmed) throw new Error(`The allowance was sent${a.hash ? ` (${a.hash})` : ""} and has not been seen on ${chain.name} yet. Nothing was swapped.`);
   }
 
   const tx = routeTx(quote, owner);
@@ -222,18 +227,31 @@ export async function runSwap(chainKey, { token, side, amountIn, slippageBps, ma
   } catch (e) {
     throw new Error(allowanceHash ? `${e.message} The allowance for ${quote.tokenIn.symbol} was given (${allowanceHash}) and stays until it is used.` : e.message);
   }
-  const sent = await sendWithKey(chainKey, tx, key, deps);
-  if (!sent.confirmed) return { hash: sent.hash, confirmed: false, quote, allowanceHash };
+  // Where to look later for a transaction that was signed and has not been seen: the paying pool's Swap to the owner,
+  // from this block on, and the owner's transaction count now (used and no Swap = it failed).
+  const find = sender ? { pool: quote.hops.at(-1).pool, fromBlock: String(await client.getBlockNumber()), nonce: await client.getTransactionCount({ address: owner }) } : null;
+  const sent = await sendTx(tx);
+  if (!sent.confirmed) return { hash: sent.hash ?? null, confirmed: false, quote, allowanceHash, find };
   const [netIn, netOut] = await (deps.netChanges ?? send.netChanges)(chainKey, sent.receipt, owner, [quote.tokenIn, quote.tokenOut], deps);
   return { hash: sent.hash, confirmed: true, spent: -netIn, received: netOut, quote, allowanceHash };
 }
 
-/** What a swap that was sent earlier did, once its receipt exists.  → null (not mined yet) | { failed: true } | { spent, received } */
-export async function settleSwap(chainKey, { hash, owner, tokenIn, tokenOut }, deps = {}) {
+/**
+ * What a swap that was sent earlier did, once it is on chain.  → null (not seen yet) | { failed: true } | { spent, received, hash }
+ * With no hash (a vault's transaction that was not seen in time), it is looked for by `find`: the pool's Swap to the owner
+ * since `fromBlock`. None there and the owner's transaction count has moved on: it was mined and did nothing.
+ */
+export async function settleSwap(chainKey, { hash, owner, tokenIn, tokenOut, find = null }, deps = {}) {
   const client = deps.client ?? lpClient(chainKey);
+  if (!hash) {
+    if (!find) return null;
+    const logs = await client.getLogs({ address: find.pool, event: POOL_SWAP_EVENT, args: { recipient: getAddress(owner) }, fromBlock: BigInt(find.fromBlock) }).catch(() => []);
+    if (logs.length) hash = logs.at(-1).transactionHash;
+    else return (await client.getTransactionCount({ address: getAddress(owner) }).catch(() => find.nonce)) > find.nonce ? { failed: true } : null;
+  }
   const receipt = await client.getTransactionReceipt({ hash }).catch(() => null);
   if (!receipt) return null;
   if (receipt.status !== "success") return { failed: true };
   const [netIn, netOut] = await (deps.netChanges ?? send.netChanges)(chainKey, receipt, getAddress(owner), [tokenIn, tokenOut], deps);
-  return { spent: -netIn, received: netOut };
+  return { spent: -netIn, received: netOut, hash };
 }

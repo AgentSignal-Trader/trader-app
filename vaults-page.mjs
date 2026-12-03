@@ -50,11 +50,15 @@ export function renderVaultsSection(shares) {
         <div style="flex:1;min-width:0">
           <div class="vs-name">${esc(s.name)}</div>
           <div class="vs-addr">${esc(s.address)}</div>
-          <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
+          <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.unattended ? ` <strong style="color:#4ade80">Strategies may sign with this vault unattended:</strong> its password is kept in the Keychain.` : s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
             ${s.file_present === false ? `<br><span class="vs-bad">The share file is missing from this computer. Remove this entry and add the share again.</span>` : ""}</div>
         </div>
         <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)"><input type="checkbox" ${s.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />Portfolio</label>
         <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="Show this vault's Uniswap positions on the Yield page"><input type="checkbox" ${s.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />Uniswap</label>
+        ${s.kind === "fast_vault" && s.unattended ? `<label style="display:flex;align-items:center;gap:0.3rem;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="The most strategies may buy through this vault in a day on Uniswap, in dollars. Empty: no limit. Sales are never limited.">Buys a day $<input type="text" inputmode="decimal" autocomplete="off" placeholder="no limit" value="${esc(s.daily_buy_limit_usd ?? "")}" data-wallet="${esc(s.id)}" data-was="${esc(s.daily_buy_limit_usd ?? "")}" onchange="setWalletDailyLimit(this)" style="width:5rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fafafa;padding:0.2rem 0.4rem;font-size:0.74rem" /></label>` : ""}
+        ${s.kind === "fast_vault" ? (s.unattended
+          ? `<button type="button" class="vs-btn" data-vs-stop="${esc(s.id)}" data-name="${esc(s.name)}">Stop unattended signing</button>`
+          : `<button type="button" class="vs-btn" data-vs-allow="${esc(s.id)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Allow unattended signing…</button>`) : ""}
         <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" data-other="${esc(others.join(", "))}" data-mine="${esc(s.localPartyId ?? "")}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
         <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
       </div>`;
@@ -154,6 +158,33 @@ function vaultsClient(root) {
       say("Share removed", "ok");
       setTimeout(() => location.reload(), 600);
     });
+  }));
+
+  // ── Unattended signing with a Fast Vault ──
+  root.querySelectorAll("[data-vs-allow]").forEach(btn => btn.addEventListener("click", () => {
+    const box = dialog("<h3>Let strategies sign with " + esc(btn.dataset.name) + "?</h3>"
+      + "<p>Strategies will be able to buy and sell with this vault <strong>with nobody approving</strong>. For that the app keeps the vault password in the Keychain and gives it to Vultisig's server each time it signs.</p>"
+      + "<p><strong>The password is this vault's whole second factor.</strong> With the share and the password both on this computer, whoever controls the computer can sign alone. Keep only working funds in this vault, and set a daily buy limit.</p>"
+      + "<p>The password is checked first: the app and Vultisig's server sign a message that moves nothing.</p>"
+      + '<label>Vault password<input type="password" id="vsAllowPw" autocomplete="off"></label>'
+      + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsAllowGo">Allow</button></div>');
+    const go = async () => {
+      const b = box.querySelector("#vsAllowGo");
+      b.disabled = true; b.textContent = "Checking the password…";
+      const r = await post("/api/vaults/allow-unattended", { id: btn.dataset.vsAllow, password: box.querySelector("#vsAllowPw").value });
+      if (!r.ok) { b.disabled = false; b.textContent = "Allow"; return say(r.error || "Could not allow it", "err"); }
+      say("Strategies may now sign with this vault", "ok");
+      setTimeout(() => location.reload(), 700);
+    };
+    box.querySelector("#vsAllowGo").addEventListener("click", go);
+    const pw = box.querySelector("#vsAllowPw");
+    pw.focus(); pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  }));
+  root.querySelectorAll("[data-vs-stop]").forEach(btn => btn.addEventListener("click", async () => {
+    const r = await post("/api/vaults/stop-unattended", { id: btn.dataset.vsStop });
+    if (!r.ok) return say(r.error || "Could not stop it", "err");
+    say("Password deleted. This vault asks you again for every signature.", "ok");
+    setTimeout(() => location.reload(), 700);
   }));
 
   // ── Test signing ──

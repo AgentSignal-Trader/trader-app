@@ -142,6 +142,8 @@ export function deleteSecret(name) {
 /** Names for the secrets this app keeps. */
 export const walletSecret = walletId => `wallet:${walletId}`;
 export const cosmosSecret = walletId => `cosmos:${walletId}`;
+/** A Fast Vault's password, kept only when the owner allowed unattended signing with that vault (vaults.mjs). */
+export const vaultSecret = vaultId => `vault-pass:${vaultId}`;
 export const VAULT_PASSWORD = "vultisig-pass";
 
 /** Tests only: start again with an empty in-memory store. */

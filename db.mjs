@@ -576,7 +576,7 @@ export function listWalletRowsRaw() {
 
 /** Every row, watched ones included, with the key column left out. For the wallet list. */
 export function listWalletBookRows() {
-  return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at,
+  return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at, daily_buy_limit_usd,
                             (key NOT IN ${NO_KEY_SQL}) AS has_key, (key = '${KEY_VAULT}') AS is_vault, (key = '${KEY_COSMOS}') AS is_cosmos_key
                      FROM wallets ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC`).all();
 }

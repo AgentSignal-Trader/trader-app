@@ -12,7 +12,11 @@
  *   Fast Vault    the other share is on VultiServer, which co-signs for whoever
  *                 presents the share and the vault password.
  *
- * Nothing here stores a password. A share file that is encrypted stays
+ * A password is stored in ONE case only: the owner allowed unattended signing with a
+ * Fast Vault (`storePassword`, 2026-12-03), so strategies can use it as an Automated
+ * wallet. It is then kept in the Keychain, never in a file. Read the note at
+ * `storePassword` before changing anything about it. Otherwise nothing is stored:
+ * a share file that is encrypted stays
  * encrypted on disk, and its password is asked for when it is needed.
  * When the owner ticks "remember for 10 minutes", a password that has just
  * worked is held in this process's memory for that long (`remembered`), so the
@@ -51,7 +55,8 @@ import { resolve } from "path";
 import { randomBytes } from "crypto";
 import { hashMessage } from "viem";
 import { DATA_DIR } from "./paths.mjs";
-import { insertVaultWallet, deleteWallet, listWalletBookRows } from "./db.mjs";
+import { insertVaultWallet, deleteWallet, listWalletBookRows, setWalletMeta } from "./db.mjs";
+import { getSecret, hasSecret, setSecret, deleteSecret, vaultSecret } from "./secrets.mjs";
 
 export const VAULTS_DIR = resolve(DATA_DIR, "vaults");
 const shareFile = id => resolve(VAULTS_DIR, `${id}.vult`);
@@ -131,7 +136,7 @@ export function shareInfo(id) {
 /** Every vault share in the wallet list, with what is known about each. */
 export function listShares() {
   return listWalletBookRows().filter(r => r.is_vault).map(r => ({
-    id: r.id, name: r.name, address: r.address, kind: r.kind,
+    id: r.id, name: r.name, address: r.address, kind: r.kind, role: r.role, unattended: passwordStored(r.id), daily_buy_limit_usd: r.daily_buy_limit_usd ?? null,
     show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
     ...(shareInfo(r.id) ?? { file_present: false }),
   }));
@@ -142,8 +147,71 @@ export function removeShare(id) {
   const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
   if (!row) throw new Error("No vault share with that id.");
   deleteWallet(id);
+  try { deleteSecret(vaultSecret(id)); } catch { /* none was stored */ }
   for (const f of [shareFile(id), infoFile(id)]) { try { unlinkSync(f); } catch {} }
   return { removed: id, name: row.name };
+}
+
+// ── Unattended signing with a Fast Vault (owner's choice, 2026-12-03) ────────
+//
+// The owner asked for Fast Vaults to be usable by strategies: "I personally am moving more
+// towards that setup." A Fast Vault's other party is Vultisig's server, which co-signs for
+// whoever presents the share and the vault password. So unattended signing needs the password
+// kept where the app can read it without the owner: the Keychain, under `vaultSecret(id)`.
+//
+// What that means, and what the owner was told before saying yes: THE PASSWORD IS THE WHOLE
+// SECOND FACTOR. With the share and the password both on this Mac, whoever controls the Mac can
+// sign alone, the same exposure as a key in the Keychain. What is still gained over a key
+// wallet: the whole private key never exists in one place. What is added: nothing can be signed
+// while Vultisig's server is unreachable. So: working funds only, and a daily buy limit.
+//
+//   - Only a Fast Vault. A Secure Vault needs its other device for every signature, always.
+//   - Opt in per vault, and the password is proved before it is kept: the share and the server
+//     sign a message that moves nothing, and the signature must be this vault's.
+//   - Stopping it deletes the password and sets the vault back to Manual. So does removing the share.
+//   - The ten-minute memory above is separate and unchanged: that one is for the owner's own clicks.
+
+/** Is this vault's password kept, so strategies can sign with it unattended? Never the password. */
+export const passwordStored = id => hasSecret(vaultSecret(id));
+
+/** Keep a Fast Vault's password for unattended signing, after proving it signs. → { id, stored: true } */
+export async function storePassword({ id, password }, deps = {}) {
+  const info = shareInfo(id), row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!info || !row) throw new Error("No vault share with that id.");
+  if (info.kind !== "fast_vault") throw new Error(`${row.name} is a Secure Vault: every signature needs its other device, so nothing can sign with it unattended.`);
+  if (!info.file_present) throw new Error("The share file is missing from this computer. Remove this entry and add the share again.");
+  if (!password) throw new Error("Enter the vault password.");
+  const loadAccount = deps.loadAccount ?? (async o => (await import("./vultisig-account.mjs")).loadVultisigAccount(o));
+  const account = await loadAccount({ vultPath: shareFile(id), password });
+  if (account.address && account.address.toLowerCase() !== row.address) throw new Error(`The share on disk belongs to ${short(account.address)}, not to this entry (${short(row.address)}).`);
+  // signDigest only returns a signature that recovers to the vault's address: a wrong password never gets this far.
+  await account.signDigest(hashMessage(`AgentSignal Trader: allow unattended signing with this vault. This signature moves no funds. ${new Date().toISOString()}`), {});
+  setSecret(vaultSecret(id), password);
+  return { id, name: row.name, stored: true };
+}
+
+/** Stop unattended signing: the password is deleted and the vault is Manual again. */
+export function removeStoredPassword(id) {
+  const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!row) throw new Error("No vault share with that id.");
+  try { deleteSecret(vaultSecret(id)); } catch { /* none was stored */ }
+  setWalletMeta(id, { role: "manual" });
+  return { id, name: row.name, stored: false };
+}
+
+/**
+ * Sign with a Fast Vault and nobody at the screen. `run` is the same kind of function `startSigning` takes
+ * (lp/send.mjs `vaultRun`): it gets the share, the stored password and the vault's address, and returns what it did.
+ * Throws when unattended signing was not allowed for this vault. No QR code is ever shown: there is nobody to scan it.
+ */
+export async function signUnattended(id, run) {
+  const info = shareInfo(id), row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!info || !row) throw new Error("No vault share with that id.");
+  if (info.kind !== "fast_vault") throw new Error(`${row.name} is a Secure Vault and cannot sign unattended.`);
+  if (!info.file_present) throw new Error(`The share file of ${row.name} is missing from this computer.`);
+  const password = getSecret(vaultSecret(id));
+  if (!password) throw new Error(`Unattended signing is not allowed for ${row.name}: its password is not stored. Allow it in Settings → Wallets.`);
+  return run({ vultPath: shareFile(id), password, address: row.address, kind: info.kind, setStage: text => console.log(`[vault] ${row.name}: ${text}`) });
 }
 
 // ── Signing with the other party ─────────────────────────────────────────────

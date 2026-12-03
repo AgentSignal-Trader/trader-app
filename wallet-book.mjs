@@ -33,7 +33,7 @@
 
 import { privateKeyToAccount } from "viem/accounts";
 import { isCosmosAddress, parseCosmosAddresses } from "./cosmos/address.mjs";
-import { hasSecret, cosmosSecret } from "./secrets.mjs";
+import { hasSecret, cosmosSecret, vaultSecret } from "./secrets.mjs";
 import {
   listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, setWalletOrder, deleteWallet,
   getTradingWallet, setTradingWallet,
@@ -68,7 +68,9 @@ export function parseAddresses(text) {
 /** The roles an entry may take. */
 export function rolesFor(entry) {
   if (!entry.can_sign) return ["watch"];
-  if (entry.is_vault) return ["manual"];                      // every signature needs the vault's other party
+  // A vault signs only with its other party. For a Fast Vault that party is a server that answers to the password,
+  // so once the owner has stored the password for unattended signing (vaults.mjs) it may be Automated.
+  if (entry.is_vault) return entry.kind === "fast_vault" && entry.unattended ? ["manual", "automated"] : ["manual"];
   if (entry.kind === "cosmos_key") return ["manual"];          // nothing automated runs on Cosmos
   if (entry.kind === "hl_agent" || entry.kind === "exchange") return ["automated"];
   return ["manual", "automated"];
@@ -87,9 +89,11 @@ export function walletBook({ env = process.env } = {}) {
     let { kind, role, address } = r;
     const fix = {};
     if (r.is_vault) {
-      // A vault share (vaults.mjs): it can sign, but only with its other party, so it is always Manual.
+      // A vault share (vaults.mjs): it can sign, but only with its other party. Manual, unless it is a Fast Vault
+      // whose password the owner stored for unattended signing; without the password it falls back to Manual.
       if (kind !== "secure_vault" && kind !== "fast_vault") { kind = "secure_vault"; fix.kind = kind; }
-      if (role !== "manual") { role = "manual"; fix.role = role; }
+      const mayAutomate = kind === "fast_vault" && hasSecret(vaultSecret(r.id));
+      if (role !== "manual" && !(role === "automated" && mayAutomate)) { role = "manual"; fix.role = role; }
     } else if (r.is_cosmos_key) {
       if (kind !== "cosmos_key") { kind = "cosmos_key"; fix.kind = kind; }
       if (role !== "manual") { role = "manual"; fix.role = role; }
@@ -114,6 +118,7 @@ export function walletBook({ env = process.env } = {}) {
       can_sign: !!r.has_key || !!r.is_vault || !!r.is_cosmos_key,
       key_missing: r.is_cosmos_key ? !hasSecret(cosmosSecret(r.id)) : !!w?.key_missing,
       is_vault: !!r.is_vault,
+      unattended: !!r.is_vault && kind === "fast_vault" && hasSecret(vaultSecret(r.id)),   // a Fast Vault whose password is stored
       // What a signature takes: nothing (a key the app holds), the phone, or the vault password
       signs_with: r.is_vault ? (kind === "secure_vault" ? "phone" : "password") : r.has_key || r.is_cosmos_key ? "key" : null,
       is_trading: !!r.use_for_trading && env.VAULT_ACTIVE !== "true",
@@ -166,6 +171,7 @@ export function setRole(id, role, { env = process.env } = {}) {
   if (!e.roles.includes(role)) {
     throw new Error(!e.can_sign
       ? "This address has no key in the app, so it can only be watched."
+      : e.kind === "fast_vault" ? `${e.name} can be Automated once you allow unattended signing with it (Settings → Wallets, on the vault's row).`
       : `${KIND_LABEL[e.kind]} can only be ${e.roles.map(r => ROLE_LABEL[r]).join(" or ")}.`);
   }
   if (role === "manual" && e.is_trading) {
@@ -181,7 +187,7 @@ export function setRole(id, role, { env = process.env } = {}) {
  */
 export function setDailyBuyLimit(id, usd, { env = process.env } = {}) {
   const e = findEntry(id, env);
-  if (e.source !== "wallets" || !e.roles.includes("automated") || e.kind !== "eoa") throw new Error(`${e.name} is not a wallet strategies can buy with, so it has no daily limit.`);
+  if (e.source !== "wallets" || !e.roles.includes("automated") || (e.kind !== "eoa" && e.kind !== "fast_vault")) throw new Error(`${e.name} is not a wallet strategies can buy with, so it has no daily limit.`);
   const n = usd == null || usd === "" ? null : Number(usd);
   if (n != null && !(n > 0 && Number.isFinite(n))) throw new Error("The daily limit is a dollar amount above zero, or empty for no limit.");
   setWalletDailyBuyLimit(id, n);

@@ -34,6 +34,7 @@ export const KNOWN_TOKENS = {
   base: {
     ETH: { address: "0x4200000000000000000000000000000000000006", symbol: "WETH", decimals: 18 },
     BTC: { address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", symbol: "cbBTC", decimals: 8 },
+    VVV: { address: "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", symbol: "VVV", decimals: 18 },
   },
 };
 /** Below this a swap is not worth its network fee. */
@@ -198,6 +199,12 @@ export class UniswapExchange {
   async _heldRaw() {
     const h = this.db.getSwapHolding(this.strategyId);
     const mine = h && h.chain === this.chain && h.token === this.token.address.toLowerCase() && h.wallet === this.owner.toLowerCase();
+    // The strategy was pointed at another token or wallet since it last bought. What it bought before is still in that wallet,
+    // and is no longer counted or sold by this strategy: say so, once per run, rather than let it be forgotten quietly.
+    if (h && !mine && BigInt(h.amount_raw) > 0n && !this._warnedOther) {
+      this._warnedOther = true;
+      console.warn(`[uniswap] This strategy still has ${h.amount_raw} units of token ${h.token} in ${h.wallet} from before it was changed. They are not counted or sold by it any more: sell them by hand if you do not want them.`);
+    }
     const ledger = mine ? BigInt(h.amount_raw) : 0n;
     if (ledger === 0n) return { amount: 0n, cost: 0n };
     const inWallet = await this._client.readContract({ address: this.token.address, abi: ERC20_ABI, functionName: "balanceOf", args: [this.owner] });
@@ -236,7 +243,9 @@ export class UniswapExchange {
     if (side !== "buy") throw new Error("A Uniswap strategy cannot open a short.");
     await this._settlePending();
     const mid = this._mid ?? await this.getMidPrice();
-    const usd = Number(size) * mid;
+    let usd = Number(size) * mid;
+    // To the cent: the engine hands over tokens, and $1.00 turned into tokens and back is $0.9999999, which is not under a dollar.
+    usd = Math.round(usd * 100) / 100;
     if (!(usd >= MIN_TRADE_USD)) throw new Error(`A $${usd.toFixed(2)} buy is under the $${MIN_TRADE_USD} minimum for a swap.`);
     if (this.dailyLimitUsd != null) {
       const spent = Number(formatUnits(this.db.swapBoughtSince(this.owner, startOfUtcDay(this.now())), this.usd.decimals));

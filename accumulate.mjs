@@ -33,7 +33,7 @@
  */
 
 import { getExchange, fetchSignal, isDryRun, parseFill } from "./execution.mjs";
-import { getAccumulateState, setAccumulateState, insertTrade } from "./db.mjs";
+import { getAccumulateState, setAccumulateState, insertTrade, setStrategySymbol } from "./db.mjs";
 
 const DAY = 86_400_000, HOUR = 3_600_000;
 /** A part is due a hair early rather than a run late: 0.2 days is not a whole number of milliseconds in floating point. */
@@ -184,7 +184,6 @@ export const stepWords = step => WORDS[step.kind](step);
  * → { ok, action, signal }, or { ok: false, error, fetchFailed? } in the shape runStrategyOnce returns.
  */
 export async function runAccumulateOnce(strategy, deps = {}) {
-  const asset = String(strategy.symbol ?? "").replace(/[-/]USD$/, "");
   const reading = deps.reading ?? await fetchSignal({ ...strategy, risk: { ...(strategy.risk ?? {}), mode: "accumulate" } });
   if (!reading) return { ok: false, error: "Could not fetch the plan's reading", fetchFailed: true };
   const plan = reading.plan;
@@ -194,6 +193,17 @@ export async function runAccumulateOnce(strategy, deps = {}) {
     return { ok: false, error: `${strategy.name} was saved with an older sell plan (dollar amounts). Open it on agentsignal.app/accumulate and save it again.` };
   }
 
+  // WHAT IS BOUGHT COMES FROM THE PLAN, never from this app's own row for the strategy. On 2026-12-03 the owner's first
+  // plan, for ETH, bought cbBTC: the add form's symbol had been left at its default (BTC-USD) and the runner believed it.
+  // The readings (price, dip, rip) are all for the plan's asset, so anything else would also be judged by the wrong price.
+  const asset = String(plan.asset ?? "").toUpperCase();
+  if (!asset) return { ok: false, error: "The plan does not say what to buy." };
+  const symbol = `${asset}-USD`;
+  if (strategy.symbol !== symbol && !isDryRun()) {
+    console.warn(`[accumulate] ${strategy.name}: this app had it down as ${strategy.symbol}; the plan is for ${asset}. Corrected.`);
+    try { setStrategySymbol(strategy.id, symbol); } catch { /* the run still uses the plan's asset */ }
+  }
+  strategy = { ...strategy, symbol, token_address: null };
   let exchange;
   try { exchange = deps.exchange ?? await getExchange(strategy); } catch (e) { return { ok: false, error: e.message }; }
   if (typeof exchange.buyUsd !== "function" || typeof exchange.sellShare !== "function") {

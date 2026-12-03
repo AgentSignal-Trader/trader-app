@@ -196,6 +196,8 @@ test("a wallet has no daily limit unless the owner sets one; with one, buys thro
   assert.equal(b.swaps.length, 0);
   await b.x.placeMarketOrder("ETH", "buy", 0.005);                                                              // $10 still fits
   await assert.rejects(a.x.placeMarketOrder("ETH", "buy", 0.0001), /under the \$1 minimum/);
+  await b.x.buyUsd("ETH", 1);                                                                                   // exactly $1 is not under $1
+  assert.equal(b.swaps.at(-1).amountIn, 1_000_000n);
   assert.ok(await a.x.closePosition("ETH"));
 });
 

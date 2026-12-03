@@ -247,6 +247,21 @@ test("refusals: an answer that is not a plan, an older sell plan in dollars, and
   assert.equal(r.ok, false); assert.match(r.error, /runs on Uniswap for now/);
 });
 
+test("what is bought comes from the plan, not from this app's own row: a row left at BTC-USD still buys the plan's ETH, and is corrected", async () => {
+  const s = plan$({ symbol: "BTC-USD", token_address: "0x" + "12".repeat(20) });
+  const asked = [];
+  const x = new PlanVenue();
+  x.buyUsd = async (asset, usd) => { asked.push(asset); return x.fill(usd / 2000, usd); };
+  const r = await runAccumulateOnce(s, { exchange: x, reading: reading(0) });
+  assert.equal(r.ok, true); assert.deepEqual(asked, ["ETH"]);
+  assert.equal(db.getStrategy(s.id).symbol, "ETH-USD");
+  assert.match(db.getTradeHistory(s.id)[0].action, /→ 0\.05 ETH @/);
+  // Removing the strategy clears the plan's record, so adding it again starts a new run.
+  assert.equal(db.getAccumulateState(s.id).status, "running");
+  db.deleteStrategy(s.id);
+  assert.equal(db.getAccumulateState(s.id), null);
+});
+
 // ── Through the engine ───────────────────────────────────────────────────────
 test("the engine sends a plan to its own runner and never to executeTrade, also when its rules could not be loaded", async () => {
   const s = plan$(), x = new PlanVenue();

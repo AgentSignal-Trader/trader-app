@@ -223,6 +223,13 @@ export function setStrategyActive(id, active) {
 
 export function deleteStrategy(id) {
   db.prepare("DELETE FROM strategies WHERE id = ?").run(id);
+  // An Accumulate plan's record goes with it: a plan added again starts from the beginning, not in the middle of the old run.
+  // What it bought stays in the ledger (swap_holdings): the tokens are still in the wallet.
+  try { db.prepare("DELETE FROM accumulate_state WHERE strategy_id = ?").run(id); } catch { /* the table is made further down, on first load */ }
+}
+/** Correct what a strategy trades. Used by the Accumulate runner, where the plan says it. */
+export function setStrategySymbol(id, symbol) {
+  db.prepare("UPDATE strategies SET symbol = ? WHERE id = ?").run(symbol, id);
 }
 
 // ── Signal events (feed — every fetch) ───────────────────────────────────────

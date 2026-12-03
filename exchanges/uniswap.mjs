@@ -37,6 +37,36 @@ export const KNOWN_TOKENS = {
     VVV: { address: "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", symbol: "VVV", decimals: 18 },
   },
 };
+/**
+ * What strategies hold on chain, for showing: each ledger holding with its token, amount, average price paid and price now.
+ * The amount is the ledger's, or the wallet's balance when that is less (the owner moved some away). Reads the chain; signs nothing.
+ * A holding whose price or balance cannot be read is still listed, with `price: null`, never as zero.
+ */
+export async function uniswapHoldings(deps = {}) {
+  const db = deps.db ?? await import("../db.mjs");
+  const out = [];
+  for (const h of db.listSwapHoldings()) {
+    try {
+      const chain = lpChain(h.chain), client = deps.client ?? lpClient(h.chain), usd = usdToken(h.chain);
+      const known = Object.values(KNOWN_TOKENS[chain.key] ?? {}).find(t => t.address.toLowerCase() === h.token);
+      const token = known ? { ...known, address: getAddress(known.address) } : await tokenFor({ chain: h.chain, symbol: "TOKEN", token_address: h.token }, deps);
+      let raw = BigInt(h.amount_raw), moved = false;
+      try {
+        const inWallet = await client.readContract({ address: token.address, abi: ERC20_ABI, functionName: "balanceOf", args: [getAddress(h.wallet)] });
+        if (inWallet < raw) { raw = inWallet; moved = true; }
+      } catch { /* the ledger's amount is shown */ }
+      if (raw === 0n) continue;
+      const amount = Number(formatUnits(raw, token.decimals)), ledger = Number(formatUnits(BigInt(h.amount_raw), token.decimals));
+      const entry = ledger > 0 ? Number(formatUnits(BigInt(h.cost_usd_raw), usd.decimals)) / ledger : 0;
+      let price = null;
+      try { price = await (deps.poolPriceUsd ?? swap.poolPriceUsd)(h.chain, token, deps); } catch { /* shown as unknown */ }
+      out.push({ strategy_id: h.strategy_id, strategy_name: h.strategy_name ?? null, chain: chain.name, symbol: token.symbol, wallet: h.wallet, amount, entry, price,
+        value: price != null ? amount * price : null, pnl: price != null && entry > 0 ? (price - entry) * amount : null, moved, pending: !!h.pending });
+    } catch (e) { console.warn(`[uniswap] A holding of ${h.strategy_name ?? h.strategy_id} could not be read: ${e.message}`); }
+  }
+  return out;
+}
+
 /** Below this a swap is not worth its network fee. */
 export const MIN_TRADE_USD = 1;
 /** A swap nobody has heard of after this long was dropped, not delayed. */

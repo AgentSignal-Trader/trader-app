@@ -8,7 +8,7 @@ const { db, engine } = await loadEngine();
 const swap = await import("../lp/swap.mjs");
 const tousd = await import("../lp/tousd.mjs");
 const { LP_CHAINS } = await import("../lp/chains.mjs");
-const { UniswapExchange, uniswapExchangeFor, tokenFor, KNOWN_TOKENS } = await import("../exchanges/uniswap.mjs");
+const { UniswapExchange, uniswapExchangeFor, uniswapHoldings, tokenFor, KNOWN_TOKENS } = await import("../exchanges/uniswap.mjs");
 const { setRole, setDailyBuyLimit } = await import("../wallet-book.mjs");
 
 const USDC = tousd.usdToken("base");
@@ -248,6 +248,23 @@ test("the market price carries its age: an old one or none stops a buy, and a sa
   assert.equal(swaps.length, 1);
   assert.ok(await x.closePosition("ETH"));
   assert.equal(swaps[1].side, "sell"); assert.equal(swaps[1].marketUsd, null);
+});
+
+test("what strategies hold on chain, for the Positions page: amount, average price paid, price now, and the gain", async () => {
+  const wallet = "0x" + "5a".repeat(20);
+  db.upsertStrategy({ id: "pos-1", name: "ETH Accumulate", symbol: "ETH", exchange: "uniswap" });
+  db.applySwapFill({ strategy_id: "pos-1", chain: "base", token: WETH.address, wallet, side: "buy", token_raw: String(10n ** 15n), usd_raw: "1600000", hash: "0xp1" });   // 0.001 WETH for $1.60
+  db.applySwapFill({ strategy_id: "pos-gone", chain: "base", token: WETH.address, wallet, side: "buy", token_raw: "500", usd_raw: "1", hash: "0xp2" });
+  db.applySwapFill({ strategy_id: "pos-gone", chain: "base", token: WETH.address, wallet, side: "sell", token_raw: "500", usd_raw: "1", hash: "0xp3" });       // sold out: not listed
+  const deps = { db, client: { readContract: async () => 10n ** 30n }, poolPriceUsd: async () => 2000 };
+  const mine = (await uniswapHoldings(deps)).filter(h => h.strategy_id.startsWith("pos-"));
+  assert.equal(mine.length, 1);
+  const h = mine[0];
+  assert.equal(h.strategy_name, "ETH Accumulate"); assert.equal(h.symbol, "WETH"); assert.equal(h.chain, "Base");
+  assert.equal(h.amount, 0.001); assert.equal(h.entry, 1600); assert.equal(h.price, 2000); assert.equal(h.value, 2); assert.ok(Math.abs(h.pnl - 0.4) < 1e-9); assert.equal(h.moved, false);
+  // The owner moved half away: what is there is shown. A price that cannot be read is "no price", never zero.
+  const half = (await uniswapHoldings({ db, client: { readContract: async () => 5n * 10n ** 14n }, poolPriceUsd: async () => { throw new Error("rpc down"); } })).find(x => x.strategy_id === "pos-1");
+  assert.equal(half.amount, 0.0005); assert.equal(half.moved, true); assert.equal(half.price, null); assert.equal(half.value, null); assert.equal(half.pnl, null);
 });
 
 // ── Who may swap ─────────────────────────────────────────────────────────────

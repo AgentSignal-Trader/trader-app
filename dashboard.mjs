@@ -2002,6 +2002,11 @@ async function positionsPage() {
 
   const hlPositions = (hlData?.assetPositions ?? []).filter(p => parseFloat(p.position?.szi ?? "0") !== 0);
 
+  // What strategies hold on chain (a Uniswap strategy, an Accumulate plan): the ledger of what each one bought.
+  let uniHoldings = [];
+  try { uniHoldings = await (await import("./exchanges/uniswap.mjs")).uniswapHoldings(); }
+  catch (e) { console.error("[dashboard] Uniswap holdings:", e.message); }
+
   // Spot balances: exclude USDC and truly negligible amounts (<$0.01)
   const hlSpotBalances = (hlSpotData?.balances ?? []).filter(b =>
     b.coin !== "USDC" && parseFloat(b.total ?? "0") > 0 && parseFloat(b.entryNtl ?? "0") >= 0.01
@@ -2017,6 +2022,23 @@ async function positionsPage() {
   }));
 
   const allRows = [
+    ...uniHoldings.map(h => {
+      const money = (n, d = 2) => "$" + n.toLocaleString(undefined, { maximumFractionDigits: d });
+      const pnlCell = h.pnl != null
+        ? `<span class="${h.pnl >= 0 ? "green" : "red"}">${h.pnl >= 0 ? "+" : "−"}$${Math.abs(h.pnl).toFixed(2)}</span>`
+        : `<span style="color:rgba(255,255,255,0.35)">—</span>`;
+      return `<tr>
+        <td style="color:rgba(255,255,255,0.4);font-size:0.78rem">Uniswap (${escHtml(h.chain)})<br>${escHtml(h.strategy_name ?? "a removed strategy")}</td>
+        <td><strong>${escHtml(h.symbol)}</strong></td>
+        <td><span class="pos-long">▲ LONG</span></td>
+        <td>${+h.amount.toPrecision(6)}${h.moved ? ' <span style="color:rgba(255,255,255,0.3);font-size:0.7rem" title="The strategy bought more than the wallet now holds: some was moved away">(less than bought)</span>' : ""}${h.pending ? ' <span style="color:#fbbf24;font-size:0.7rem">a swap is not yet seen</span>' : ""}</td>
+        <td>${h.entry > 0 ? money(h.entry, h.entry < 10 ? 4 : 2) : "—"}</td>
+        <td>${pnlCell}</td>
+        <td>${h.value != null ? money(h.value) : '<span style="color:rgba(255,255,255,0.35)" title="The price could not be read">no price</span>'}</td>
+        <td class="red">—</td>
+        <td style="color:rgba(255,255,255,0.35);font-size:0.72rem">Bought and sold by its strategy</td>
+      </tr>`;
+    }),
     ...hlSpotBalances.map(b => {
       const size = parseFloat(b.total);
       const mid = spotMids[b.coin] ?? 0;
@@ -2197,8 +2219,9 @@ async function strategiesPage() {
         const flipped = prevSig !== null && prevSig !== sig;
         const lastTrades = getTradeHistory(s.id, 1);
         const lastAction = lastTrades[0]?.action ?? null;
-        const posOpen = lastAction && (lastAction.startsWith("ENTERED") || lastAction.startsWith("SHORTED"));
-        const posLong = posOpen && lastAction.startsWith("ENTERED") && !lastAction.startsWith("ENTERED SHORT");
+        const planBuy = !!lastAction && /^ACCUMULATE (DIP )?BUY\b/.test(lastAction);
+        const posOpen = lastAction && (lastAction.startsWith("ENTERED") || lastAction.startsWith("SHORTED") || planBuy);
+        const posLong = posOpen && (planBuy || (lastAction.startsWith("ENTERED") && !lastAction.startsWith("ENTERED SHORT")));
         // scalpers enter whenever signal is directional + no position (no flip required)
         const willEnter = flipped || isScalper;
         let nextBadge = "";
@@ -2798,7 +2821,8 @@ async function historyPage() {
   function renderTradeTable(tList, emptyMsg) {
     const rows = tList.length
       ? tList.map(t => {
-          const isEntry = t.action.startsWith("ENTERED") || t.action.startsWith("SHORTED");
+          // A buy is green, whatever opened it: an Accumulate plan's buys are entries too (they were red until 2026-12-03).
+          const isEntry = t.action.startsWith("ENTERED") || t.action.startsWith("SHORTED") || /^ACCUMULATE (DIP )?BUY\b/.test(t.action);
           const isCollect = t.action === 'COLLECT FEES';
           const isLiquidated = t.action === 'LIQUIDATED';
           const pnl = t.pnl != null ? parseFloat(t.pnl) : null;

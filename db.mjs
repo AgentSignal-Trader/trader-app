@@ -1034,6 +1034,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS swap_fills (
   side TEXT NOT NULL, token_raw TEXT NOT NULL, usd_raw TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
+/** Every strategy's on-chain holding that is not empty, with the strategy's name. For the Positions page. */
+export function listSwapHoldings() {
+  return db.prepare(`SELECT h.*, s.name AS strategy_name, s.active AS strategy_active FROM swap_holdings h LEFT JOIN strategies s ON s.id = h.strategy_id
+                     WHERE h.amount_raw != '0' ORDER BY h.updated_at DESC`).all();
+}
 export function getSwapHolding(strategy_id) {
   return db.prepare("SELECT * FROM swap_holdings WHERE strategy_id = ?").get(strategy_id) ?? null;
 }

@@ -40,6 +40,8 @@ const DAY = 86_400_000, HOUR = 3_600_000;
 const EPS = 1e-9;
 const money = n => "$" + Number(n).toFixed(2);
 const pct = share => `${+(share * 100).toFixed(1)}%`;
+/** A token amount for the history: eight figures, not eighteen. */
+const amt = n => +Number(n).toPrecision(8);
 
 /** The moment of a reading, in milliseconds. An older answer without `time` is read as the start of its day. */
 export const readingTime = reading => { const t = Date.parse(reading.time ?? ""); return Number.isFinite(t) ? t : Date.parse(reading.date); };
@@ -248,7 +250,7 @@ export async function runAccumulateOnce(strategy, deps = {}) {
         const usd = result?.usd ?? fill.size * fill.price;
         entry = (entry * tokens + usd) / (tokens + fill.size); tokens += fill.size;
         what = { ...step, usd };
-        record(`ACCUMULATE ${step.kind === "dip_buy" ? "DIP BUY" : "BUY"} ${money(usd)} → ${fill.size} ${asset} @ ~$${fill.price.toLocaleString()}`, fill, null, result);
+        record(`ACCUMULATE ${step.kind === "dip_buy" ? "DIP BUY" : "BUY"} ${money(usd)} → ${amt(fill.size)} ${asset} @ ~$${fill.price.toLocaleString()}`, fill, null, result);
       } else if (step.kind === "sell" || step.kind === "rip_sell") {
         const result = await exchange.sellShare(asset, step.share);
         const fill = parseFill(result);
@@ -257,13 +259,13 @@ export async function runAccumulateOnce(strategy, deps = {}) {
           const usd = result?.usd ?? fill.size * fill.price;
           tokens = Math.max(0, tokens - fill.size);
           what = { ...step, usd, paid: entry * fill.size, all: step.share >= 1 || tokens * reading.price < 0.01 };
-          record(`ACCUMULATE ${step.kind === "rip_sell" ? "RIP SELL" : "SELL"} ${fill.size} ${asset} @ ~$${fill.price.toLocaleString()} (${money(usd)})`, fill, gain(fill), result);
+          record(`ACCUMULATE ${step.kind === "rip_sell" ? "RIP SELL" : "SELL"} ${amt(fill.size)} ${asset} @ ~$${fill.price.toLocaleString()} (${money(usd)})`, fill, gain(fill), result);
         } else what = { ...step, usd: 0, paid: 0, all: true };
       } else if (step.kind === "exit") {
         const result = tokens > 0 ? await exchange.closePosition(asset) : null;
         const fill = parseFill(result);
         if (result && !fill?.filled) throw new Error(`The exit did not fill: ${fill?.error ?? "no fill reported"}`);
-        record(fill ? `ACCUMULATE EXIT: CLOSED ${fill.size} ${asset} @ ~$${fill.price.toLocaleString()}` : `ACCUMULATE EXIT: nothing was held`, fill, fill ? gain(fill) : null, result);
+        record(fill ? `ACCUMULATE EXIT: CLOSED ${amt(fill.size)} ${asset} @ ~$${fill.price.toLocaleString()}` : `ACCUMULATE EXIT: nothing was held`, fill, fill ? gain(fill) : null, result);
         tokens = 0;
       } else if (step.kind === "start") {
         console.log(`[accumulate] ${strategy.name}: a run starts (${money(plan.buy.budgetUsd)} over ${plan.buy.periodDays} days)`);

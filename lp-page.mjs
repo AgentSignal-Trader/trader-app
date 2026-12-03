@@ -44,12 +44,12 @@ function lpPageClient() {
   let shade = null;
   const close = () => { if (shade) { shade.remove(); shade = null; } };
   const draw = html => {
-    if (!shade) { shade = document.createElement("div"); shade.className = "vd-shade"; document.body.appendChild(shade); }
-    shade.innerHTML = '<div class="vd-box">' + html + "</div>";
+    if (!shade) { shade = document.createElement("div"); shade.className = "modal-overlay open"; document.body.appendChild(shade); }
+    shade.innerHTML = '<div class="modal modal-flow vd-box">' + html + "</div>";
     shade.querySelectorAll("[data-lp-close]").forEach(b => b.addEventListener("click", close));
     return shade.firstChild;
   };
-  const closeBtn = label => '<button type="button" class="vd-btn" data-lp-close>' + (label || "Cancel") + "</button>";
+  const closeBtn = label => '<button type="button" class="modal-cancel" data-lp-close>' + (label || "Cancel") + "</button>";
   const pick = (name, values, current, suffix) => values.map(v => '<button type="button" class="lp-opt' + (v === current ? " on" : "") + '" data-set="' + name + '" data-value="' + v + '">' + v + suffix + "</button>").join("");
   const limit = o => '<div class="lp-row"><span>Price limit</span>' + pick("slippagePct", [0.5, 1, 2], o.slippagePct, "%") + '<span class="lp-sub">the chain refuses it if the price moves further</span></div>';
 
@@ -128,7 +128,7 @@ function lpPageClient() {
     const box = draw("<h3>Add a pool</h3><p>Paste a Uniswap V3 pool's contract address, or a Uniswap V4 pool ID (the long one, 0x and 64 characters). The app finds which chain it is on and checks it against Uniswap's own contracts there.</p>"
       + '<div class="lp-row"><input type="text" id="lpPoolAddr" placeholder="0x…" style="width:100%" autocomplete="off" spellcheck="false"></div>'
       + '<p class="lp-sub">Base, Ethereum, Arbitrum and Robinhood Chain. Adding a pool only lists it: nothing is signed.</p>'
-      + '<p class="vd-bad" id="lpPoolErr"></p><div class="vd-actions">' + closeBtn() + '<button type="button" class="vd-btn solid" id="lpPoolGo">Add pool</button></div>');
+      + '<p class="vd-bad" id="lpPoolErr"></p><div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="lpPoolGo">Add pool</button></div>');
     const input = box.querySelector("#lpPoolAddr"), go = box.querySelector("#lpPoolGo"), err = box.querySelector("#lpPoolErr");
     const add = async () => {
       err.textContent = ""; go.disabled = true; go.textContent = "Looking it up…";
@@ -152,7 +152,7 @@ function lpPageClient() {
     // What the owner chose, as the server takes it. (A follow-up step's options come from the server and go back untouched.)
     const shape = o => (forPool ? { widthPct: o.widthPct, slippagePct: o.slippagePct, swap: ref.version === "v4" ? false : !!o.swap, amounts: { amount0: o.amount0, amount1: o.amount1 } } : o);
     const tabs = () => (forPool ? "" : '<div class="lp-tabs">' + Object.keys(ACTIONS).map(k => '<button type="button" class="lp-tab' + (k === action ? " on" : "") + '" data-tab="' + k + '">' + ACTIONS[k].tab + "</button>").join("") + "</div>");
-    const end = html => { draw(html + '<div class="vd-actions">' + closeBtn("Done") + "</div>"); if (changed) shade.querySelector("[data-lp-close]").addEventListener("click", () => location.reload()); };
+    const end = html => { draw(html + '<div class="modal-actions">' + closeBtn("Done") + "</div>"); if (changed) shade.querySelector("[data-lp-close]").addEventListener("click", () => location.reload()); };
     const previewHtml = v => "<dl>" + v.lines.map(l => "<dt>" + esc(l[0]) + "</dt><dd>" + esc(l[1]) + "</dd>").join("")
       + (v.network_fee ? "<dt>Network fee</dt><dd>" + esc(v.network_fee) + "</dd>" : "")
       + "<dt>Signed by</dt><dd>" + esc(v.signer.name || "") + (v.signer.kind === "key" ? " (key held by this app)" : v.signer.kind === "vault" ? " (vault, with " + esc((v.signer.share && v.signer.share.other) || "its other device") + ")" : "") + "</dd></dl>"
@@ -163,16 +163,16 @@ function lpPageClient() {
     const title = forPool ? "Open a position" : "Manage position";
     async function load() {
       const mine = ++seq, A = ACTS[action];
-      draw("<h3>" + title + "</h3>" + tabs() + A.controls(opts, pos, ref) + '<p class="vd-status">Reading the chain…</p><div class="vd-actions">' + closeBtn() + "</div>");
+      draw("<h3>" + title + "</h3>" + tabs() + A.controls(opts, pos, ref) + '<p class="vd-status">Reading the chain…</p><div class="modal-actions">' + closeBtn() + "</div>");
       wire();
       const d = await post("/api/lp/preview", body(action, shape(opts)));
       if (mine !== seq || !shade) return;
-      if (!d.ok) { draw("<h3>" + title + "</h3>" + tabs() + A.controls(opts, pos, ref) + '<p class="vd-bad">' + esc(d.error || "Could not read the position") + '</p><div class="vd-actions">' + closeBtn("Close") + "</div>"); wire(); return; }
+      if (!d.ok) { draw("<h3>" + title + "</h3>" + tabs() + A.controls(opts, pos, ref) + '<p class="vd-bad">' + esc(d.error || "Could not read the position") + '</p><div class="modal-actions">' + closeBtn("Close") + "</div>"); wire(); return; }
       const v = d.preview, s = v.signer;
       pos = v.position;
       const box = draw("<h3>" + title + "</h3>" + tabs() + header(pos) + A.controls(opts, pos, ref) + previewHtml(v)
         + (s.kind ? "" : '<p class="vd-warn">' + esc(s.reason) + "</p>")
-        + '<div class="vd-actions">' + closeBtn() + (s.kind ? '<button type="button" class="vd-btn solid" id="lpGo">' + esc(s.kind === "vault" ? "Continue with the vault" : v.button) + "</button>" : "") + "</div>");
+        + '<div class="modal-actions">' + closeBtn() + (s.kind ? '<button type="button" class="modal-confirm-green" id="lpGo">' + esc(s.kind === "vault" ? "Continue with the vault" : v.button) + "</button>" : "") + "</div>");
       wire();
       const go = box.querySelector("#lpGo");
       if (go) go.addEventListener("click", () => (s.kind === "vault" ? viaVault(v, action, Object.assign({}, shape(opts), { seen_tick: pos.tick }), []) : viaKey(v, go)));

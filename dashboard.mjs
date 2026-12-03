@@ -84,6 +84,7 @@ const SCHEDULES = parseSchedules();
 import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
 import { VAULT_DIALOG_CSS, vaultDialogScript } from "./vault-dialog.mjs";
 import { LP_PAGE_CSS, lpPageScript } from "./lp-page.mjs";
+import { SWAP_CSS, renderSwapPage } from "./swap-page.mjs";
 import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
@@ -422,6 +423,13 @@ strong { color: #fafafa; }
 .modal-confirm-green:hover { background:rgba(74,222,128,0.2); }
 .modal-confirm-red { background:rgba(248,113,113,0.12); border:1px solid rgba(248,113,113,0.35); color:#f87171; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
 .modal-confirm-red:hover { background:rgba(248,113,113,0.2); }
+.modal-confirm-amber { background:rgba(251,191,36,0.12); border:1px solid rgba(251,191,36,0.35); color:#fbbf24; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
+.modal-confirm-amber:hover { background:rgba(251,191,36,0.2); }
+.modal-cancel:disabled, .modal-confirm-green:disabled, .modal-confirm-red:disabled, .modal-confirm-amber:disabled { opacity:0.5; cursor:default; }
+/* The same modal for a dialog with free-form content (a heading, text, a form, a QR code): wider, and it scrolls. Every dialog in the app is .modal; see CLAUDE.md "Dialogs". */
+.modal.modal-flow { max-width:560px; max-height:90vh; overflow:auto; font-size:0.82rem; color:rgba(255,255,255,0.6); line-height:1.6; text-align:left; }
+.modal.modal-flow h3 { font-size:1rem; font-weight:700; color:#fafafa; letter-spacing:-0.02em; margin:0 0 0.5rem; }
+.modal.modal-flow strong { color:#fafafa; }
 .network-card { display:flex; align-items:center; justify-content:space-between; padding:0.65rem 0.9rem; border:1px solid rgba(255,255,255,0.08); border-radius:8px; cursor:pointer; font-size:0.82rem; color:rgba(255,255,255,0.6); transition:border-color 0.15s,background 0.15s; }
 .network-card:hover { border-color:rgba(255,255,255,0.18); background:rgba(255,255,255,0.03); }
 .network-card.selected { border-color:rgba(168,241,247,0.5); background:rgba(168,241,247,0.06); color:#fafafa; }
@@ -555,6 +563,7 @@ function shell(title, body, active = "") {
       <a class="nav-link ${active === "strategies" ? "active" : ""}" href="/strategies">Strategies</a>
       ${process.env.AGENT_API_KEY ? `<a class="nav-link ${active === "premium-fade" ? "active" : ""}" href="/premium-fade">Premium Fade</a>` : ""}
       <a class="nav-link ${active === "uniswap" ? "active" : ""}" href="/uniswap">Yield</a>
+      <a class="nav-link ${active === "swap" ? "active" : ""}" href="/swap">Swap</a>
       <span id="traderStatus" style="font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:999px;border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);margin-left:0.5rem">checking…</span>
       <button id="traderStartBtn" onclick="startTrader()" style="display:none;font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);background:rgba(168,241,247,0.08);color:#A8F1F7;cursor:pointer">▶ Start Trader</button>
       <div class="nav-menu">
@@ -3464,7 +3473,8 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         }
       });
     }
-    switchSTab('general');
+    // A link such as /settings#swaps opens on that tab.
+    switchSTab(S_TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'general');
     function toggleSecret(id) {
       const el = document.getElementById(id);
       const btn = el.nextElementSibling;
@@ -3557,16 +3567,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       if (!m) {
         m = document.createElement('div');
         m.id = 'hlAgentModal';
-        m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:60;display:flex;align-items:center;justify-content:center;padding:1.5rem';
+        m.className = 'modal-overlay';
         document.body.appendChild(m);
       }
-      m.innerHTML = '<div style="background:#141414;border:1px solid rgba(255,255,255,0.15);border-radius:12px;max-width:600px;width:100%;max-height:85vh;overflow:auto;padding:1.5rem;font-size:0.86rem;line-height:1.55;color:rgba(255,255,255,0.88)">' + html + '</div>';
+      m.innerHTML = '<div class="modal modal-flow">' + html + '</div>';
       m.style.display = 'flex';
     }
     function hlModalClose() { const m = document.getElementById('hlAgentModal'); if (m) m.style.display = 'none'; }
     const hlEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const hlShort = a => a.slice(0, 6) + '…' + a.slice(-4);
-    const hlBtns = (primary) => '<div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:1.2rem"><button class="btn" style="border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.75)" onclick="hlModalClose()">Cancel</button>' + (primary || '') + '</div>';
+    const hlBtns = (primary) => '<div class="modal-actions"><button class="modal-cancel" onclick="hlModalClose()">Cancel</button>' + (primary || '') + '</div>';
 
     async function hlAgentPreview(walletId) {
       hlModal('Checking your Hyperliquid account…');
@@ -3586,7 +3596,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         '<p style="margin-top:0.7rem"><b>What does not change yet</b></p>' +
         '<ul style="margin:0.3rem 0 0 1.1rem;padding:0"><li>Your wallet key stays in this app until you remove it. Check that a trade works first, then remove it from this page.</li><li>Open positions and their stop orders are untouched.</li></ul>' +
         '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Good to know: a stolen trading-only key still cannot take funds out, but it could place bad trades. Keep only what you are trading with in the Hyperliquid account. Hyperliquid may drop the key if the account is emptied; the app will tell you.</p>' +
-        hlBtns('<button class="btn btn-cyan" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentCreate(this, this.dataset.wallet)">Approve and switch</button>'));
+        hlBtns('<button class="modal-confirm-green" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentCreate(this, this.dataset.wallet)">Approve and switch</button>'));
     }
     async function hlAgentCreate(btn, walletId) {
       btn.disabled = true; btn.textContent = 'Approving…';
@@ -3607,7 +3617,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         '<ul style="margin:0.3rem 0 0 1.1rem;padding:0">' + d.without_main_key.map(x => '<li>' + hlEsc(x) + '</li>').join('') + '</ul>' +
         '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Copies of this key that already exist in old backups of the files this app keeps are not removed by this. If that matters, move the funds to a new wallet.</p>' +
         '<p style="margin-top:0.9rem">Type <b>REMOVE</b> to confirm: <input id="hlRemoveConfirm" style="margin-left:0.4rem;width:8rem" autocomplete="off" /></p>' +
-        hlBtns('<button class="btn btn-red" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentDoRemove(this, this.dataset.wallet)">Remove key</button>'));
+        hlBtns('<button class="modal-confirm-red" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentDoRemove(this, this.dataset.wallet)">Remove key</button>'));
     }
     async function hlAgentDoRemove(btn, walletId) {
       const confirmText = document.getElementById('hlRemoveConfirm').value.trim();
@@ -3678,7 +3688,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         + '<p style="color:#fbbf24"><strong>Before you continue:</strong> after this, the Keychain on this Mac is the only place this app keeps these keys. Make sure each wallet is also saved somewhere of your own (your wallet app, or its recovery phrase).</p>'
         + '<p style="color:rgba(255,255,255,0.55)">This protects against copies of the app&#39;s files. It does not stop a program running under your Mac login from asking the Keychain.</p>'
         + '<p style="margin-top:0.9rem">Type <strong>MOVE</strong> to confirm: <input id="keysMoveConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
-        + hlBtns('<button class="btn btn-cyan" onclick="keysMoveRun(this)">Move keys</button>'));
+        + hlBtns('<button class="modal-confirm-green" onclick="keysMoveRun(this)">Move keys</button>'));
     }
     async function keysMoveRun(btn) {
       const confirmText = document.getElementById('keysMoveConfirm').value.trim();
@@ -4730,9 +4740,9 @@ async function premiumFadePage() {
 
     ${schwabReady ? `
     <!-- Fade order modal (write + close) -->
-    <div id="fadeWriteModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:100;align-items:center;justify-content:center">
-      <div style="background:#111113;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:1.75rem;max-width:380px;width:90%">
-        <div id="fadeWriteTitle" style="font-size:1rem;font-weight:700;color:#fafafa;margin-bottom:1.25rem"></div>
+    <div id="fadeWriteModal" class="modal-overlay">
+      <div class="modal">
+        <div id="fadeWriteTitle" class="modal-title" style="margin-bottom:1.25rem"></div>
         <div id="fadeWriteDetails" style="padding:0.85rem 1rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-size:0.85rem;color:rgba(255,255,255,0.75);line-height:1.8;margin-bottom:1rem"></div>
         <div style="margin-bottom:1rem">
           <label style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem">Contracts</label>
@@ -4748,9 +4758,9 @@ async function premiumFadePage() {
           <div id="fadeWriteCredit" style="margin-top:0.4rem;font-size:0.78rem;color:rgba(255,255,255,0.4)"></div>
         </div>
         <div id="fadeWriteError" style="color:#f87171;font-size:0.75rem;margin-bottom:0.75rem;display:none"></div>
-        <div style="display:flex;gap:0.5rem">
-          <button onclick="closeFadeWrite()" style="flex:1;padding:0.55rem;border-radius:8px;background:transparent;border:1px solid rgba(255,255,255,0.12);color:rgba(255,255,255,0.5);font-size:0.82rem;cursor:pointer">Cancel</button>
-          <button id="fadeWriteSubmit" onclick="submitFadeWrite()" style="flex:1;padding:0.55rem;border-radius:8px;font-size:0.82rem;font-weight:600;cursor:pointer"></button>
+        <div class="modal-actions">
+          <button class="modal-cancel" onclick="closeFadeWrite()">Cancel</button>
+          <button id="fadeWriteSubmit" class="modal-confirm-amber" onclick="submitFadeWrite()"></button>
         </div>
       </div>
     </div>
@@ -4786,9 +4796,7 @@ async function premiumFadePage() {
 
         var submitBtn = document.getElementById('fadeWriteSubmit');
         submitBtn.textContent = isSTO ? 'Sell to Open' : 'Buy to Close';
-        submitBtn.style.cssText = isSTO
-          ? 'flex:1;padding:0.55rem;border-radius:8px;font-size:0.82rem;font-weight:600;cursor:pointer;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.35);color:#fbbf24'
-          : 'flex:1;padding:0.55rem;border-radius:8px;font-size:0.82rem;font-weight:600;cursor:pointer;background:rgba(248,113,113,0.12);border:1px solid rgba(248,113,113,0.35);color:#f87171';
+        submitBtn.className = isSTO ? 'modal-confirm-amber' : 'modal-confirm-red';
         submitBtn.disabled = false;
 
         document.getElementById('fadeWriteError').style.display = 'none';
@@ -5431,8 +5439,8 @@ loadPositions();
     ${(() => {
       const contracts = listStakingContracts();
       if (!contracts.length) return `<p class="hint">No staking contracts. Add one above.</p>`;
-      const CHAIN_LABELS = { base: 'Base', arbitrum: 'Arbitrum', ethereum: 'Ethereum' };
-      const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#64a0fa', ethereum: '#967cfa' };
+      const CHAIN_LABELS = { base: 'Base', arbitrum: 'Arbitrum', ethereum: 'Ethereum', robinhood: 'Robinhood Chain' };
+      const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#64a0fa', ethereum: '#967cfa', robinhood: '#c3f53c' };
       return contracts.map(c => `
         <div id="staking-row-${c.id}" style="display:flex;align-items:center;gap:0.75rem;padding:0.75rem 1rem;border-radius:10px;margin-bottom:0.5rem;background:rgba(255,255,255,0.045)">
           <span style="font-size:0.7rem;background:rgba(255,255,255,0.06);color:${CHAIN_COLORS[c.chain]||'#A8F1F7'};border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:0.1rem 0.45rem;flex-shrink:0">${CHAIN_LABELS[c.chain]||c.chain}</span>
@@ -5493,9 +5501,13 @@ Y_OTHER.forEach(c => loadChainPositions(c));
 
 // ── Staking balance loader ────────────────────────────────────────────────────
 async function loadStakingBalances() {
-  // Use ALL wallets, not just uniswap-enabled ones
-  const allWallets = await fetch('/api/wallets').then(r => r.json()).catch(() => []);
-  const walletAddresses = allWallets.map(w => w.address).filter(Boolean);
+  // Every EVM address on the wallet list: key wallets, vault shares, the Vultisig vault, smart wallets and watched
+  // addresses. (It used to ask /api/wallets, which lists key wallets only, so a stake held by a vault read as nothing.)
+  // A Hyperliquid trading-only key holds nothing on chain and is left out.
+  const book = await fetch('/api/wallet-book').then(r => r.json()).catch(() => null);
+  let walletAddresses = book && book.ok ? book.wallets.filter(w => w.kind !== 'hl_agent').map(w => w.address) : null;
+  if (!walletAddresses) walletAddresses = (await fetch('/api/wallets').then(r => r.json()).catch(() => [])).map(w => w.address);
+  walletAddresses = [...new Set(walletAddresses.filter(a => /^0x[0-9a-fA-F]{40}$/.test(a || '')).map(a => a.toLowerCase()))];
   if (!walletAddresses.length) return;
 
   for (const sc of (_stakingContracts || [])) {
@@ -5506,6 +5518,7 @@ async function loadStakingBalances() {
 
     // Try every wallet, sum non-zero results
     let totalStaked = 0, totalEarned = 0, totalStakedUsd = null, totalEarnedUsd = null, gotResult = false, lastError = null;
+    const rewardSum = {};                                   // rewards paid in several tokens, added up by symbol
     for (const wallet of walletAddresses) {
       try {
         const params = new URLSearchParams({ chain: sc.chain, address: sc.address, wallet });
@@ -5518,6 +5531,7 @@ async function loadStakingBalances() {
         totalEarned += parseFloat(d.earned) || 0;
         if (d.stakedUsd !== null && d.stakedUsd !== undefined) { totalStakedUsd = (totalStakedUsd || 0) + d.stakedUsd; }
         if (d.earnedUsd !== null && d.earnedUsd !== undefined) { totalEarnedUsd = (totalEarnedUsd || 0) + d.earnedUsd; }
+        (d.rewards || []).forEach(r => { if (r.amount > 0) rewardSum[r.symbol] = (rewardSum[r.symbol] || 0) + r.amount; });
         gotResult = true;
       } catch (e) { lastError = e.message; }
     }
@@ -5532,7 +5546,10 @@ async function loadStakingBalances() {
       balEl.innerHTML = totalStaked.toLocaleString('en-US', {maximumFractionDigits: 4}) + sym + usdSuffix(totalStakedUsd);
       if (earnEl) {
         earnEl.style.color = '';
-        earnEl.innerHTML = totalEarned > 0
+        const parts = Object.keys(rewardSum).map(k => '+' + rewardSum[k].toLocaleString('en-US', {maximumFractionDigits: 6}) + ' ' + k);
+        earnEl.innerHTML = parts.length
+          ? parts.join(' ') + usdSuffix(totalEarnedUsd) + ' claimable'
+          : totalEarned > 0
           ? '+' + totalEarned.toLocaleString('en-US', {maximumFractionDigits: 4}) + sym + usdSuffix(totalEarnedUsd) + ' claimable'
           : '';
       }
@@ -5576,6 +5593,7 @@ function openAddStakingModal() {
           <option value="ethereum">Ethereum Mainnet</option>
           <option value="arbitrum" selected>Arbitrum</option>
           <option value="base">Base</option>
+          <option value="robinhood">Robinhood Chain</option>
         </select></div>
       <div><label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Contract Address</label>
         <input id="sc_address" type="text" placeholder="0x…" style="width:100%;font-family:monospace" /></div>
@@ -6438,7 +6456,7 @@ const server = createServer(async (req, res) => {
       const { name, chain, address, token_symbol, token_address } = JSON.parse(await readBody());
       if (!name?.trim()) return json({ ok: false, error: "Name required" }, 400);
       if (!address?.startsWith("0x") || address.length !== 42) return json({ ok: false, error: "Invalid address" }, 400);
-      const validChains = ["base", "arbitrum", "ethereum"];
+      const validChains = ["base", "arbitrum", "ethereum", "robinhood"];
       if (!validChains.includes(chain)) return json({ ok: false, error: "Invalid chain" }, 400);
       insertStakingContract({ id: "sc-" + Date.now(), name: name.trim(), chain, address,
         token_symbol: token_symbol?.trim() || null,
@@ -6459,14 +6477,10 @@ const server = createServer(async (req, res) => {
       const walletAddress = qp.get("wallet");
       if (!contractAddress || !walletAddress) return json({ ok: false, error: "address and wallet required" }, 400);
       try {
-        const { createPublicClient, http, formatUnits } = await import("viem");
-        const { base, arbitrum, mainnet } = await import("viem/chains");
-        const k = process.env.ALCHEMY_API_KEY;
-        const CHAINS = {
-          base:     { viemChain: base,     rpc: k ? `https://base-mainnet.g.alchemy.com/v2/${k}` : "https://mainnet.base.org" },
-          arbitrum: { viemChain: arbitrum, rpc: k ? `https://arb-mainnet.g.alchemy.com/v2/${k}` : "https://arb1.arbitrum.io/rpc" },
-          ethereum: { viemChain: mainnet,  rpc: k ? `https://eth-mainnet.g.alchemy.com/v2/${k}` : "https://eth.llamarpc.com" },
-        };
+        const { formatUnits } = await import("viem");
+        // The same chains, and the same clients, as the liquidity tools (lp/chains.mjs): Base, Ethereum, Arbitrum, Robinhood Chain.
+        const { lpClient } = await import("./lp/chains.mjs");
+        const STAKING_CHAINS = ["base", "arbitrum", "ethereum", "robinhood"];
 
         // Single uint256 return
         const viewU = (name) => ({ name, type: "function", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }], stateMutability: "view" });
@@ -6480,24 +6494,37 @@ const server = createServer(async (req, res) => {
           { fn: "balanceOf",        abi: viewU("balanceOf") },
           { fn: "getUserStake",     abi: viewU("getUserStake") },
           { fn: "stakedBalanceOf",  abi: viewU("stakedBalanceOf") },
+          { fn: "stakedBalance",    abi: viewU("stakedBalance") },
+          { fn: "staked",           abi: viewU("staked") },
+          { fn: "depositOf",        abi: viewU("depositOf") },
           { fn: "stakes",           abi: viewStruct("stakes"),  struct: true },
           { fn: "userInfo",         abi: viewStruct("userInfo"), struct: true },
         ];
         const EARNED_FNS = ["earned", "pendingRewards", "rewardOf", "pendingReward", "claimable", "getPendingReward", "rewards"];
 
         // Try preferred chain first, then others
-        const chainOrder = [preferredChain, ...Object.keys(CHAINS).filter(c => c !== preferredChain)];
+        const chainOrder = [...new Set([preferredChain, ...STAKING_CHAINS])].filter(c => STAKING_CHAINS.includes(c));
         let client, usedChain;
         for (const c of chainOrder) {
-          const cfg = CHAINS[c];
-          const cl = createPublicClient({ chain: cfg.viemChain, transport: http(cfg.rpc) });
+          const cl = lpClient(c);
           const code = await cl.getBytecode({ address: contractAddress }).catch(() => null);
           if (code && code !== "0x") { client = cl; usedChain = c; break; }
         }
-        if (!client) return json({ ok: false, error: "Contract not found on base, arbitrum, or ethereum" }, 400);
+        if (!client) return json({ ok: false, error: "Contract not found on Base, Arbitrum, Ethereum or Robinhood Chain" }, 400);
 
+        const DEC_ABI = [{ name: "decimals", type: "function", inputs: [], outputs: [{ type: "uint8" }], stateMutability: "view" }];
+        const SYM_ABI = [{ name: "symbol", type: "function", inputs: [], outputs: [{ type: "string" }], stateMutability: "view" }];
+        const addrGetter = fn => [{ name: fn, type: "function", inputs: [], outputs: [{ type: "address" }], stateMutability: "view" }];
+        // The token that is staked: named by the owner, else asked of the contract under the names such contracts use.
+        const STAKE_TOKEN_FNS = ["stakingToken", "stakeToken", "token", "asset", "imdo", "rewardToken"];
+        let stakeToken = /^0x[0-9a-fA-F]{40}$/.test(qp.get("tokenAddress") ?? "") ? qp.get("tokenAddress") : null;
+        for (const fn of stakeToken ? [] : STAKE_TOKEN_FNS) {
+          try { stakeToken = await client.readContract({ address: contractAddress, abi: addrGetter(fn), functionName: fn }); break; } catch {}
+        }
+        // Decimals: the staking contract's own when it is itself a token, else the staked token's, else 18.
         let decimals = 18;
-        try { decimals = Number(await client.readContract({ address: contractAddress, abi: [{ name: "decimals", type: "function", inputs: [], outputs: [{ type: "uint8" }], stateMutability: "view" }], functionName: "decimals" })); } catch {}
+        try { decimals = Number(await client.readContract({ address: contractAddress, abi: DEC_ABI, functionName: "decimals" })); }
+        catch { if (stakeToken) { try { decimals = Number(await client.readContract({ address: stakeToken, abi: DEC_ABI, functionName: "decimals" })); } catch {} } }
 
         let rawStaked = null, stakedFn = null;
         for (const { fn, abi, struct } of STAKED_FNS) {
@@ -6518,6 +6545,37 @@ const server = createServer(async (req, res) => {
           } catch {}
         }
 
+        // A contract that pays rewards in several tokens: rewardTokens() and earned(account, token).
+        // The zero address in that list is the chain's own coin (ETH). Each is priced on its own; one without a price is listed without dollars.
+        let rewards = null;
+        if (rawEarned === null) {
+          try {
+            const ZERO = "0x0000000000000000000000000000000000000000";
+            const tokens = await client.readContract({ address: contractAddress, abi: [{ name: "rewardTokens", type: "function", inputs: [], outputs: [{ type: "address[]" }], stateMutability: "view" }], functionName: "rewardTokens" });
+            const earned2 = [{ name: "earned", type: "function", inputs: [{ type: "address" }, { type: "address" }], outputs: [{ type: "uint256" }], stateMutability: "view" }];
+            const list = [];
+            for (const t of tokens.slice(0, 12)) {
+              const raw = await client.readContract({ address: contractAddress, abi: earned2, functionName: "earned", args: [walletAddress, t] });
+              const native = t.toLowerCase() === ZERO;
+              const [symbol, dec] = native ? ["ETH", 18] : await Promise.all([
+                client.readContract({ address: t, abi: SYM_ABI, functionName: "symbol" }).catch(() => t.slice(0, 6) + "…"),
+                client.readContract({ address: t, abi: DEC_ABI, functionName: "decimals" }).then(Number).catch(() => 18),
+              ]);
+              let price = null;
+              if (raw > 0n) {
+                try {
+                  const key = native ? "coingecko:ethereum" : `${usedChain}:${t.toLowerCase()}`;
+                  const entry = Object.values((await (await fetch(`https://coins.llama.fi/prices/current/${key}`, { signal: AbortSignal.timeout(8000) })).json()).coins ?? {})[0];
+                  if (entry?.price) price = entry.price;
+                } catch {}
+              }
+              const amount = parseFloat(formatUnits(raw, dec));
+              list.push({ token: t, symbol, amount, usd: price !== null ? amount * price : null });
+            }
+            rewards = list;
+          } catch {}
+        }
+
         // Get token USD price — prioritize: explicit token_address param → contract lookup → HL mid-price by symbol
         const explicitTokenAddr = qp.get("tokenAddress");
         const tokenSymbol = qp.get("tokenSymbol");
@@ -6534,14 +6592,11 @@ const server = createServer(async (req, res) => {
 
         // 2. Try resolving token address from contract, then DeFiLlama
         if (tokenPriceUsd === null) {
-          for (const fn of ["stakingToken", "token", "rewardToken"]) {
+          if (stakeToken && !explicitTokenAddr) {
             try {
-              const ta = await client.readContract({ address: contractAddress,
-                abi: [{ name: fn, type: "function", inputs: [], outputs: [{ type: "address" }], stateMutability: "view" }],
-                functionName: fn });
-              const pr = await fetch(`https://coins.llama.fi/prices/current/${usedChain}:${ta.toLowerCase()}`);
+              const pr = await fetch(`https://coins.llama.fi/prices/current/${usedChain}:${stakeToken.toLowerCase()}`);
               const entry = Object.values((await pr.json()).coins ?? {})[0];
-              if (entry?.price) { tokenPriceUsd = entry.price; break; }
+              if (entry?.price) tokenPriceUsd = entry.price;
             } catch {}
           }
         }
@@ -6565,7 +6620,9 @@ const server = createServer(async (req, res) => {
           staked: formatUnits(rawStaked, decimals),
           earned: earnedNum !== null ? String(earnedNum) : null,
           stakedUsd: tokenPriceUsd !== null ? stakedNum * tokenPriceUsd : null,
-          earnedUsd: tokenPriceUsd !== null && earnedNum !== null ? earnedNum * tokenPriceUsd : null,
+          earnedUsd: rewards ? (rewards.some(r => r.usd !== null) ? rewards.reduce((sum, r) => sum + (r.usd ?? 0), 0) : null)
+            : tokenPriceUsd !== null && earnedNum !== null ? earnedNum * tokenPriceUsd : null,
+          rewards,                       // set when rewards come in several tokens: [{ token, symbol, amount, usd }]
           tokenPriceUsd, chain: usedChain, stakedFn,
         });
       } catch (e) { return json({ ok: false, error: e.message }, 500); }
@@ -6711,6 +6768,32 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ error: e.message }, 500); }
     }
     if (url === "/uniswap" && method === "GET") return send(renderUniswapPage());
+
+    // Swap page: one card for every network the app can swap on (swap/engine.mjs). A swap starts only on the owner's click.
+    if (url === "/swap" && method === "GET") return send(shell("Swap", `<style>${SWAP_CSS}</style>${renderSwapPage()}`, "swap"));
+    if (url.startsWith("/api/swap/")) {
+      try {
+        const engine = await import("./swap/engine.mjs");
+        const path = url.split("?")[0], query = new URL(url, "http://localhost").searchParams;
+        if (method === "GET") {
+          if (path === "/api/swap/config") return json({ ok: true, ...(await engine.config()) });
+          if (path === "/api/swap/tokens") return json({ ok: true, ...(await (await import("./swap/tokens.mjs")).searchTokens(query.get("chain"), query.get("q") ?? "")) });
+          if (path === "/api/swap/job") { const job = engine.getJob(query.get("id")); return json(job ? { ok: true, job } : { ok: false, error: "No such swap." }); }
+          return json({ ok: false, error: "Not found" }, 404);
+        }
+        if (method !== "POST") return json({ ok: false, error: "Not found" }, 404);
+        const body = JSON.parse((await readBody()) || "{}");
+        if (path === "/api/swap/quote") return json(await engine.quote(body));
+        if (path === "/api/swap/balance") return json({ ok: true, ...(await engine.balance(body)) });
+        if (path === "/api/swap/start") return json({ ok: true, job: await engine.start(body) });
+        if (path === "/api/swap/cancel") { const job = engine.cancelJob(body.id); return json(job ? { ok: true, job } : { ok: false, error: "No such swap." }); }
+        if (path === "/api/swap/resume") { const job = engine.resume(); return json(job ? { ok: true, job } : { ok: false, error: "Nothing to follow." }); }
+        if (path === "/api/swap/dismiss") return json(engine.dismissPending());
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) {
+        return json({ ok: false, error: String(e?.message ?? e).split("\n")[0].slice(0, 300) });
+      }
+    }
 
     // Move to cash: a plan of what leaving every position would take. Read only (cash-plan.mjs).
     if (url === "/cash" && method === "GET") {

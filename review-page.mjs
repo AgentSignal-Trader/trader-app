@@ -417,13 +417,13 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
     ${variationsHtml(f.site, builderUrl, { reviewId: review.id, canApply, canWatch, waitNote })}
     ${historyHtml}
   </div>
-  <div id="applyModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:50;align-items:center;justify-content:center;padding:1.5rem">
-    <div style="background:#141414;border:1px solid rgba(255,255,255,0.15);border-radius:12px;max-width:620px;width:100%;max-height:85vh;overflow:auto;padding:1.5rem">
-      <p class="section-label">Apply this change?</p>
-      <div id="applyBody" style="font-size:0.86rem;line-height:1.55;color:rgba(255,255,255,0.88)">Checking…</div>
-      <div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:1.2rem">
-        <button class="btn" style="border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.75)" onclick="closeApply()">Cancel</button>
-        <button class="btn btn-cyan" id="applyConfirm" style="display:none" onclick="confirmApply(this)">Apply</button>
+  <div id="applyModal" class="modal-overlay">
+    <div class="modal modal-flow">
+      <div class="modal-title">Apply this change?</div>
+      <div id="applyBody">Checking…</div>
+      <div class="modal-actions">
+        <button class="modal-cancel" onclick="closeApply()">Cancel</button>
+        <button class="modal-confirm-green" id="applyConfirm" style="display:none" onclick="confirmApply(this)">Apply</button>
       </div>
     </div>
   </div>${script}`;

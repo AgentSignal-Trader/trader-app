@@ -112,19 +112,12 @@ export const COSMOS_ACTIONS_CSS = `
 .ca-amount input { flex: 1; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.15); border-radius: 7px; color: #fff; font-size: 0.9rem; padding: 0.45rem 0.6rem; font-variant-numeric: tabular-nums; }
 .ca-amount button { background: transparent; border: 1px solid rgba(255,255,255,0.2); color: rgba(255,255,255,0.75); border-radius: 7px; padding: 0.4rem 0.7rem; font-size: 0.76rem; cursor: pointer; }
 .ca-btn span, .ca-move span, .ca-swap span { color: rgba(255,255,255,0.45); margin-left: 0.3rem; }
-.ca-back { position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 300; display: flex; align-items: center; justify-content: center; }
-.ca-box { background: #111113; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 1.5rem; width: min(440px, 92vw); font-size: 0.84rem; color: #e4e4e7; }
-.ca-box h3 { font-size: 1rem; font-weight: 600; color: #fafafa; margin-bottom: 0.9rem; }
 .ca-box dl { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1rem; margin: 0 0 0.9rem; }
 .ca-box dt { color: rgba(255,255,255,0.5); }
 .ca-box dd { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .ca-note { color: #fbbf24; font-size: 0.78rem; line-height: 1.45; margin-bottom: 0.4rem; }
 .ca-err { color: #f87171; font-size: 0.8rem; line-height: 1.45; }
 .ca-ok { color: #4ade80; font-size: 0.82rem; line-height: 1.5; }
-.ca-acts { display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 1.1rem; }
-.ca-acts button { border-radius: 7px; padding: 0.4rem 0.9rem; font-size: 0.8rem; cursor: pointer; background: transparent; border: 1px solid rgba(255,255,255,0.2); color: rgba(255,255,255,0.75); }
-.ca-acts button.go { border-color: rgba(168,241,247,0.4); color: #A8F1F7; background: rgba(168,241,247,0.08); }
-.ca-acts button:disabled { opacity: 0.5; cursor: default; }
 `;
 
 export const cosmosActionsScript = () => `(${actionsScript.toString()})();`;
@@ -136,11 +129,11 @@ function actionsScript() {
   const usd = v => (v == null ? "" : v < 0.01 ? " (under $0.01)" : " ($" + v.toFixed(2) + ")");
 
   async function open(wallet, chain) {
-    const back = node("div", "ca-back"), box = node("div", "ca-box");
+    const back = node("div", "modal-overlay open"), box = node("div", "modal modal-flow ca-box");
     back.appendChild(box);
     document.body.appendChild(back);
     const close = () => back.remove();
-    const acts = () => { const a = node("div", "ca-acts"); box.appendChild(a); return a; };
+    const acts = () => { const a = node("div", "modal-actions"); box.appendChild(a); return a; };
     const button = (parent, label, cls, fn) => { const b = node("button", cls, label); b.type = "button"; b.addEventListener("click", fn); parent.appendChild(b); return b; };
 
     box.appendChild(node("h3", "", "Claim staking rewards"));
@@ -148,7 +141,7 @@ function actionsScript() {
     box.appendChild(wait);
     const p = await post("/api/cosmos/claim-preview", { wallet, chain });
     wait.remove();
-    if (!p.ok) { box.appendChild(node("p", "ca-err", p.error || "Could not prepare the claim.")); button(acts(), "Close", "", close); return; }
+    if (!p.ok) { box.appendChild(node("p", "ca-err", p.error || "Could not prepare the claim.")); button(acts(), "Close", "modal-cancel", close); return; }
 
     const dl = node("dl");
     const row = (k, v) => { dl.appendChild(node("dt", "", k)); dl.appendChild(node("dd", "", v)); };
@@ -162,8 +155,8 @@ function actionsScript() {
     for (const n of p.notes) box.appendChild(node("p", "ca-note", n));
     box.appendChild(node("p", "", "The rewards go to this same wallet. Your stake is not touched."));
     const a = acts();
-    button(a, "Cancel", "", close);
-    const go = button(a, "Sign and claim", "go", async () => {
+    button(a, "Cancel", "modal-cancel", close);
+    const go = button(a, "Sign and claim", "modal-confirm-green", async () => {
       go.disabled = true; go.textContent = "Signing…";
       const d = await post("/api/cosmos/claim", { wallet, chain, confirm: "CLAIM" });
       a.remove();
@@ -171,14 +164,14 @@ function actionsScript() {
       else if (d.confirmed && d.done) box.appendChild(node("p", "ca-ok", "Claimed. Transaction " + d.hash));
       else if (d.confirmed) box.appendChild(node("p", "ca-err", "The chain rejected the transaction: " + (d.error || "no reason given") + ". Transaction " + d.hash));
       else box.appendChild(node("p", "ca-note", "Sent, but not confirmed within a minute. Do not claim again yet: look up transaction " + d.hash + " first."));
-      button(acts(), "Close", "", () => { close(); if (d.ok && d.done) location.reload(); });
+      button(acts(), "Close", "modal-cancel", () => { close(); if (d.ok && d.done) location.reload(); });
     });
     if (p.can_pay_fee === false) go.disabled = true;
   }
 
   // Move a token to the same account on another chain
   function openMove(d) {
-    const back = node("div", "ca-back"), box = node("div", "ca-box");
+    const back = node("div", "modal-overlay open"), box = node("div", "modal modal-flow ca-box");
     back.appendChild(box);
     document.body.appendChild(back);
     const close = () => back.remove();
@@ -195,10 +188,10 @@ function actionsScript() {
     box.appendChild(line);
     const area = node("div");
     box.appendChild(area);
-    const acts = node("div", "ca-acts");
+    const acts = node("div", "modal-actions");
     box.appendChild(acts);
-    button(acts, "Cancel", "", close);
-    const check = button(acts, "Check", "go", preview);
+    button(acts, "Cancel", "modal-cancel", close);
+    const check = button(acts, "Check", "modal-confirm-green", preview);
     const reset = () => { area.textContent = ""; check.textContent = "Check"; check.onclick = null; check.disabled = false; shown = false; };
     let shown = false;
     input.addEventListener("input", reset);
@@ -236,13 +229,13 @@ function actionsScript() {
       else if (r.confirmed && r.done) area.appendChild(node("p", "ca-note", "Sent from " + d.fromName + " (transaction " + r.hash + "), but not seen on " + d.toName + " yet. This can take a few minutes. If it is not picked up, " + d.fromName + " returns it. Do not send it again."));
       else if (r.confirmed) area.appendChild(node("p", "ca-err", "The chain rejected the transaction: " + (r.error || "no reason given") + ". Transaction " + r.hash));
       else area.appendChild(node("p", "ca-note", "Sent, but not confirmed within a minute. Do not send again yet: look up transaction " + r.hash + " first."));
-      button(acts, "Close", "", () => { close(); if (r.ok && r.done) location.reload(); });
+      button(acts, "Close", "modal-cancel", () => { close(); if (r.ok && r.done) location.reload(); });
     }
   }
 
   // Swap a token on Osmosis to USDC
   function openSwap(d) {
-    const back = node("div", "ca-back"), box = node("div", "ca-box");
+    const back = node("div", "modal-overlay open"), box = node("div", "modal modal-flow ca-box");
     back.appendChild(box);
     document.body.appendChild(back);
     const close = () => back.remove();
@@ -259,10 +252,10 @@ function actionsScript() {
     box.appendChild(line);
     const area = node("div");
     box.appendChild(area);
-    const acts = node("div", "ca-acts");
+    const acts = node("div", "modal-actions");
     box.appendChild(acts);
-    button(acts, "Cancel", "", close);
-    const check = button(acts, "Get a quote", "go", step);
+    button(acts, "Cancel", "modal-cancel", close);
+    const check = button(acts, "Get a quote", "modal-confirm-green", step);
     let shown = false;
     const reset = () => { area.textContent = ""; check.textContent = "Get a quote"; check.disabled = false; shown = false; };
     input.addEventListener("input", reset);
@@ -300,7 +293,7 @@ function actionsScript() {
       else if (r.confirmed && r.done) area.appendChild(node("p", "ca-ok", "Swapped " + num(r.amount) + " " + r.symbol + " for " + (r.received != null ? r.received.toFixed(2) : "about " + r.receive.toFixed(2)) + " USDC. Transaction " + r.hash));
       else if (r.confirmed) area.appendChild(node("p", "ca-err", "The chain refused the swap, so nothing changed hands: " + (r.error || "no reason given") + ". Transaction " + r.hash));
       else area.appendChild(node("p", "ca-note", "Sent, but not confirmed within a minute. Do not swap again yet: look up transaction " + r.hash + " first."));
-      button(acts, "Close", "", () => { close(); if (r.ok && r.done) location.reload(); });
+      button(acts, "Close", "modal-cancel", () => { close(); if (r.ok && r.done) location.reload(); });
     }
   }
 

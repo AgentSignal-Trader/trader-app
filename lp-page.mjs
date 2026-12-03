@@ -124,23 +124,55 @@ function lpPageClient() {
       }));
     });
   };
-  window.lpAddPool = function () {
-    const box = draw("<h3>Add a pool</h3><p>Paste a Uniswap V3 pool's contract address, or a Uniswap V4 pool ID (the long one, 0x and 64 characters). The app finds which chain it is on and checks it against Uniswap's own contracts there.</p>"
-      + '<div class="lp-row"><input type="text" id="lpPoolAddr" placeholder="0x…" style="width:100%" autocomplete="off" spellcheck="false"></div>'
-      + '<p class="lp-sub">Base, Ethereum, Arbitrum and Robinhood Chain. Adding a pool only lists it: nothing is signed.</p>'
-      + '<p class="vd-bad" id="lpPoolErr"></p><div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="lpPoolGo">Add pool</button></div>');
-    const input = box.querySelector("#lpPoolAddr"), go = box.querySelector("#lpPoolGo"), err = box.querySelector("#lpPoolErr");
-    const add = async () => {
-      err.textContent = ""; go.disabled = true; go.textContent = "Looking it up…";
-      const d = await post("/api/lp/pools/add", { address: input.value.trim() });
-      go.disabled = false; go.textContent = "Add pool";
-      if (!d.ok) { err.textContent = d.error || "Could not add it"; return; }
-      close();
-      window.lpLoadPools(d.pool.chain);
+  // Add a pool: a tab per chain with pools to choose from (lp/suggested.mjs), and a field for any other pool.
+  window.lpAddPool = async function (startChain) {
+    let chains = null, tab = startChain || "base", busy = false, changed = null, message = "", bad = false, typed = "";
+    const finish = () => { close(); if (changed) window.lpLoadPools(changed); };
+    const show = () => {
+      const c = chains && (chains.find(x => x.key === tab) || chains[0]);
+      const rows = !chains ? '<p class="vd-status">Reading the list…</p>'
+        : c.pools.length ? c.pools.map((p, i) => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_text) + " · " + esc(p.version) + (p.hook ? " · hook " + short(p.hook) : "") + " · " + short(p.address) + "</span></div><div>"
+            + (p.added ? '<span class="lp-sub vd-good">On your list</span>' : '<button type="button" class="lp-manage-btn" data-add="' + i + '"' + (busy ? " disabled" : "") + ">Add</button>") + "</div></div>").join("")
+        : '<p class="lp-sub">No pools are offered on ' + esc(c.name) + " yet. Paste one below.</p>";
+      const box = draw("<h3>Add a pool</h3>"
+        + (chains ? '<div class="lp-tabs">' + chains.map(x => '<button type="button" class="lp-tab' + (x.key === c.key ? " on" : "") + '" data-chain="' + esc(x.key) + '">' + esc(x.name) + "</button>").join("") + "</div>" : "")
+        + rows
+        + (chains ? '<p style="margin:1rem 0 0.35rem">Another pool on ' + esc(c.name) + '</p><div class="lp-row"><input type="text" id="lpPoolAddr" placeholder="' + (c.v4 ? "V3 pool address, or V4 pool ID (0x and 64 characters)" : "V3 pool address") + '" style="flex:1;min-width:0" autocomplete="off" spellcheck="false"><button type="button" class="lp-manage-btn" id="lpPoolGo"' + (busy ? " disabled" : "") + ">Add</button></div>" : "")
+        + '<p class="' + (bad ? "vd-bad" : "vd-good") + '" id="lpPoolMsg" style="min-height:1.2em;margin:0.5rem 0 0">' + esc(message) + "</p>"
+        + '<p class="lp-sub">Every pool is checked against Uniswap\'s own contracts on its chain before it is listed. Adding one only lists it: nothing is signed. Being offered here is not advice; look at the pool before you put money in it.</p>'
+        + '<div class="modal-actions"><button type="button" class="modal-cancel" id="lpPoolDone">' + (changed ? "Done" : "Close") + "</button></div>");
+      box.querySelector("#lpPoolDone").addEventListener("click", finish);
+      box.querySelectorAll("[data-chain]").forEach(b => b.addEventListener("click", () => { if (busy) return; tab = b.dataset.chain; message = ""; typed = ""; show(); }));
+      box.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => add(c.pools[Number(b.dataset.add)].address, c.key)));
+      const input = box.querySelector("#lpPoolAddr"), go = box.querySelector("#lpPoolGo");
+      if (input) {
+        input.value = typed;
+        input.addEventListener("input", () => { typed = input.value; });
+        input.addEventListener("keydown", e => { if (e.key === "Enter") add(input.value.trim(), c.key); });
+        go.addEventListener("click", () => add(input.value.trim(), c.key));
+      }
     };
-    go.addEventListener("click", add);
-    input.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
-    input.focus();
+    const load = async () => {
+      const d = await fetch("/api/lp/pools").then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!shade) return;
+      if (!d.ok) { chains = []; message = d.error || "The list could not be read"; bad = true; return draw("<h3>Add a pool</h3><p class=\"vd-bad\">" + esc(message) + '</p><div class="modal-actions">' + closeBtn("Close") + "</div>"); }
+      chains = d.suggested;
+      if (!chains.some(x => x.key === tab)) tab = chains[0].key;
+      show();
+    };
+    async function add(address, chain) {
+      if (busy) return;
+      if (!address) { message = "Paste a pool first."; bad = true; return show(); }
+      busy = true; message = "Looking it up on " + chains.find(x => x.key === chain).name + "…"; bad = false; show();
+      const d = await post("/api/lp/pools/add", { address, chain });
+      busy = false;
+      if (!shade) return;
+      if (!d.ok) { message = d.error || "Could not add it"; bad = true; return show(); }
+      changed = d.pool.chain; typed = ""; message = d.pool.pair + " (" + d.pool.fee_pct + "%) is on your list."; bad = false;
+      await load();
+    }
+    show();
+    load();
   };
   setTimeout(() => window.lpLoadPools(), 0);
 

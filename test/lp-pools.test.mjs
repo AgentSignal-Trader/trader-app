@@ -125,7 +125,7 @@ test("the route: a pool can only have a position opened in it", async () => {
   assert.equal(w.sent.length, 0);
   const src = lpPageScript();
   assert.doesNotThrow(() => new Function(src));
-  assert.ok(src.includes("window.lpAddPool = function") && src.includes("window.lpLoadPools = async function"));
+  assert.ok(src.includes("window.lpAddPool = async function") && src.includes("window.lpLoadPools = async function"));
 });
 
 test("a V4 pool by its ID: listed as V4, and its first position is one call to the V4 position manager", async () => {
@@ -155,4 +155,26 @@ test("a V4 pool by its ID: listed as V4, and its first position is one call to t
   await assert.rejects(() => _plan("open", ref4, { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "" } }, w), /needs both USDC and VVV.*Enter an amount of each: swapping in a Uniswap V4 pool is not built/);
   await assert.rejects(() => _plan("open", ref4, { widthPct: 10, amounts: { amount0: "100", amount1: "" } }, w), /swapping in a Uniswap V4 pool is not built/);
   assert.equal((await handleLp("/api/lp/preview", { action: "open", chain: "base", pool: ID, wallet: OWNER, options: { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "max" } } }, w)).preview.position.version, "v4");
+});
+
+// ── pools offered in the "Add a pool" dialog (lp/suggested.mjs) ───────────────────────
+test("offered pools: a tab for every chain, well-formed ids, no pool twice, and those already listed are marked", async () => {
+  const { SUGGESTED_POOLS, suggestedByChain } = await import("../lp/suggested.mjs");
+  const { LP_CHAINS } = await import("../lp/chains.mjs");
+  for (const [chain, pools] of Object.entries(SUGGESTED_POOLS)) {
+    assert.ok(LP_CHAINS[chain], `${chain} is a chain the app manages positions on`);
+    for (const p of pools) {
+      assert.match(p.address, p.version === "v4" ? /^0x[0-9a-fA-F]{64}$/ : /^0x[0-9a-fA-F]{40}$/, `${chain} ${p.pair}`);
+      if (p.version === "v4") assert.ok(LP_CHAINS[chain].v4, `${chain} has no V4 here, so ${p.pair} could not be added`);
+      assert.ok(p.dynamic ? p.fee === null && /^0x[0-9a-fA-F]{40}$/.test(p.hook) : Number.isInteger(p.fee) && p.fee > 0, `${chain} ${p.pair} fee`);
+    }
+    assert.equal(new Set(pools.map(p => p.address.toLowerCase())).size, pools.length, `${chain} lists a pool twice`);
+  }
+  const tabs = suggestedByChain(["base:0xd0b53d9277642d899df5c87a3966a349a798f224"]);
+  assert.deepEqual(tabs.map(t => t.key).sort(), Object.keys(LP_CHAINS).sort());
+  const base = tabs.find(t => t.key === "base");
+  assert.deepEqual(base.pools.filter(p => p.added).map(p => p.address), ["0xd0b53D9277642d899DF5C87A3966A349A798F224"]);
+  assert.equal(base.pools.find(p => p.pair === "USDC/USDT" && p.version === "v4").fee_text, "0.0007%");
+  assert.equal(tabs.find(t => t.key === "ethereum").pools.find(p => p.pair === "USDC/USDG").fee_text, "fee set by its hook");
+  assert.ok(!JSON.stringify(tabs).includes("dynamic"));
 });

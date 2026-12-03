@@ -34,7 +34,11 @@ export async function handleLp(path, body = {}, deps = {}) {
 /** GET /api/lp/pools, POST /api/lp/pools/{add,remove}: the pools the owner listed on the Yield page (pools.mjs). */
 export async function handlePools(path, method, body = {}, deps = {}) {
   const pools = await import("./pools.mjs");
-  if (method === "GET") return pools.listPools(deps);
+  if (method === "GET") {
+    const listed = await pools.listPools(deps);
+    // The pools the "Add a pool" dialog offers, a tab per chain, with those already listed marked (suggested.mjs).
+    return { ...listed, suggested: (await import("./suggested.mjs")).suggestedByChain(listed.pools.map(p => p.id)) };
+  }
   if (path === "/api/lp/pools/add") return { pool: await pools.addPool(String(body.address ?? ""), { chain: body.chain ? String(body.chain) : null }, deps) };
   if (path === "/api/lp/pools/remove") return pools.removePool(String(body.id ?? ""), deps);
   const e = new Error("Not found"); e.status = 404; throw e;

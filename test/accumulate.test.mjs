@@ -255,6 +255,12 @@ test("what is bought comes from the plan, not from this app's own row: a row lef
   const r = await runAccumulateOnce(s, { exchange: x, reading: reading(0) });
   assert.equal(r.ok, true); assert.deepEqual(asked, ["ETH"]);
   assert.equal(db.getStrategy(s.id).symbol, "ETH-USD");
+  // The owner's own wording for the right asset is left as he wrote it.
+  for (const written of ["ETH", "eth-usdc", "ETH/USD"]) {
+    const own = plan$({ symbol: written });
+    await runAccumulateOnce(own, { exchange: new PlanVenue(), reading: reading(0) });
+    assert.equal(db.getStrategy(own.id).symbol.toUpperCase(), written.toUpperCase());
+  }
   assert.match(db.getTradeHistory(s.id)[0].action, /→ 0\.05 ETH @/);
   // Removing the strategy clears the plan's record, so adding it again starts a new run.
   assert.equal(db.getAccumulateState(s.id).status, "running");

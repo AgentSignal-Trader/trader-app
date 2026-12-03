@@ -199,7 +199,9 @@ export async function runAccumulateOnce(strategy, deps = {}) {
   const asset = String(plan.asset ?? "").toUpperCase();
   if (!asset) return { ok: false, error: "The plan does not say what to buy." };
   const symbol = `${asset}-USD`;
-  if (strategy.symbol !== symbol && !isDryRun()) {
+  // "ETH", "ETH-USD" and "ETH/USDC" all mean ETH: the owner's own wording is left alone. Only another asset is corrected.
+  const rowAsset = String(strategy.symbol ?? "").toUpperCase().replace(/[-/]USD[CT]?$/, "");
+  if (rowAsset !== asset && !isDryRun()) {
     console.warn(`[accumulate] ${strategy.name}: this app had it down as ${strategy.symbol}; the plan is for ${asset}. Corrected.`);
     try { setStrategySymbol(strategy.id, symbol); } catch { /* the run still uses the plan's asset */ }
   }

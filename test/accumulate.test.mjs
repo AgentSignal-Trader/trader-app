@@ -266,6 +266,13 @@ test("what is bought comes from the plan, not from this app's own row: a row lef
   assert.equal(db.getAccumulateState(s.id).status, "running");
   db.deleteStrategy(s.id);
   assert.equal(db.getAccumulateState(s.id), null);
+  // A record left behind by an older copy of the app (it removed the strategy and kept the record) does not resume either.
+  db.setAccumulateState("left-behind", { status: "running", buy_next: 3 });
+  db.upsertStrategy({ id: "left-behind", name: "Added again", symbol: "ETH", exchange: "uniswap" });
+  assert.equal(db.getAccumulateState("left-behind"), null);
+  db.setAccumulateState("left-behind", { status: "running", buy_next: 1 });
+  db.upsertStrategy({ id: "left-behind", name: "Edited", symbol: "ETH", exchange: "uniswap" });
+  assert.equal(db.getAccumulateState("left-behind").buy_next, 1, "editing a strategy keeps its run");
 });
 
 // ── Through the engine ───────────────────────────────────────────────────────

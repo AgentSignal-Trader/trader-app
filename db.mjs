@@ -87,6 +87,11 @@ export function getStrategy(id) {
 }
 
 export function upsertStrategy({ id, name, symbol, leverage, position_size_usd, exchange, interval_minutes, tp_pct, trail_pct, sl_pct, max_size_usd, cooldown_minutes, subscription_period }) {
+  // A strategy that is not here yet is being added, not edited. An Accumulate plan added again starts a new run: a record
+  // left from an earlier one (a strategy removed by an older copy of the app, which did not clear it) must not resume it.
+  if (!db.prepare("SELECT 1 FROM strategies WHERE id = ?").get(id)) {
+    try { db.prepare("DELETE FROM accumulate_state WHERE strategy_id = ?").run(id); } catch { /* the table is made further down, on first load */ }
+  }
   db.prepare(`
     INSERT INTO strategies (id, name, symbol, leverage, position_size_usd, exchange, interval_minutes, tp_pct, trail_pct, sl_pct, max_size_usd, cooldown_minutes, subscription_period)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

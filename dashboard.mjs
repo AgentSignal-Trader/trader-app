@@ -88,7 +88,7 @@ import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
-  getStrategies, getStrategy, upsertStrategy, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
+  getStrategies, getStrategy, upsertStrategy, setStrategyVenue, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
   deleteStrategy, getSignalHistory, getAllRecentTrades, getLatestSignal,
   countSignals, countFetchesToday, countFetchesTotal, getRecentSignalEvents, getYtdPnl,
   getSnapshots, insertSnapshot, hasSnapshots, backfillSnapshotsFromTrades, insertTrade,
@@ -704,8 +704,14 @@ function shell(title, body, active = "") {
               <option value="alpaca">Alpaca</option>
               <option value="coinbase">Coinbase</option>
               <option value="cryptocom">Crypto.com (spot)</option>
+              <option value="uniswap">Uniswap on Base (spot)</option>
               <option value="schwab">Schwab</option>
             </select>
+          </div>
+          <div id="em_token_wrap" style="display:none;grid-column:1/-1">
+            <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Token contract on Base</label>
+            <input id="em_token_address" type="text" placeholder="0x… (leave empty for ETH or BTC)" style="width:100%" />
+            <div style="font-size:0.67rem;color:rgba(255,255,255,0.4);margin-top:0.25rem">LONG buys the token with USDC from the trading wallet; FLAT sells what this strategy bought. SHORT is treated as FLAT. No leverage, no resting stop order. The wallet must be set to Automated in Settings → Wallets and hold USDC and a little ETH on Base. Empty: ETH is bought as WETH, BTC as cbBTC.</div>
           </div>
           <div>
             <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Check Every</label>
@@ -2224,7 +2230,7 @@ async function strategiesPage() {
                 ${(() => { const o = ownerOf(s.id); return o && o.kind !== "none"
                   ? `<span title="The agentsignal.app account this strategy belongs to${o.yours ? " (the one this app is connected to)" : " (not the one this app is connected to)"}">Account: <span style="color:${o.yours ? "rgba(255,255,255,0.6)" : "#fbbf24"}">${escHtml(o.label)}</span></span>`
                   : ""; })()}
-                <span>${s.leverage}x leverage · ${size} · ${{ kraken: "Kraken", alpaca: "Alpaca", coinbase: "Coinbase", cryptocom: "Crypto.com" }[s.exchange] ?? "Hyperliquid"} · every ${s.interval_minutes >= 1440 ? "day" : s.interval_minutes + "min"}${s.tp_pct ? ` · TP ${s.tp_pct}% → trail ${s.trail_pct ?? 0.5}%` : ""}</span>
+                <span>${s.leverage}x leverage · ${size} · ${{ kraken: "Kraken", alpaca: "Alpaca", coinbase: "Coinbase", cryptocom: "Crypto.com", uniswap: "Uniswap on Base", schwab: "Schwab" }[s.exchange] ?? "Hyperliquid"} · every ${s.interval_minutes >= 1440 ? "day" : s.interval_minutes + "min"}${s.tp_pct ? ` · TP ${s.tp_pct}% → trail ${s.trail_pct ?? 0.5}%` : ""}</span>
                 ${latest?.date ? `<span>Signal: ${latest.date}</span>` : ""}
                 <span style="font-family:monospace">${s.id.slice(0,8)}…
                   <button onclick="copyId('${s.id}', this);event.stopPropagation()" style="background:none;border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:rgba(255,255,255,0.3);cursor:pointer;font-size:0.6rem;padding:0.05rem 0.3rem;margin-left:0.2rem;vertical-align:middle">copy</button>
@@ -2513,7 +2519,11 @@ async function strategiesPage() {
     const CANDLE_TO_MIN = { "1m":1,"3m":3,"5m":5,"15m":15,"30m":30,"1h":60,"2h":120,"4h":240,"8h":480,"12h":720,"1d":1440 };
 
     ${limitLeverage.toString()}
-    function emLimit() { limitLeverage(document.getElementById('em_leverage'), document.getElementById('em_leverage_note'), document.getElementById('em_symbol').value, document.getElementById('em_exchange')?.value); }
+    function emLimit() {
+      limitLeverage(document.getElementById('em_leverage'), document.getElementById('em_leverage_note'), document.getElementById('em_symbol').value, document.getElementById('em_exchange')?.value);
+      const wrap = document.getElementById('em_token_wrap');
+      if (wrap) wrap.style.display = document.getElementById('em_exchange')?.value === 'uniswap' ? '' : 'none';
+    }
 
     async function openEditModal(s) {
       const f = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
@@ -2525,6 +2535,7 @@ async function strategiesPage() {
       f('em_position_size_usd', s.position_size_usd);
       sel('em_leverage', s.leverage ?? 1);
       sel('em_exchange', s.exchange ?? 'hyperliquid');
+      f('em_token_address', s.token_address);
       emLimit();
       sel('em_interval_minutes', s.interval_minutes ?? 60);
       f('em_tp_pct', s.tp_pct);
@@ -2616,6 +2627,7 @@ async function strategiesPage() {
         leverage: parseInt(get('em_leverage')) || 1,
         position_size_usd: get('em_position_size_usd') ? parseFloat(get('em_position_size_usd')) : null,
         exchange: document.getElementById('em_exchange')?.value || 'hyperliquid',
+        token_address: get('em_token_address').trim() || null,
         interval_minutes: parseInt(get('em_interval_minutes')) || 60,
         tp_pct: get('em_tp_pct') ? parseFloat(get('em_tp_pct')) : null,
         trail_pct: get('em_trail_pct') ? parseFloat(get('em_trail_pct')) : null,
@@ -3699,7 +3711,9 @@ function addStrategyPage(error = "") {
               <option value="alpaca">Alpaca</option>
               <option value="coinbase">Coinbase</option>
               <option value="cryptocom">Crypto.com (spot)</option>
+              <option value="uniswap">Uniswap on Base (spot)</option>
             </select>
+            <input name="token_address" type="text" placeholder="Uniswap only: token contract on Base (empty for ETH or BTC)" style="width:100%;margin-top:0.4rem" />
           </div>
           <div>
             <label style="font-size:0.75rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.3rem">Check Every</label>
@@ -3781,6 +3795,7 @@ function pushPositions(result) {
 
 async function handleClose(body) {
   const { asset, exchange } = JSON.parse(body);
+  if (exchange === "uniswap") return { ok: false, error: NOT_BY_HAND };
 
   // Find matching strategy for trade record
   const strategy = getStrategies().find(s =>
@@ -4111,9 +4126,28 @@ async function limitLeverage(select, note, symbol, exchange) {
   if (note) note.textContent = max == null ? "" : over ? name + " allows at most " + max + "x on " + venue + ". Choose " + max + "x or lower." : max < 50 ? name + ": at most " + max + "x on " + venue + "." : "";
 }
 
+/**
+ * Why a strategy cannot be pointed at Uniswap, or null. Asked when it is saved, so a wallet that may not
+ * swap unattended, a token with no contract or a token with no pool is refused here and not at run time.
+ * Reads the chain; signs nothing.
+ */
+async function uniswapVenueProblem(strategy) {
+  if (strategy?.exchange !== "uniswap") return null;
+  if (strategy.token_address && !/^0x[0-9a-fA-F]{40}$/.test(strategy.token_address)) return "The token contract must be an address: 0x and 40 characters.";
+  try {
+    const { uniswapExchangeFor } = await import("./exchanges/uniswap.mjs");
+    const venue = await uniswapExchangeFor({ ...strategy, chain: "base" });
+    await venue.getMidPrice();
+    return null;
+  } catch (e) { return e.message; }
+}
+/** The buttons that trade by hand know the exchanges only. A Uniswap strategy trades through Run, which uses the engine. */
+const NOT_BY_HAND = "This is a Uniswap strategy. Use Run: it buys or sells through the strategy's own holdings. The by-hand buttons trade on the exchanges only.";
+
 /** Why a strategy's leverage cannot be saved, or null. Hyperliquid only; a failed lookup refuses nothing (the exchange still does). */
 async function leverageProblem(symbol, exchange, leverage) {
   if (exchange === "cryptocom" && Number(leverage) > 1) return `Crypto.com is spot only here: choose 1x, not ${leverage}x.`;
+  if (exchange === "uniswap" && Number(leverage) > 1) return `A Uniswap strategy buys the token itself: choose 1x, not ${leverage}x.`;
   if ((exchange ?? "hyperliquid") !== "hyperliquid" || !(Number(leverage) > 1)) return null;
   try {
     const { getMaxLeverage, leverageRefusal } = await import("./hyperliquid.mjs");
@@ -4128,6 +4162,7 @@ async function handleOpen(body) {
   if (limitPrice !== undefined && (typeof limitPrice !== "number" || limitPrice <= 0)) return { ok: false, error: "limitPrice must be a positive number" };
   const strategy = getStrategy(id);
   if (!strategy) return { ok: false, error: "Strategy not found" };
+  if (strategy.exchange === "uniswap") return { ok: false, error: NOT_BY_HAND };
 
   const { HyperliquidExchange } = await import("./exchanges/hyperliquid.mjs");
   const { KrakenExchange } = await import("./exchanges/kraken.mjs");
@@ -4188,6 +4223,7 @@ async function handleOpen(body) {
 async function handleAddToPosition(body) {
   const { asset, exchange, side, sizeUsd, leverage = 1 } = JSON.parse(body);
   if (!asset || !side || !sizeUsd || sizeUsd <= 0) return { ok: false, error: "asset, side, sizeUsd required" };
+  if (exchange === "uniswap") return { ok: false, error: NOT_BY_HAND };
 
   const { HyperliquidExchange } = await import("./exchanges/hyperliquid.mjs");
   const { KrakenExchange }      = await import("./exchanges/kraken.mjs");
@@ -4226,6 +4262,7 @@ async function handleEditOrder(body) {
 }
 
 async function getExchangeInstance(exchange) {
+  if (exchange === "uniswap") throw new Error(NOT_BY_HAND);
   const { HyperliquidExchange } = await import("./exchanges/hyperliquid.mjs");
   const { KrakenExchange } = await import("./exchanges/kraken.mjs");
   const { AlpacaExchange } = await import("./exchanges/alpaca.mjs");
@@ -5710,6 +5747,10 @@ const server = createServer(async (req, res) => {
       if (!id) return send(addStrategyPage("Strategy ID is required"));
       const tooMuch = await leverageProblem(params.get("symbol") || "BTC-USD", params.get("exchange") || "hyperliquid", parseInt(params.get("leverage") ?? "1") || 1);
       if (tooMuch) return send(addStrategyPage(tooMuch));
+      const addVenue = { id, name: params.get("name") || "My Strategy", symbol: (params.get("symbol") || "BTC-USD").toUpperCase(), exchange: params.get("exchange") || "hyperliquid",
+        leverage: parseInt(params.get("leverage") ?? "1") || 1, token_address: params.get("token_address")?.trim() || null };
+      const addVenueProblem = await uniswapVenueProblem(addVenue);
+      if (addVenueProblem) return send(addStrategyPage(addVenueProblem));
       upsertStrategy({
         id,
         name: params.get("name") || "My Strategy",
@@ -5721,6 +5762,7 @@ const server = createServer(async (req, res) => {
         tp_pct: params.get("tp_pct") ? parseFloat(params.get("tp_pct")) : null,
         trail_pct: params.get("trail_pct") ? parseFloat(params.get("trail_pct")) : null,
       });
+      if (addVenue.exchange === "uniswap") setStrategyVenue(id, { chain: "base", token_address: addVenue.token_address, wallet_id: null });
       return redirect("/strategies");
     }
 
@@ -5877,6 +5919,7 @@ const server = createServer(async (req, res) => {
     if (url.startsWith("/api/max-leverage") && method === "GET") {
       const q = new URL(url, "http://x").searchParams;
       if (q.get("exchange") === "cryptocom") return json({ max: 1, venue: "Crypto.com (spot)" });
+      if (q.get("exchange") === "uniswap") return json({ max: 1, venue: "Uniswap (spot)" });
       if ((q.get("exchange") || "hyperliquid") !== "hyperliquid") return json({ max: null });
       try {
         const { getMaxLeverage } = await import("./hyperliquid.mjs");
@@ -5891,7 +5934,10 @@ const server = createServer(async (req, res) => {
         const old = getStrategy(s.id);
         const tooMuch = await leverageProblem(s.symbol ?? old?.symbol, s.exchange ?? old?.exchange, s.leverage);
         if (tooMuch) return json({ ok: false, error: tooMuch });
+        const venueProblem = await uniswapVenueProblem({ ...old, ...s });
+        if (venueProblem) return json({ ok: false, error: venueProblem });
         upsertStrategy(s);
+        if ((s.exchange ?? old?.exchange) === "uniswap") setStrategyVenue(s.id, { chain: "base", token_address: s.token_address ?? null, wallet_id: old?.wallet_id ?? null });
         // If interval changed, adjust subscription expiry on AgentSignal
         if (old && s.interval_minutes && old.interval_minutes !== s.interval_minutes && PRIVATE_KEY) {
           try {

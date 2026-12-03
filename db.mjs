@@ -989,6 +989,73 @@ export function insertLpPool(r) {
 }
 export function deleteLpPool(id) { return db.prepare("DELETE FROM lp_pools WHERE id = ?").run(id).changes; }
 
+// ── Uniswap as a strategy's venue (exchanges/uniswap.mjs) ────────────────────
+// Where a Uniswap strategy trades: the chain, the token's contract and the wallet that signs.
+// NULL wallet_id means the trading wallet.
+for (const col of ["chain TEXT", "token_address TEXT", "wallet_id TEXT"]) {
+  try { db.exec(`ALTER TABLE strategies ADD COLUMN ${col}`); } catch {}
+}
+export function setStrategyVenue(id, { chain = null, token_address = null, wallet_id = null } = {}) {
+  db.prepare("UPDATE strategies SET chain = ?, token_address = ?, wallet_id = ? WHERE id = ?")
+    .run(chain, token_address ? String(token_address).toLowerCase() : null, wallet_id, id);
+}
+
+// What each strategy bought and still holds. A wallet's balance is not a strategy's
+// position: the owner may hold the same token for other reasons, and FLAT must sell
+// only what the strategy bought (owner, 2026-12-02). Amounts are whole numbers in the
+// token's smallest unit, kept as text. `pending` is a swap that was sent and had no
+// receipt yet: nothing else is traded for the strategy until it is settled.
+db.exec(`CREATE TABLE IF NOT EXISTS swap_holdings (
+  strategy_id TEXT PRIMARY KEY, chain TEXT NOT NULL, token TEXT NOT NULL, wallet TEXT NOT NULL,
+  amount_raw TEXT NOT NULL DEFAULT '0', cost_usd_raw TEXT NOT NULL DEFAULT '0', pending TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS swap_fills (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, strategy_id TEXT NOT NULL, chain TEXT NOT NULL, token TEXT NOT NULL, wallet TEXT NOT NULL,
+  side TEXT NOT NULL, token_raw TEXT NOT NULL, usd_raw TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+export function getSwapHolding(strategy_id) {
+  return db.prepare("SELECT * FROM swap_holdings WHERE strategy_id = ?").get(strategy_id) ?? null;
+}
+export function setSwapPending(strategy_id, { chain, token, wallet }, pending) {
+  db.prepare(`INSERT INTO swap_holdings (strategy_id, chain, token, wallet, pending) VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT(strategy_id) DO UPDATE SET pending = excluded.pending, updated_at = datetime('now')`)
+    .run(strategy_id, chain, String(token).toLowerCase(), String(wallet).toLowerCase(), pending ? JSON.stringify(pending) : null);
+}
+/**
+ * Record a swap that is on chain, once. A buy adds what arrived and what it cost; a sell
+ * takes away what left and the same share of the cost. → the holding after, or null when
+ * this transaction was already recorded.
+ */
+export const applySwapFill = db.transaction(({ strategy_id, chain, token, wallet, side, token_raw, usd_raw, hash }) => {
+  token = String(token).toLowerCase(); wallet = String(wallet).toLowerCase();
+  const added = db.prepare("INSERT OR IGNORE INTO swap_fills (strategy_id, chain, token, wallet, side, token_raw, usd_raw, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(strategy_id, chain, token, wallet, side, String(token_raw), String(usd_raw), hash).changes;
+  if (!added) return null;
+  const h = getSwapHolding(strategy_id);
+  // A holding in another token or wallet is not this one: the strategy was pointed somewhere new, and starts from nothing.
+  const sameThing = h && h.chain === chain && h.token === token && h.wallet === wallet;
+  let amount = sameThing ? BigInt(h.amount_raw) : 0n, cost = sameThing ? BigInt(h.cost_usd_raw) : 0n;
+  const t = BigInt(token_raw), u = BigInt(usd_raw);
+  if (side === "buy") { amount += t; cost += u; }
+  else {
+    const sold = t > amount ? amount : t;
+    cost = amount > 0n ? cost - cost * sold / amount : 0n;
+    amount -= sold;
+  }
+  db.prepare(`INSERT INTO swap_holdings (strategy_id, chain, token, wallet, amount_raw, cost_usd_raw, pending) VALUES (?, ?, ?, ?, ?, ?, NULL)
+              ON CONFLICT(strategy_id) DO UPDATE SET chain = excluded.chain, token = excluded.token, wallet = excluded.wallet,
+                amount_raw = excluded.amount_raw, cost_usd_raw = excluded.cost_usd_raw, pending = NULL, updated_at = datetime('now')`)
+    .run(strategy_id, chain, token, wallet, amount.toString(), cost.toString());
+  return getSwapHolding(strategy_id);
+});
+/** Dollars (smallest unit) that strategies spent buying through a wallet since a moment, for the daily cap. */
+export function swapBoughtSince(wallet, sinceSql) {
+  const rows = db.prepare("SELECT usd_raw FROM swap_fills WHERE wallet = ? AND side = 'buy' AND created_at >= ?").all(String(wallet).toLowerCase(), sinceSql);
+  return rows.reduce((sum, r) => sum + BigInt(r.usd_raw), 0n);
+}
+
 // ── Strategy reviews (see review.mjs) ────────────────────────────────────────
 // One row per review. `snapshot` is the rules and settings the review looked at,
 // so the next review can tell what changed since and whether it helped.

@@ -1,0 +1,211 @@
+/**
+ * exchanges/uniswap.mjs — Uniswap as a strategy's venue: LONG buys the token with the
+ * chain's dollar token, FLAT sells it back. Same five methods as the other venues.
+ *
+ * Owner's decisions, 2026-12-02:
+ *   - A strategy may swap unattended, but only from a wallet whose role is Automated.
+ *     Liquidity actions (lp/actions.mjs) stay "owner's click only".
+ *   - The position is what THIS strategy bought and still holds (db `swap_holdings`),
+ *     never the wallet's whole balance. FLAT sells only that.
+ *   - Base first. lp/swap.mjs `SWAP_CHAINS` is the list.
+ *
+ * What is different from an exchange:
+ *   - Spot only: SHORT closes the holding and opens nothing. Leverage must be 1x.
+ *   - No resting stop order. A stop-loss is only looked at when the strategy runs.
+ *   - The signal is worked out from another venue's price. A swap is refused when the
+ *     pool's price is more than 3% from the market price (lp/swap.mjs).
+ *   - A swap that was sent and not yet seen on chain is remembered. Nothing else is
+ *     traded for the strategy until it is settled, so it can never be sent twice.
+ *   - Buys through one wallet are capped per day (UNISWAP_MAX_DAILY_USD, default 100).
+ *     A sale is never capped or blocked by a guard.
+ */
+
+import { formatUnits, getAddress } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { lpChain, lpClient } from "../lp/chains.mjs";
+import { ERC20_ABI } from "../lp/positions.mjs";
+import { usdToken } from "../lp/tousd.mjs";
+import * as swap from "../lp/swap.mjs";
+
+/** Tokens a strategy's symbol stands for when it names no contract. Each was read back from its chain (symbol, decimals). */
+export const KNOWN_TOKENS = {
+  base: {
+    ETH: { address: "0x4200000000000000000000000000000000000006", symbol: "WETH", decimals: 18 },
+    BTC: { address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", symbol: "cbBTC", decimals: 8 },
+  },
+};
+/** Below this a swap is not worth its network fee. */
+export const MIN_TRADE_USD = 1;
+export const dailyCapUsd = (env = process.env) => { const n = Number(env.UNISWAP_MAX_DAILY_USD); return n > 0 ? n : 100; };
+/** A swap nobody has heard of after this long was dropped, not delayed. */
+const DROPPED_AFTER_MS = 30 * 60_000;
+
+const sqlNow = ms => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+const startOfUtcDay = ms => sqlNow(ms).slice(0, 10) + " 00:00:00";
+const toRaw = (n, decimals) => BigInt(Math.floor(Number(n) * 10 ** Math.min(decimals, 8))) * 10n ** BigInt(Math.max(0, decimals - 8));
+const filled = (tokens, price, extra) => ({ response: { data: { statuses: [{ filled: { totalSz: String(tokens), avgPx: String(price) } }] } }, venue: "uniswap", ...extra });
+
+/** The token a strategy trades: its own contract when it names one, else the known token for its symbol. */
+export async function tokenFor(strategy, deps = {}) {
+  const chainKey = strategy.chain ?? "base", chain = swap.swapChain(chainKey);
+  const asset = String(strategy.symbol ?? "").replace(/[-/]USD$/, "").toUpperCase();
+  if (!strategy.token_address) {
+    const known = KNOWN_TOKENS[chain.key]?.[asset];
+    if (!known) throw new Error(`${asset} has no known token on ${chain.name}. Give the strategy the token's contract address.`);
+    return { ...known, address: getAddress(known.address) };
+  }
+  const address = getAddress(strategy.token_address), client = deps.client ?? lpClient(chainKey);
+  const [symbol, decimals] = await Promise.all([
+    client.readContract({ address, abi: ERC20_ABI, functionName: "symbol" }).catch(() => asset),
+    client.readContract({ address, abi: ERC20_ABI, functionName: "decimals" }),
+  ]);
+  return { address, symbol, decimals: Number(decimals) };
+}
+
+/**
+ * The venue for a strategy, or an error that says what is missing. Called by getExchange.
+ * The wallet is the strategy's own (`wallet_id`) or the trading wallet; either must be Automated.
+ */
+export async function uniswapExchangeFor(strategy, deps = {}) {
+  const db = deps.db ?? await import("../db.mjs");
+  const chainKey = strategy.chain ?? "base";
+  swap.swapChain(chainKey);
+  if ((strategy.leverage ?? 1) > 1) throw new Error(`${strategy.name} is set to ${strategy.leverage}x. A Uniswap strategy buys the token itself, so there is no leverage: set it to 1x.`);
+  const w = strategy.wallet_id ? db.getWallet(strategy.wallet_id) : db.getTradingWallet();
+  if (!w) throw new Error(strategy.wallet_id ? "The wallet chosen for this strategy is no longer in the app." : "No trading wallet is set. Pick one in Settings → Wallets.");
+  if (!w.key) throw new Error(`${w.name} cannot sign on its own (a watched address or a vault), so a strategy cannot swap with it unattended.`);
+  if (w.hl_account) throw new Error(`${w.name} is a Hyperliquid trading-only key. It holds nothing on chain, so it cannot swap. Choose a wallet with funds on ${lpChain(chainKey).name} for this strategy.`);
+  const { walletBook } = deps.walletBook ? deps : await import("../wallet-book.mjs");
+  const entry = walletBook().find(e => e.id === w.id);
+  if (entry?.role !== "automated") throw new Error(`${w.name} is not set to Automated, so a strategy may not swap with it unattended. Change its role in Settings → Wallets, or choose another wallet.`);
+  const token = await tokenFor(strategy, deps);
+  return new UniswapExchange({ strategyId: strategy.id, chain: chainKey, token, key: w.key, db, deps });
+}
+
+export class UniswapExchange {
+  constructor({ strategyId, chain = "base", token, key, db, deps = {} }) {
+    this.strategyId = strategyId;
+    this.chain = swap.swapChain(chain).key;
+    this.token = token;
+    this.usd = usdToken(this.chain);
+    this.key = key;
+    this.owner = getAddress(privateKeyToAccount(key).address);
+    this.db = db;
+    this.deps = deps;
+    this.now = deps.now ?? Date.now;
+    this._mid = null;
+  }
+
+  get name() { return `Uniswap (${lpChain(this.chain).name})`; }
+  /** The engine reads this: a SHORT signal closes the holding and opens nothing. */
+  get spotOnly() { return true; }
+  get _ref() { return { chain: this.chain, token: this.token.address, wallet: this.owner }; }
+  get _client() { return this.deps.client ?? lpClient(this.chain); }
+
+  /** Dollars per token from the token's pools, fees left out. */
+  async getMidPrice() {
+    this._mid = await (this.deps.poolPriceUsd ?? swap.poolPriceUsd)(this.chain, this.token, this.deps);
+    return this._mid;
+  }
+
+  async _marketUsd() {
+    try {
+      const prices = await (this.deps.usdPrices ?? (await import("../lp/prices.mjs")).usdPrices)(this.chain, [this.token.address]);
+      return prices[this.token.address.toLowerCase()] ?? null;
+    } catch { return null; }
+  }
+
+  /** Write a swap that is on chain into the ledger. → the fill in tokens and dollars per token. */
+  _record(side, hash, spent, received) {
+    const tokenRaw = side === "buy" ? received : spent, usdRaw = side === "buy" ? spent : received;
+    this.db.applySwapFill({ strategy_id: this.strategyId, ...this._ref, side, token_raw: tokenRaw.toString(), usd_raw: usdRaw.toString(), hash });
+    const tokens = Number(formatUnits(tokenRaw, this.token.decimals)), dollars = Number(formatUnits(usdRaw, this.usd.decimals));
+    return { tokens, dollars, price: tokens > 0 ? dollars / tokens : 0 };
+  }
+
+  /**
+   * A swap sent on an earlier run that had no receipt then. Mined: it goes into the ledger and
+   * the trade history. Failed or dropped: forgotten. Still unknown: throws, so nothing else trades.
+   */
+  async _settlePending() {
+    const h = this.db.getSwapHolding(this.strategyId);
+    if (!h?.pending) return;
+    const p = JSON.parse(h.pending);
+    const [tokenIn, tokenOut] = p.side === "buy" ? [this.usd, this.token] : [this.token, this.usd];
+    const done = await (this.deps.settleSwap ?? swap.settleSwap)(this.chain, { hash: p.hash, owner: this.owner, tokenIn, tokenOut }, this.deps);
+    if (!done) {
+      const known = await this._client.getTransaction({ hash: p.hash }).catch(() => null);
+      if (!known && this.now() - p.sent_at > DROPPED_AFTER_MS) {
+        console.warn(`[uniswap] The swap ${p.hash} was never mined and the chain no longer knows it. Forgotten; nothing changed.`);
+        this.db.setSwapPending(this.strategyId, this._ref, null);
+        return;
+      }
+      throw new Error(`A swap sent earlier (${p.hash}) has not been seen on ${lpChain(this.chain).name} yet. Nothing else is traded for this strategy until it is.`);
+    }
+    if (done.failed) { this.db.setSwapPending(this.strategyId, this._ref, null); console.warn(`[uniswap] The swap ${p.hash} failed on chain. Nothing changed but the network fee.`); return; }
+    const before = this.db.getSwapHolding(this.strategyId);
+    const f = this._record(p.side, p.hash, done.spent, done.received);
+    this.db.setSwapPending(this.strategyId, this._ref, null);
+    const cost = before && BigInt(before.amount_raw) > 0n ? Number(formatUnits(BigInt(before.cost_usd_raw), this.usd.decimals)) / Number(formatUnits(BigInt(before.amount_raw), this.token.decimals)) : 0;
+    const action = p.side === "buy" ? `ENTERED LONG ${f.tokens} ${this.token.symbol} @ ~$${f.price.toLocaleString()} (1x, seen late)` : `CLOSED ${f.tokens} ${this.token.symbol} @ ~$${f.price.toLocaleString()} (seen late)`;
+    this.db.insertTrade({ strategy_id: this.strategyId, action, asset: p.asset ?? this.token.symbol, size: f.tokens, price: f.price, leverage: 1,
+      pnl: p.side === "sell" && cost > 0 ? Math.round((f.price - cost) * f.tokens * 100) / 100 : null, result: filled(f.tokens, f.price, { chain: this.chain, hash: p.hash, side: p.side }) });
+  }
+
+  /** What the strategy holds, in the token's smallest unit: its ledger amount, or the wallet's balance when that is less. */
+  async _heldRaw() {
+    const h = this.db.getSwapHolding(this.strategyId);
+    const mine = h && h.chain === this.chain && h.token === this.token.address.toLowerCase() && h.wallet === this.owner.toLowerCase();
+    const ledger = mine ? BigInt(h.amount_raw) : 0n;
+    if (ledger === 0n) return { amount: 0n, cost: 0n };
+    const inWallet = await this._client.readContract({ address: this.token.address, abi: ERC20_ABI, functionName: "balanceOf", args: [this.owner] });
+    if (inWallet < ledger) console.warn(`[uniswap] The strategy bought ${formatUnits(ledger, this.token.decimals)} ${this.token.symbol} and the wallet now holds ${formatUnits(inWallet, this.token.decimals)}. Only what is there can be sold.`);
+    const amount = inWallet < ledger ? inWallet : ledger;
+    return { amount, cost: BigInt(h.cost_usd_raw) * amount / ledger };
+  }
+
+  async getPosition() {
+    await this._settlePending();
+    const { amount, cost } = await this._heldRaw();
+    if (amount === 0n) return null;
+    const tokens = formatUnits(amount, this.token.decimals);
+    const entry = Number(formatUnits(cost, this.usd.decimals)) / Number(tokens);
+    return { szi: tokens, entryPx: String(entry), coin: this.token.symbol };
+  }
+
+  async setLeverage(_asset, leverage) {
+    if (leverage > 1) throw new Error("A Uniswap strategy has no leverage. Set it to 1x.");
+  }
+
+  async _swap(side, amountIn, asset) {
+    const marketUsd = await this._marketUsd();
+    const r = await (this.deps.runSwap ?? swap.runSwap)(this.chain, { token: this.token, side, amountIn, marketUsd, key: this.key }, this.deps);
+    if (!r.confirmed) {
+      this.db.setSwapPending(this.strategyId, this._ref, { hash: r.hash, side, asset, sent_at: this.now() });
+      throw new Error(`The swap was sent (${r.hash}) and has not been seen on ${lpChain(this.chain).name} yet. It is looked for again on the next run; nothing is sent twice.`);
+    }
+    const f = this._record(side, r.hash, r.spent, r.received);
+    console.log(`[uniswap] ${side === "buy" ? "Bought" : "Sold"} ${f.tokens} ${this.token.symbol} for $${f.dollars.toFixed(2)} (${r.quote?.words ?? "Uniswap V3"}) ${r.hash}`);
+    return filled(f.tokens, f.price, { chain: this.chain, hash: r.hash, side, usd: f.dollars });
+  }
+
+  /** `size` is in tokens, as the engine works it out from the mid price; the swap spends that many dollars. */
+  async placeMarketOrder(asset, side, size) {
+    if (side !== "buy") throw new Error("A Uniswap strategy cannot open a short.");
+    await this._settlePending();
+    const mid = this._mid ?? await this.getMidPrice();
+    const usd = Number(size) * mid;
+    if (!(usd >= MIN_TRADE_USD)) throw new Error(`A $${usd.toFixed(2)} buy is under the $${MIN_TRADE_USD} minimum for a swap.`);
+    const cap = dailyCapUsd(), spent = Number(formatUnits(this.db.swapBoughtSince(this.owner, startOfUtcDay(this.now())), this.usd.decimals));
+    if (spent + usd > cap) throw new Error(`Strategies have bought $${spent.toFixed(2)} through this wallet today. A further $${usd.toFixed(2)} would pass the daily limit of $${cap} (UNISWAP_MAX_DAILY_USD). Nothing was bought.`);
+    return this._swap("buy", toRaw(usd, this.usd.decimals), asset);
+  }
+
+  /** Sell what the strategy holds. Never capped. */
+  async closePosition(asset) {
+    await this._settlePending();
+    const { amount } = await this._heldRaw();
+    if (amount === 0n) { console.log(`[uniswap] Nothing of ${this.token.symbol} is held for this strategy.`); return null; }
+    return this._swap("sell", amount, asset);
+  }
+}

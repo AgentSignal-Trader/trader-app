@@ -107,6 +107,11 @@ export async function getExchange(strategy) {
     if (!key || !secret || !passphrase) throw new Error("COINBASE_API_KEY, COINBASE_API_SECRET, and COINBASE_API_PASSPHRASE are required for Coinbase strategies");
     return new CoinbaseExchange(key, secret, passphrase);
   }
+  if (exch === "uniswap") {
+    // On chain, spot only, from an Automated wallet. Every refusal carries its reason.
+    const { uniswapExchangeFor } = await import("./exchanges/uniswap.mjs");
+    return uniswapExchangeFor(strategy);
+  }
   if (exch === "cryptocom") {
     const key = process.env.CRYPTOCOM_API_KEY?.trim();
     const secret = process.env.CRYPTOCOM_API_SECRET?.trim();

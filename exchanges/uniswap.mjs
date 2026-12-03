@@ -13,7 +13,8 @@
  *   - Spot only: SHORT closes the holding and opens nothing. Leverage must be 1x.
  *   - No resting stop order. A stop-loss is only looked at when the strategy runs.
  *   - The signal is worked out from another venue's price. A swap is refused when the
- *     pool's price is more than 3% from the market price (lp/swap.mjs).
+ *     pool's price is more than 3% from the market price (lp/swap.mjs). That price must be
+ *     under five minutes old: a buy without one is refused, a sale goes ahead without the check.
  *   - A swap that was sent and not yet seen on chain is remembered. Nothing else is
  *     traded for the strategy until it is settled, so it can never be sent twice.
  *   - Buys through one wallet are capped per day (UNISWAP_MAX_DAILY_USD, default 100).
@@ -108,11 +109,18 @@ export class UniswapExchange {
     return this._mid;
   }
 
-  async _marketUsd() {
-    try {
-      const prices = await (this.deps.usdPrices ?? (await import("../lp/prices.mjs")).usdPrices)(this.chain, [this.token.address]);
-      return prices[this.token.address.toLowerCase()] ?? null;
-    } catch { return null; }
+  /**
+   * The market price to judge the pool against, for a buy or a sale.
+   * A buy is optional, so it needs one that is fresh: without it nothing is bought.
+   * A sale is never blocked: with no fresh price it goes on the pool's own price and the limit.
+   */
+  async _marketUsd(side) {
+    const m = await swap.marketPrice(this.chain, this.token, this.deps);
+    if (m?.fresh) return m.price;
+    const why = m ? `the market price for ${this.token.symbol} is ${Math.round(m.ageS / 60)} minutes old` : `there is no market price for ${this.token.symbol}`;
+    if (side === "buy") throw new Error(`Nothing was bought: ${why}, so the pool's price cannot be checked against it.`);
+    console.warn(`[uniswap] Selling without the market check: ${why}. The pool's own price and the limit decide.`);
+    return null;
   }
 
   /** Write a swap that is on chain into the ledger. → the fill in tokens and dollars per token. */
@@ -178,7 +186,7 @@ export class UniswapExchange {
   }
 
   async _swap(side, amountIn, asset) {
-    const marketUsd = await this._marketUsd();
+    const marketUsd = await this._marketUsd(side);
     const r = await (this.deps.runSwap ?? swap.runSwap)(this.chain, { token: this.token, side, amountIn, marketUsd, key: this.key }, this.deps);
     if (!r.confirmed) {
       this.db.setSwapPending(this.strategyId, this._ref, { hash: r.hash, side, asset, sent_at: this.now() });

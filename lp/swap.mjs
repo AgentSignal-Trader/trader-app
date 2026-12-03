@@ -15,7 +15,8 @@
  *   - the least accepted comes from the pools' own price, less the caller's limit;
  *   - a pool that holds under THIN times what the trade takes out of it is refused
  *     (the pools' price says nothing about a trade that large);
- *   - a price more than MAX_OFF_MARKET from the market price is refused when one is known;
+ *   - a price more than MAX_OFF_MARKET from the market price is refused when one is known
+ *     (`marketPrice` gives it with its age; callers pass it only when it is fresh);
  *   - every transaction is run read-only as the owner just before it is signed;
  *   - an allowance is for the exact amount, never unlimited.
  *
@@ -36,6 +37,30 @@ export const SWAP_CHAINS = ["base"];
 /** A pool must hold this many times what a trade takes out of it. */
 export const THIN = 20n;
 export const MAX_OFF_MARKET = MAX_UNDER_MARKET;
+/** A market price older than this is not used to judge a pool: it says where the price was, not where it is. */
+export const MAX_MARKET_AGE_S = 300;
+const LLAMA = { base: "base", ethereum: "ethereum", arbitrum: "arbitrum" };
+
+/**
+ * The token's price away from its pool, with its age.  → { price, ageS, fresh } | null (none known, or the source did not answer)
+ * The source (DefiLlama) refreshes on its own clock, a minute or two behind as a rule and sometimes more,
+ * so every answer carries when it was taken. lp/prices.mjs drops that; it is for showing, this is for judging.
+ */
+export async function marketPrice(chainKey, token, deps = {}) {
+  if (deps.marketPrice) return deps.marketPrice(chainKey, token);
+  const prefix = LLAMA[lpChain(chainKey).key];
+  if (!prefix) return null;
+  try {
+    const key = `${prefix}:${token.address.toLowerCase()}`;
+    const res = await (deps.fetch ?? fetch)(`https://coins.llama.fi/prices/current/${key}`, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const coin = Object.entries((await res.json()).coins ?? {}).find(([k]) => k.toLowerCase() === key)?.[1];
+    if (!(coin?.price > 0) || !(coin.timestamp > 0)) return null;
+    const ageS = Math.max(0, Math.round((deps.now ?? Date.now)() / 1000 - coin.timestamp));
+    return { price: coin.price, ageS, fresh: ageS <= MAX_MARKET_AGE_S };
+  } catch { return null; }
+}
+
 /** The limit used when the caller gives none: 1%. */
 export const DEFAULT_SLIPPAGE_BPS = 100;
 

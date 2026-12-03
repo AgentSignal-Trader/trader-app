@@ -144,7 +144,7 @@ function venue(strategyId, { inWallet = 10n ** 30n, confirmed = true, key = gene
   const deps = { now, swaps,
     client: { readContract: async () => deps.inWallet, getTransaction: async () => deps.known ? {} : null },
     inWallet, known: true,
-    poolPriceUsd: async () => 2000, usdPrices: async () => ({ [WETH.address.toLowerCase()]: 2000 }),
+    poolPriceUsd: async () => 2000, marketPrice: async () => ({ price: 2000, ageS: 40, fresh: true }),
     runSwap: async (_c, a) => {
       swaps.push(a);
       const hash = "0x" + (strategyId + swaps.length).padStart(64, "0");
@@ -226,6 +226,25 @@ test("a swap that was sent and not seen blocks the strategy until it is settled,
   assert.equal(await g.x.getPosition(), null);
 });
 
+test("the market price carries its age: an old one or none stops a buy, and a sale goes ahead without the check", async () => {
+  const at = Date.parse("2026-12-02T12:00:00Z"), stamp = at / 1000;
+  const answer = (timestamp, price = 2000) => ({ fetch: async () => ({ ok: true, json: async () => ({ coins: { ["base:" + WETH.address.toLowerCase()]: { price, timestamp } } }) }), now: () => at });
+  assert.deepEqual(await swap.marketPrice("base", WETH, answer(stamp - 90)), { price: 2000, ageS: 90, fresh: true });
+  assert.deepEqual(await swap.marketPrice("base", WETH, answer(stamp - 900)), { price: 2000, ageS: 900, fresh: false });
+  assert.equal(await swap.marketPrice("base", WETH, { fetch: async () => ({ ok: true, json: async () => ({ coins: {} }) }) }), null);
+  assert.equal(await swap.marketPrice("base", WETH, { fetch: async () => { throw new Error("down"); } }), null);
+
+  const { x, deps, swaps } = venue("v-8");
+  await x.getMidPrice(); await x.placeMarketOrder("ETH", "buy", 0.01);
+  deps.marketPrice = async () => ({ price: 1500, ageS: 900, fresh: false });
+  await assert.rejects(x.placeMarketOrder("ETH", "buy", 0.01), /Nothing was bought: the market price for WETH is 15 minutes old/);
+  deps.marketPrice = async () => null;
+  await assert.rejects(x.placeMarketOrder("ETH", "buy", 0.01), /Nothing was bought: there is no market price for WETH/);
+  assert.equal(swaps.length, 1);
+  assert.ok(await x.closePosition("ETH"));
+  assert.equal(swaps[1].side, "sell"); assert.equal(swaps[1].marketUsd, null);
+});
+
 // ── Who may swap ─────────────────────────────────────────────────────────────
 test("a strategy gets the venue only with 1x, a wallet that signs alone, and the Automated role", async () => {
   const main = generatePrivateKey(), agent = generatePrivateKey();
@@ -259,7 +278,7 @@ test("the engine, end to end: LONG buys, a second LONG holds, SHORT only closes,
   assert.match(await engine.executeTrade(strategy, "LONG", { signal: "LONG" }, { exchange: x }), /HOLD/);
   assert.equal(swaps.length, 1);
   deps.poolPriceUsd = async () => 2200;
-  deps.usdPrices = async () => ({ [WETH.address.toLowerCase()]: 2200 });
+  deps.marketPrice = async () => ({ price: 2200, ageS: 40, fresh: true });
   deps.runSwap = async (_c, a) => { swaps.push(a); return { hash: "0x" + "ee".repeat(32), confirmed: true, spent: a.amountIn, received: a.amountIn * 2200n / 10n ** 12n, quote: {} }; };
   assert.match(await engine.executeTrade(strategy, "SHORT", { signal: "LONG" }, { exchange: x }), /^CLOSED 0\.01 ETH @ ~\$2,200$/);
   assert.equal(swaps.length, 2, "spot only: the SHORT closed and opened nothing");

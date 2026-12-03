@@ -226,6 +226,20 @@ export class UniswapExchange {
     return this._swap("sell", want > amount ? amount : want, asset);
   }
 
+  /**
+   * Sell a share of what the strategy holds (0.25 = a quarter; 1 or more = all of it, to the last unit).
+   * An Accumulate plan sells this way: by share, never by a dollar amount. Never capped. → the fill, or null when nothing is held.
+   */
+  async sellShare(asset, share) {
+    await this._settlePending();
+    const { amount } = await this._heldRaw();
+    if (amount === 0n) return null;
+    if (!(share > 0)) throw new Error("A sale needs a share above zero.");
+    const want = share >= 1 ? amount : amount * BigInt(Math.round(share * 1_000_000)) / 1_000_000n;
+    if (want <= 0n) throw new Error("That share of what is held is too small to swap.");
+    return this._swap("sell", want, asset);
+  }
+
   /** Sell what the strategy holds. Never capped. */
   async closePosition(asset) {
     await this._settlePending();

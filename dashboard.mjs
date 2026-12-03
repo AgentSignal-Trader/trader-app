@@ -116,6 +116,7 @@ try {
 
 import { getV3Positions, getV4Positions, getPnl, collectAndSwap, getV3PositionsForChain } from "./uniswap-api.mjs";
 import { SchwabClient } from "./exchanges/schwab.mjs";
+import { walletBook } from "./wallet-book.mjs";
 
 // ── x402 network config ───────────────────────────────────────────────────────
 
@@ -470,6 +471,20 @@ input:focus, select:focus { border-color: rgba(168,241,247,0.4); }
 // Role badges, shared by Settings and the Wallets tab (wallets-page.mjs has its own copy for the page it renders).
 const ROLE_BADGE = { watch: ["Watch", "rgba(255,255,255,0.45)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
 
+/**
+ * The wallets a Uniswap strategy can be given, as <option>s. Only wallets whose key the app holds and that
+ * sign alone (not a vault, not a Hyperliquid trading-only key). One that is not set to Automated is listed
+ * and says so: saving a strategy to it is refused with the reason, which tells the owner what to change.
+ * The first choice is the trading wallet, which is what a strategy uses when none is named.
+ */
+function uniswapWalletOptions() {
+  let rows = [];
+  try { rows = walletBook().filter(e => e.source === "wallets" && e.kind === "eoa" && e.can_sign && !e.is_vault && !e.key_missing); } catch { /* the first choice still works */ }
+  const short = a => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
+  return `<option value="">The trading wallet</option>` + rows.map(e =>
+    `<option value="${escHtml(e.id)}">${escHtml(e.name)} ${short(e.address)}${e.is_trading ? " (the trading wallet)" : ""}${e.role === "automated" ? "" : " — not set to Automated"}</option>`).join("");
+}
+
 function escHtml(v) {
   return String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 }
@@ -711,7 +726,9 @@ function shell(title, body, active = "") {
           <div id="em_token_wrap" style="display:none;grid-column:1/-1">
             <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Token contract on Base</label>
             <input id="em_token_address" type="text" placeholder="0x… (leave empty for ETH or BTC)" style="width:100%" />
-            <div style="font-size:0.67rem;color:rgba(255,255,255,0.4);margin-top:0.25rem">LONG buys the token with USDC from the trading wallet; FLAT sells what this strategy bought. SHORT is treated as FLAT. No leverage, no resting stop order. The wallet must be set to Automated in Settings → Wallets and hold USDC and a little ETH on Base. Empty: ETH is bought as WETH, BTC as cbBTC.</div>
+            <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin:0.6rem 0 0.25rem">Wallet that buys and sells</label>
+            <select id="em_wallet_id" style="width:100%">${uniswapWalletOptions()}</select>
+            <div style="font-size:0.67rem;color:rgba(255,255,255,0.4);margin-top:0.25rem">LONG buys the token with USDC from the wallet chosen here; FLAT sells what this strategy bought. SHORT is treated as FLAT. No leverage, no resting stop order. The wallet chosen below must be set to Automated in Settings → Wallets and hold USDC and a little ETH on Base. Empty: ETH is bought as WETH, BTC as cbBTC.</div>
           </div>
           <div>
             <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Check Every</label>
@@ -2536,6 +2553,7 @@ async function strategiesPage() {
       sel('em_leverage', s.leverage ?? 1);
       sel('em_exchange', s.exchange ?? 'hyperliquid');
       f('em_token_address', s.token_address);
+      sel('em_wallet_id', s.wallet_id ?? '');
       emLimit();
       sel('em_interval_minutes', s.interval_minutes ?? 60);
       f('em_tp_pct', s.tp_pct);
@@ -2628,6 +2646,7 @@ async function strategiesPage() {
         position_size_usd: get('em_position_size_usd') ? parseFloat(get('em_position_size_usd')) : null,
         exchange: document.getElementById('em_exchange')?.value || 'hyperliquid',
         token_address: get('em_token_address').trim() || null,
+        wallet_id: get('em_wallet_id') || null,
         interval_minutes: parseInt(get('em_interval_minutes')) || 60,
         tp_pct: get('em_tp_pct') ? parseFloat(get('em_tp_pct')) : null,
         trail_pct: get('em_trail_pct') ? parseFloat(get('em_trail_pct')) : null,
@@ -3714,6 +3733,7 @@ function addStrategyPage(error = "") {
               <option value="uniswap">Uniswap on Base (spot)</option>
             </select>
             <input name="token_address" type="text" placeholder="Uniswap only: token contract on Base (empty for ETH or BTC)" style="width:100%;margin-top:0.4rem" />
+            <select name="wallet_id" title="Uniswap only: the wallet that buys and sells" style="width:100%;margin-top:0.4rem">${uniswapWalletOptions()}</select>
           </div>
           <div>
             <label style="font-size:0.75rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.3rem">Check Every</label>
@@ -5748,7 +5768,7 @@ const server = createServer(async (req, res) => {
       const tooMuch = await leverageProblem(params.get("symbol") || "BTC-USD", params.get("exchange") || "hyperliquid", parseInt(params.get("leverage") ?? "1") || 1);
       if (tooMuch) return send(addStrategyPage(tooMuch));
       const addVenue = { id, name: params.get("name") || "My Strategy", symbol: (params.get("symbol") || "BTC-USD").toUpperCase(), exchange: params.get("exchange") || "hyperliquid",
-        leverage: parseInt(params.get("leverage") ?? "1") || 1, token_address: params.get("token_address")?.trim() || null };
+        leverage: parseInt(params.get("leverage") ?? "1") || 1, token_address: params.get("token_address")?.trim() || null, wallet_id: params.get("wallet_id") || null };
       const addVenueProblem = await uniswapVenueProblem(addVenue);
       if (addVenueProblem) return send(addStrategyPage(addVenueProblem));
       upsertStrategy({
@@ -5762,7 +5782,7 @@ const server = createServer(async (req, res) => {
         tp_pct: params.get("tp_pct") ? parseFloat(params.get("tp_pct")) : null,
         trail_pct: params.get("trail_pct") ? parseFloat(params.get("trail_pct")) : null,
       });
-      if (addVenue.exchange === "uniswap") setStrategyVenue(id, { chain: "base", token_address: addVenue.token_address, wallet_id: null });
+      if (addVenue.exchange === "uniswap") setStrategyVenue(id, { chain: "base", token_address: addVenue.token_address, wallet_id: addVenue.wallet_id });
       return redirect("/strategies");
     }
 
@@ -5937,7 +5957,7 @@ const server = createServer(async (req, res) => {
         const venueProblem = await uniswapVenueProblem({ ...old, ...s });
         if (venueProblem) return json({ ok: false, error: venueProblem });
         upsertStrategy(s);
-        if ((s.exchange ?? old?.exchange) === "uniswap") setStrategyVenue(s.id, { chain: "base", token_address: s.token_address ?? null, wallet_id: old?.wallet_id ?? null });
+        if ((s.exchange ?? old?.exchange) === "uniswap") setStrategyVenue(s.id, { chain: "base", token_address: s.token_address ?? null, wallet_id: s.wallet_id !== undefined ? (s.wallet_id || null) : old?.wallet_id ?? null });
         // If interval changed, adjust subscription expiry on AgentSignal
         if (old && s.interval_minutes && old.interval_minutes !== s.interval_minutes && PRIVATE_KEY) {
           try {

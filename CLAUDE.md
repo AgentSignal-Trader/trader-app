@@ -379,3 +379,16 @@ A strategy with `exchange = "uniswap"` trades on chain: LONG buys the token with
 - `node scripts/uniswap-swap.mjs buy ETH 2` shows what a swap would do and signs nothing; `--send` does it. That is the first real test to make, at a few dollars, before any strategy is pointed here. It does not touch a strategy's ledger.
 - The trading wallet also pays for signals in USDC on Base. A Uniswap strategy spends from the same USDC.
 - Tests: `test/uniswap-venue.test.mjs`.
+
+## Accumulate plans (built 2026-12-03, branch `uniswap-strategies`, **never run for real**)
+A plan built and saved on agentsignal.app (`/accumulate`): a budget spent on one token in parts (a scheduled amount, more on a dip), optionally started and ended by scores, optionally sold by a sell plan. It is **not** LONG / SHORT / FLAT. The site's notes ("Accumulate" in its `CLAUDE.md`) describe the plan; this is the runner.
+- `accumulate.mjs`. `runStrategyOnce` sends a strategy whose rules say `risk.mode = "accumulate"` to `runAccumulateOnce` and it never reaches `executeTrade`. When the rules cannot be loaded, the kind remembered in `strategies.risk_mode` decides, so a plan is never run as an ordinary strategy.
+- **Each run:** ask the site what the plan's rules read today (`fetchSignal` goes to `/api/accumulate/<id>/signal` for this kind; one cent, or free with the account's API key; the answer carries the plan), work out what is due (`decide`), carry the steps out one at a time through the venue, save the record after each (`accumulate_state`, one JSON row per strategy). A step that fails stops the run; what was done stays done and the same part is due again next time.
+- **The site says what is true, this app decides what is due.** Only this app knows whether a run is in progress, which scheduled part is next, what is left in the reserve and when the last dip was.
+- `decide` / `applyStep` are pure and mirror the site's backtest (`app/lib/accumulate.ts` there). **Keep the two in step.** What differs on purpose: after a closed lid ONE scheduled part is bought and the dates missed go to the reserve; a scheduled part happens once per date it is due however often the app runs; a dip or a rip at most once a day; nothing scheduled is bought after the buy period has ended.
+- Start and exit: a start reading begins a run with the whole budget (no start rule: at once, but not on the day of an exit or while the exit rule is true). An exit reading sells everything the plan holds (`closePosition`) and nothing else happens that day.
+- **Venue: Uniswap only** (`buyUsd` / `sellUsd` on `exchanges/uniswap.mjs`). Every limit of that venue applies: an Automated wallet, `UNISWAP_MAX_DAILY_USD` (default 100: a plan whose parts add up to more in a day is stopped by it), the market price check. Another venue is refused with the reason.
+- To run one: save the plan on the site, add its id here as a strategy with "Uniswap on Base" as the venue, activate it. `node trader.mjs --dry-run` prints what it would do. The check interval can be long (hourly or daily): the plan thinks in days.
+- History rows start `ACCUMULATE` (`BUY`, `DIP BUY`, `SELL`, `RIP SELL`, `EXIT: CLOSED`). No row is written to `signals`.
+- Not there: a page showing the plan's record (run in progress, reserve, next date), running on an exchange, sizing by score.
+- Tests: `test/accumulate.test.mjs`.

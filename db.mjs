@@ -1056,6 +1056,21 @@ export function swapBoughtSince(wallet, sinceSql) {
   return rows.reduce((sum, r) => sum + BigInt(r.usd_raw), 0n);
 }
 
+// ── Accumulate plans (accumulate.mjs) ────────────────────────────────────────
+// This app's record of a plan it runs: is a run in progress, which scheduled part is next,
+// what is left in the reserve, the last dip. One row per strategy, kept as JSON.
+db.exec(`CREATE TABLE IF NOT EXISTS accumulate_state (
+  strategy_id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+export function getAccumulateState(strategy_id) {
+  const row = db.prepare("SELECT state FROM accumulate_state WHERE strategy_id = ?").get(strategy_id);
+  try { return row ? JSON.parse(row.state) : null; } catch { return null; }
+}
+export function setAccumulateState(strategy_id, state) {
+  db.prepare(`INSERT INTO accumulate_state (strategy_id, state) VALUES (?, ?)
+              ON CONFLICT(strategy_id) DO UPDATE SET state = excluded.state, updated_at = datetime('now')`).run(strategy_id, JSON.stringify(state));
+}
+
 // ── Strategy reviews (see review.mjs) ────────────────────────────────────────
 // One row per review. `snapshot` is the rules and settings the review looked at,
 // so the next review can tell what changed since and whether it helped.

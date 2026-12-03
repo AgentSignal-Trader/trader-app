@@ -209,6 +209,23 @@ export class UniswapExchange {
     return this._swap("buy", toRaw(usd, this.usd.decimals), asset);
   }
 
+  /** Buy this many dollars of the token. Used by an Accumulate plan, which thinks in dollars. Same limits as placeMarketOrder. */
+  async buyUsd(asset, usd) {
+    await this.getMidPrice();
+    return this.placeMarketOrder(asset, "buy", Number(usd) / this._mid);
+  }
+
+  /** Sell about this many dollars of what the strategy holds: all of it when it holds less. Never capped. → the fill, or null when nothing is held. */
+  async sellUsd(asset, usd) {
+    await this._settlePending();
+    const { amount } = await this._heldRaw();
+    if (amount === 0n) return null;
+    const mid = await this.getMidPrice();
+    const want = toRaw(Number(usd) / mid, this.token.decimals);
+    if (want <= 0n) throw new Error(`A $${Number(usd).toFixed(2)} sale is too small to swap.`);
+    return this._swap("sell", want > amount ? amount : want, asset);
+  }
+
   /** Sell what the strategy holds. Never capped. */
   async closePosition(asset) {
     await this._settlePending();

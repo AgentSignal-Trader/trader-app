@@ -655,7 +655,10 @@ export async function confirmEntry(strategy, signal, exchange) {
 export async function fetchSignal(strategy) {
   const strategyId = typeof strategy === "string" ? strategy : strategy.id;
   const isScalper = strategy.risk?.mode === "scalp";
-  const url = isScalper
+  // An Accumulate plan has a reading (what its rules say today), not a signal.
+  const url = strategy.risk?.mode === "accumulate"
+    ? `${getSignalUrl()}/api/accumulate/${strategyId}/signal`
+    : isScalper
     ? `${getSignalUrl()}/api/scalper/${strategyId}/signal`
     : `${getSignalUrl()}/api/strategy/${strategyId}/signal`;
   const AGENT_API_KEY = process.env.AGENT_API_KEY?.trim();
@@ -1161,6 +1164,14 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
   const parseJson = v => { try { return typeof v === "string" ? JSON.parse(v) : (v ?? {}); } catch { return {}; } };
   const risk = parseJson(def?.risk);
   if (risk?.mode && !dry) setStrategyRiskMode(strategy.id, risk.mode);
+
+  // An Accumulate plan is not a LONG / SHORT / FLAT strategy: it has its own runner and never
+  // reaches executeTrade. When the rules could not be loaded, the kind remembered from the last
+  // run decides, so a plan is never run as an ordinary strategy by mistake.
+  if (risk?.mode === "accumulate" || (!def && strategy.risk_mode === "accumulate")) {
+    const { runAccumulateOnce } = await import("./accumulate.mjs");
+    return runAccumulateOnce({ ...strategy, risk }, deps);
+  }
 
   // The user's own stop setting. The gate's adaptive stop (sl_pct_adaptive)
   // overrides it for as long as the position it was computed for is open.

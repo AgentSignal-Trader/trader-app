@@ -989,6 +989,13 @@ export function insertLpPool(r) {
 }
 export function deleteLpPool(id) { return db.prepare("DELETE FROM lp_pools WHERE id = ?").run(id).changes; }
 
+// The most strategies may buy through a wallet in a day, in dollars. The owner's own number (Settings → Wallets);
+// NULL = no limit. There is no default: a plan's budget and a strategy's position size are the ordinary bounds.
+try { db.exec("ALTER TABLE wallets ADD COLUMN daily_buy_limit_usd REAL"); } catch {}
+export function setWalletDailyBuyLimit(id, usd) {
+  db.prepare("UPDATE wallets SET daily_buy_limit_usd = ? WHERE id = ?").run(usd == null ? null : Number(usd), id);
+}
+
 // ── Uniswap as a strategy's venue (exchanges/uniswap.mjs) ────────────────────
 // Where a Uniswap strategy trades: the chain, the token's contract and the wallet that signs.
 // NULL wallet_id means the trading wallet.

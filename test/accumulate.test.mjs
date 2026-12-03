@@ -268,7 +268,7 @@ test("the Uniswap venue buys in dollars and sells by share for a plan, through t
     poolPriceUsd: async () => 2000, marketPrice: async () => ({ price: 2000, ageS: 30, fresh: true }),
     runSwap: async (_c, a) => { swaps.push(a); const hash = "0x" + String(swaps.length).padStart(64, "c");
       return a.side === "buy" ? { hash, confirmed: true, spent: a.amountIn, received: a.amountIn * 10n ** 12n / 2000n } : { hash, confirmed: true, spent: a.amountIn, received: a.amountIn * 2000n / 10n ** 12n }; } };
-  const x = new UniswapExchange({ strategyId: "acc-venue", chain: "base", token: { ...KNOWN_TOKENS.base.ETH }, key: generatePrivateKey(), db, deps });
+  const x = new UniswapExchange({ strategyId: "acc-venue", chain: "base", token: { ...KNOWN_TOKENS.base.ETH }, key: generatePrivateKey(), db, deps, dailyLimitUsd: 100 });
   const bought = await x.buyUsd("ETH", 50);
   assert.equal(swaps[0].amountIn, 50_000_000n); assert.deepEqual(engine.parseFill(bought), { filled: true, size: 0.025, price: 2000 }); assert.equal(bought.usd, 50);
   const quarter = await x.sellShare("ETH", 0.25);

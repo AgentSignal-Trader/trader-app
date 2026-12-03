@@ -8,8 +8,8 @@ const { db, engine } = await loadEngine();
 const swap = await import("../lp/swap.mjs");
 const tousd = await import("../lp/tousd.mjs");
 const { LP_CHAINS } = await import("../lp/chains.mjs");
-const { UniswapExchange, uniswapExchangeFor, tokenFor, KNOWN_TOKENS, dailyCapUsd } = await import("../exchanges/uniswap.mjs");
-const { setRole } = await import("../wallet-book.mjs");
+const { UniswapExchange, uniswapExchangeFor, tokenFor, KNOWN_TOKENS } = await import("../exchanges/uniswap.mjs");
+const { setRole, setDailyBuyLimit } = await import("../wallet-book.mjs");
 
 const USDC = tousd.usdToken("base");
 const WETH = { ...KNOWN_TOKENS.base.ETH };
@@ -139,7 +139,7 @@ test("the ledger: a buy adds what arrived and its cost, a sale takes the same sh
 
 // ── The venue ────────────────────────────────────────────────────────────────
 /** A venue whose swaps fill at $2000 with no fee, against a wallet holding `inWallet` of the token. */
-function venue(strategyId, { inWallet = 10n ** 30n, confirmed = true, key = generatePrivateKey(), now = () => Date.parse("2026-12-02T12:00:00Z") } = {}) {
+function venue(strategyId, { inWallet = 10n ** 30n, confirmed = true, key = generatePrivateKey(), now = () => Date.parse("2026-12-02T12:00:00Z"), dailyLimitUsd = null } = {}) {
   const swaps = [];
   const deps = { now, swaps,
     client: { readContract: async () => deps.inWallet, getTransaction: async () => deps.known ? {} : null },
@@ -152,7 +152,7 @@ function venue(strategyId, { inWallet = 10n ** 30n, confirmed = true, key = gene
       return a.side === "buy" ? { hash, confirmed: true, spent: a.amountIn, received: a.amountIn * 10n ** 12n / 2000n, quote: { words: "USDC → WETH" } }
         : { hash, confirmed: true, spent: a.amountIn, received: a.amountIn * 2000n / 10n ** 12n, quote: { words: "WETH → USDC" } };
     } };
-  return { deps, swaps, x: new UniswapExchange({ strategyId, chain: "base", token: WETH, key, db, deps }) };
+  return { deps, swaps, x: new UniswapExchange({ strategyId, chain: "base", token: WETH, key, db, deps, dailyLimitUsd, walletName: "Bot wallet" }) };
 }
 
 test("the position is what the strategy bought, not what the wallet holds; a close sells only that", async () => {
@@ -183,13 +183,16 @@ test("when the owner moved some of the tokens away, only what is left is the pos
   assert.equal(swaps[1].amountIn, 4n * 10n ** 15n);
 });
 
-test("buys through one wallet stop at the daily limit; a sale is never stopped; a buy under $1 is refused", async () => {
+test("a wallet has no daily limit unless the owner sets one; with one, buys through it stop there; a sale is never stopped", async () => {
+  const free = venue("v-free");
+  await free.x.getMidPrice();
+  await free.x.placeMarketOrder("ETH", "buy", 5);                                                              // $10,000 in one day: nothing stops it
+  assert.equal(free.swaps[0].amountIn, 10_000_000_000n);
   const key = generatePrivateKey();
-  const a = venue("v-3", { key }), b = venue("v-4", { key });
-  assert.equal(dailyCapUsd({}), 100); assert.equal(dailyCapUsd({ UNISWAP_MAX_DAILY_USD: "250" }), 250);
+  const a = venue("v-3", { key, dailyLimitUsd: 100 }), b = venue("v-4", { key, dailyLimitUsd: 100 });
   await a.x.getMidPrice(); await b.x.getMidPrice();
   await a.x.placeMarketOrder("ETH", "buy", 0.04);                                                               // $80
-  await assert.rejects(b.x.placeMarketOrder("ETH", "buy", 0.02), /bought \$80\.00 through this wallet today.*daily limit of \$100/);
+  await assert.rejects(b.x.placeMarketOrder("ETH", "buy", 0.02), /bought \$80\.00 through Bot wallet today.*daily limit of \$100 you set for it \(Settings → Wallets\)/);
   assert.equal(b.swaps.length, 0);
   await b.x.placeMarketOrder("ETH", "buy", 0.005);                                                              // $10 still fits
   await assert.rejects(a.x.placeMarketOrder("ETH", "buy", 0.0001), /under the \$1 minimum/);
@@ -261,6 +264,13 @@ test("a strategy gets the venue only with 1x, a wallet that signs alone, and the
   setRole("u-main", "automated");
   await assert.rejects(uniswapExchangeFor(s({ symbol: "DOGE-USD" })), /DOGE has no known token on Base/);
   const x = await uniswapExchangeFor(s());
+  assert.equal(x.dailyLimitUsd, null, "no limit until the owner sets one");
+  assert.deepEqual(setDailyBuyLimit("u-main", "250"), { id: "u-main", daily_buy_limit_usd: 250 });
+  assert.equal((await uniswapExchangeFor(s())).dailyLimitUsd, 250);
+  assert.throws(() => setDailyBuyLimit("u-main", "-5"), /above zero, or empty for no limit/);
+  assert.throws(() => setDailyBuyLimit("u-watch", 50), /not a wallet strategies can buy with/);
+  setDailyBuyLimit("u-main", null);
+  assert.equal((await uniswapExchangeFor(s())).dailyLimitUsd, null);
   assert.equal(x.name, "Uniswap (Base)"); assert.equal(x.spotOnly, true); assert.equal(x.token.symbol, "WETH");
   assert.equal((await tokenFor(s({ symbol: "BTC-USD" }))).symbol, "cbBTC");
   const named = await tokenFor(s({ symbol: "VVV-USD", token_address: VVV.address }), { client: { readContract: async ({ functionName }) => (functionName === "symbol" ? "VVV" : 18) } });

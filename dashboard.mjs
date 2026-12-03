@@ -3064,6 +3064,14 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
                 ${b.roles.map(r => `<option value="${r}" ${r === b.role ? "selected" : ""}>${ROLE_BADGE[r][0]}</option>`).join("")}
               </select>`;
             })()}
+            ${(() => {
+              // The owner's own limit on what strategies buy through this wallet in a day, on chain. Empty = none.
+              const b = bookById.get(w.id);
+              if (b?.role !== "automated" || b.kind !== "eoa") return "";
+              return `<label style="display:flex;align-items:center;gap:0.35rem" title="The most strategies may buy through this wallet in a day on Uniswap, in dollars. Empty: no limit. Sales are never limited.">
+                Buys a day $<input type="text" inputmode="decimal" autocomplete="off" placeholder="no limit" value="${w.daily_buy_limit_usd ?? ""}" data-wallet="${escHtml(w.id)}" data-was="${w.daily_buy_limit_usd ?? ""}" onchange="setWalletDailyLimit(this)" style="width:5.5rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fafafa;padding:0.2rem 0.4rem;font-size:0.75rem" />
+              </label>`;
+            })()}
             <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer" title="${bookById.get(w.id)?.role === "automated" ? "Signs this app's Hyperliquid trades and pays for signals (USDC on Base). Other exchanges use their own API keys." : "Set this wallet to Automated before choosing it for Hyperliquid"}">
               <input type="radio" name="tradingWallet" value="${w.id}" ${isTrading ? "checked" : ""} onchange="setTradingWallet('${w.id}')" style="accent-color:#A8F1F7" />
               Hyperliquid
@@ -3592,6 +3600,12 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       const d = await wbPost('/api/wallet-book/role', { id: sel.dataset.wallet, role });
       if (d.ok) { showToast('Saved', 'ok'); setTimeout(() => location.reload(), 600); }
       else { sel.value = sel.dataset.was; showToast(d.error || 'Failed', 'err'); }
+    }
+    async function setWalletDailyLimit(input) {
+      const text = input.value.trim();
+      const d = await wbPost('/api/wallet-book/daily-limit', { id: input.dataset.wallet, usd: text === '' ? null : text });
+      if (d.ok) { input.dataset.was = text; showToast(text === '' ? 'No daily limit' : 'Daily limit saved', 'ok'); }
+      else { input.value = input.dataset.was; showToast(d.error || 'Failed', 'err'); }
     }
     async function addWatched(btn) {
       const text = document.getElementById('watchAddrs').value, label = document.getElementById('watchLabel').value;
@@ -6185,6 +6199,7 @@ const server = createServer(async (req, res) => {
         if (url === "/api/wallet-book" && method === "GET") return json({ ok: true, wallets: wb.walletBook() });
         const body = method === "POST" ? JSON.parse((await readBody()) || "{}") : {};
         if (url === "/api/wallet-book/role") return json({ ok: true, ...wb.setRole(String(body.id), String(body.role)) });
+        if (url === "/api/wallet-book/daily-limit") return json({ ok: true, ...wb.setDailyBuyLimit(String(body.id), body.usd) });
         if (url === "/api/wallet-book/remove") return json({ ok: true, ...wb.removeWatched(String(body.id)) });
         if (url === "/api/wallet-book/rename") return json({ ok: true, ...wb.renameWallet(String(body.id), body.name) });
         if (url === "/api/wallet-book/order") return json({ ok: true, ...wb.reorderWallets(body.ids) });

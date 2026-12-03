@@ -17,8 +17,8 @@
  *     under fifteen minutes old: a buy without one is refused, a sale goes ahead without the check.
  *   - A swap that was sent and not yet seen on chain is remembered. Nothing else is
  *     traded for the strategy until it is settled, so it can never be sent twice.
- *   - Buys through one wallet are capped per day (UNISWAP_MAX_DAILY_USD, default 100).
- *     A sale is never capped or blocked by a guard.
+ *   - A wallet may carry a daily limit on what strategies buy through it (Settings → Wallets).
+ *     There is none unless the owner sets one. A sale is never limited or blocked by a guard.
  */
 
 import { formatUnits, getAddress } from "viem";
@@ -37,7 +37,6 @@ export const KNOWN_TOKENS = {
 };
 /** Below this a swap is not worth its network fee. */
 export const MIN_TRADE_USD = 1;
-export const dailyCapUsd = (env = process.env) => { const n = Number(env.UNISWAP_MAX_DAILY_USD); return n > 0 ? n : 100; };
 /** A swap nobody has heard of after this long was dropped, not delayed. */
 const DROPPED_AFTER_MS = 30 * 60_000;
 
@@ -80,12 +79,15 @@ export async function uniswapExchangeFor(strategy, deps = {}) {
   const entry = walletBook().find(e => e.id === w.id);
   if (entry?.role !== "automated") throw new Error(`${w.name} is not set to Automated, so a strategy may not swap with it unattended. Change its role in Settings → Wallets, or choose another wallet.`);
   const token = await tokenFor(strategy, deps);
-  return new UniswapExchange({ strategyId: strategy.id, chain: chainKey, token, key: w.key, db, deps });
+  return new UniswapExchange({ strategyId: strategy.id, chain: chainKey, token, key: w.key, db, deps, dailyLimitUsd: w.daily_buy_limit_usd ?? null, walletName: w.name });
 }
 
 export class UniswapExchange {
-  constructor({ strategyId, chain = "base", token, key, db, deps = {} }) {
+  /** `dailyLimitUsd`: the most strategies may buy through this wallet in a UTC day, set by the owner. Null = no limit. */
+  constructor({ strategyId, chain = "base", token, key, db, deps = {}, dailyLimitUsd = null, walletName = "this wallet" }) {
     this.strategyId = strategyId;
+    this.dailyLimitUsd = dailyLimitUsd > 0 ? Number(dailyLimitUsd) : null;
+    this.walletName = walletName;
     this.chain = swap.swapChain(chain).key;
     this.token = token;
     this.usd = usdToken(this.chain);
@@ -204,8 +206,10 @@ export class UniswapExchange {
     const mid = this._mid ?? await this.getMidPrice();
     const usd = Number(size) * mid;
     if (!(usd >= MIN_TRADE_USD)) throw new Error(`A $${usd.toFixed(2)} buy is under the $${MIN_TRADE_USD} minimum for a swap.`);
-    const cap = dailyCapUsd(), spent = Number(formatUnits(this.db.swapBoughtSince(this.owner, startOfUtcDay(this.now())), this.usd.decimals));
-    if (spent + usd > cap) throw new Error(`Strategies have bought $${spent.toFixed(2)} through this wallet today. A further $${usd.toFixed(2)} would pass the daily limit of $${cap} (UNISWAP_MAX_DAILY_USD). Nothing was bought.`);
+    if (this.dailyLimitUsd != null) {
+      const spent = Number(formatUnits(this.db.swapBoughtSince(this.owner, startOfUtcDay(this.now())), this.usd.decimals));
+      if (spent + usd > this.dailyLimitUsd) throw new Error(`Strategies have bought $${spent.toFixed(2)} through ${this.walletName} today. A further $${usd.toFixed(2)} would pass the daily limit of $${this.dailyLimitUsd} you set for it (Settings → Wallets). Nothing was bought.`);
+    }
     return this._swap("buy", toRaw(usd, this.usd.decimals), asset);
   }
 

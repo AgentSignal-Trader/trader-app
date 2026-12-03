@@ -37,7 +37,7 @@ import { hasSecret, cosmosSecret } from "./secrets.mjs";
 import {
   listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, setWalletOrder, deleteWallet,
   getTradingWallet, setTradingWallet,
-} from "./db.mjs";
+ setWalletDailyBuyLimit } from "./db.mjs";
 
 export const KIND_LABEL = {
   eoa: "Wallet key", hl_agent: "Hyperliquid trading-only key", fast_vault: "Vultisig Fast Vault", secure_vault: "Vultisig Secure Vault",
@@ -173,6 +173,19 @@ export function setRole(id, role, { env = process.env } = {}) {
   }
   setWalletMeta(id, { role });
   return { id, role };
+}
+
+/**
+ * The most strategies may buy through a wallet in a day, on chain. Empty (null) = no limit.
+ * Only for a wallet that can be Automated: nothing buys unattended through any other.
+ */
+export function setDailyBuyLimit(id, usd, { env = process.env } = {}) {
+  const e = findEntry(id, env);
+  if (e.source !== "wallets" || !e.roles.includes("automated") || e.kind !== "eoa") throw new Error(`${e.name} is not a wallet strategies can buy with, so it has no daily limit.`);
+  const n = usd == null || usd === "" ? null : Number(usd);
+  if (n != null && !(n > 0 && Number.isFinite(n))) throw new Error("The daily limit is a dollar amount above zero, or empty for no limit.");
+  setWalletDailyBuyLimit(id, n);
+  return { id, daily_buy_limit_usd: n };
 }
 
 /** Make a wallet the one strategies trade with. Only an Automated wallet qualifies. */

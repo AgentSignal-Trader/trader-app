@@ -694,6 +694,7 @@ function shell(title, body, active = "") {
               <option value="1">1x</option><option value="2">2x</option><option value="3">3x</option>
               <option value="5">5x</option><option value="10">10x</option><option value="20">20x</option><option value="50">50x</option>
             </select>
+            <div id="em_leverage_note" style="font-size:0.67rem;color:#fbbf24;margin-top:0.2rem"></div>
           </div>
           <div>
             <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Exchange</label>
@@ -2472,6 +2473,9 @@ async function strategiesPage() {
 
     const CANDLE_TO_MIN = { "1m":1,"3m":3,"5m":5,"15m":15,"30m":30,"1h":60,"2h":120,"4h":240,"8h":480,"12h":720,"1d":1440 };
 
+    ${limitLeverage.toString()}
+    function emLimit() { limitLeverage(document.getElementById('em_leverage'), document.getElementById('em_leverage_note'), document.getElementById('em_symbol').value, document.getElementById('em_exchange')?.value); }
+
     async function openEditModal(s) {
       const f = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
       const sel = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
@@ -2482,6 +2486,7 @@ async function strategiesPage() {
       f('em_position_size_usd', s.position_size_usd);
       sel('em_leverage', s.leverage ?? 1);
       sel('em_exchange', s.exchange ?? 'hyperliquid');
+      emLimit();
       sel('em_interval_minutes', s.interval_minutes ?? 60);
       f('em_tp_pct', s.tp_pct);
       f('em_trail_pct', s.trail_pct);
@@ -2559,6 +2564,8 @@ async function strategiesPage() {
     document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('editModal').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('open'); });
 
+      document.getElementById('em_symbol').addEventListener('change', emLimit);
+      document.getElementById('em_exchange')?.addEventListener('change', emLimit);
       document.getElementById('editModalSave').addEventListener('click', async () => {
       const btn = document.getElementById('editModalSave');
       btn.textContent = 'Saving…'; btn.disabled = true;
@@ -2731,7 +2738,7 @@ async function historyPage() {
           return `<tr${isCollect ? ' style="background:rgba(168,241,247,0.03)"' : ''}>
             <td>${t.created_at.slice(0, 16)}</td>
             <td>${strategyLabel}</td>
-            <td style="color:${actionColor}">${t.action}${isCollect ? ` <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(${t.asset})</span>` : ''}</td>
+            <td style="color:${actionColor}">${t.action}${isCollect ? ` <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(${t.asset}${String(t.result_json ?? '').includes('"imported":true') ? ', outside this app' : ''})</span>` : ''}</td>
             <td>${t.price ? "$" + parseFloat(t.price).toLocaleString(undefined, {maximumFractionDigits: 2}) : "—"}</td>
             <td>${pnlStr}</td>
           </tr>`;
@@ -3633,6 +3640,7 @@ function addStrategyPage(error = "") {
               <option value="1">1x</option><option value="2">2x</option><option value="3">3x</option>
               <option value="5">5x</option><option value="10">10x</option><option value="20">20x</option><option value="50">50x</option>
             </select>
+            <div id="as_leverage_note" style="font-size:0.67rem;color:#fbbf24;margin-top:0.2rem"></div>
           </div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem">
@@ -3684,6 +3692,10 @@ function addStrategyPage(error = "") {
       const exchSel  = document.querySelector('select[name="exchange"]');
       const hint     = document.getElementById('as_exchange_hint');
       if (!idInput || !exchSel) return;
+      ${limitLeverage.toString()}
+      const symInput = document.querySelector('input[name="symbol"]');
+      const asLimit = () => limitLeverage(document.querySelector('select[name="leverage"]'), document.getElementById('as_leverage_note'), symInput?.value, exchSel.value);
+      symInput?.addEventListener('change', asLimit); exchSel.addEventListener('change', asLimit); asLimit();
 
       async function checkScalper(id) {
         id = id.trim();
@@ -4035,6 +4047,30 @@ async function handleRun(body) {
 async function tradingHlExchange() {
   const { getExchange } = await import("./execution.mjs");
   return getExchange({ exchange: "hyperliquid" });
+}
+
+/**
+ * Runs in the page (put there as text): switches off the leverage choices above what the exchange
+ * allows on this asset, and says so under the dropdown. Asks GET /api/max-leverage.
+ */
+async function limitLeverage(select, note, symbol, exchange) {
+  if (!select) return;
+  let max = null;
+  try { max = (await (await fetch("/api/max-leverage?symbol=" + encodeURIComponent(symbol || "") + "&exchange=" + encodeURIComponent(exchange || "hyperliquid"))).json()).max; } catch (e) { /* no limit known: the exchange still refuses */ }
+  let over = false;
+  for (const o of select.options) { o.disabled = max != null && +o.value > max; if (o.disabled && o.selected) over = true; }
+  const name = String(symbol || "").toUpperCase().split("-")[0].split("/")[0];
+  if (note) note.textContent = max == null ? "" : over ? name + " allows at most " + max + "x on Hyperliquid. Choose " + max + "x or lower." : max < 50 ? name + ": at most " + max + "x on Hyperliquid." : "";
+}
+
+/** Why a strategy's leverage cannot be saved, or null. Hyperliquid only; a failed lookup refuses nothing (the exchange still does). */
+async function leverageProblem(symbol, exchange, leverage) {
+  if ((exchange ?? "hyperliquid") !== "hyperliquid" || !(Number(leverage) > 1)) return null;
+  try {
+    const { getMaxLeverage, leverageRefusal } = await import("./hyperliquid.mjs");
+    const asset = String(symbol ?? "").toUpperCase().replace(/-USD$/, "").replace(/\/USD$/, "");
+    return leverageRefusal(asset, leverage, await getMaxLeverage(asset));
+  } catch { return null; }
 }
 
 async function handleOpen(body) {
@@ -5620,6 +5656,8 @@ const server = createServer(async (req, res) => {
       const params = new URLSearchParams(body);
       const id = params.get("id")?.trim();
       if (!id) return send(addStrategyPage("Strategy ID is required"));
+      const tooMuch = await leverageProblem(params.get("symbol") || "BTC-USD", params.get("exchange") || "hyperliquid", parseInt(params.get("leverage") ?? "1") || 1);
+      if (tooMuch) return send(addStrategyPage(tooMuch));
       upsertStrategy({
         id,
         name: params.get("name") || "My Strategy",
@@ -5784,12 +5822,22 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
 
+    if (url.startsWith("/api/max-leverage") && method === "GET") {
+      const q = new URL(url, "http://x").searchParams;
+      if ((q.get("exchange") || "hyperliquid") !== "hyperliquid") return json({ max: null });
+      try {
+        const { getMaxLeverage } = await import("./hyperliquid.mjs");
+        return json({ max: await getMaxLeverage(String(q.get("symbol") ?? "").toUpperCase().replace(/-USD$/, "").replace(/\/USD$/, "")) });
+      } catch { return json({ max: null }); }
+    }
     if (url === "/api/upsert-strategy" && method === "POST") {
       const body = await readBody();
       try {
         const s = JSON.parse(body);
         if (!s.id) return json({ ok: false, error: "id required" });
         const old = getStrategy(s.id);
+        const tooMuch = await leverageProblem(s.symbol ?? old?.symbol, s.exchange ?? old?.exchange, s.leverage);
+        if (tooMuch) return json({ ok: false, error: tooMuch });
         upsertStrategy(s);
         // If interval changed, adjust subscription expiry on AgentSignal
         if (old && s.interval_minutes && old.interval_minutes !== s.interval_minutes && PRIVATE_KEY) {

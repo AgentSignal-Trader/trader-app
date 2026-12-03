@@ -88,6 +88,7 @@ export async function importPastCollections(deps = {}, { dry = false } = {}) {
   const refs = (deps.refs ?? db.listLpRangeStates().map(r => r.key.split(":")).filter(k => k[0] === "lp" && k[2] === "v3").map(k => ({ chain: k[1], version: "v3", tokenId: k[3] })));
   const names = new Map((deps.walletRows ?? db.listWalletBookRows()).filter(r => r.address).map(r => [String(r.address).toLowerCase(), r.name]));
   const known = knownHashes(db), added = [], failed = [];
+  if (!dry) db.fillCollectPnl?.();                       // rows written before collections counted as P&L
   for (const ref of refs) {
     try {
       const p = await (deps.readPosition ?? readPosition)(ref, deps);
@@ -102,7 +103,7 @@ export async function importPastCollections(deps = {}, { dry = false } = {}) {
         const collected = parts.map(x => `${num(x.amount)} ${x.sym}`).join(" + ") + (usd != null ? ` (${money(usd)})` : "");
         const when = new Date(time * 1000).toISOString();
         const row = { chain: p.chain, tokenId: p.tokenId, hash: c.hash, date: when.slice(0, 10), collected };
-        if (!dry) db.insertPastTrade({ strategy_id: "uniswap", action: "COLLECT FEES", asset: p.pair, size: usd ?? 0, date: row.date, created_at: when.replace("T", " ").slice(0, 19), fill_hash: fill,
+        if (!dry) db.insertPastTrade({ strategy_id: "uniswap", action: "COLLECT FEES", asset: p.pair, size: usd ?? 0, pnl: usd, date: row.date, created_at: when.replace("T", " ").slice(0, 19), fill_hash: fill,
           result: { tokenId: p.tokenId, chain: p.chain, version: "v3", wallet: names.get(p.owner.toLowerCase()) ?? short(p.owner), signedWith: "outside this app", valueUsd: usd, collectHash: c.hash, collected,
             unpriced: parts.filter(x => !(x.price > 0)).map(x => x.sym), imported: true, ...(c.with_removal ? { note: "This collection also paid out liquidity that had been removed; only the fees are counted here." } : {}) } });
         added.push(row);

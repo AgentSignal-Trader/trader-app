@@ -17,6 +17,8 @@ const transport = new HttpTransport();
 let _assetIndexCache = null;
 // Perp szDecimals cache: name → szDecimals
 let _perpSzCache = null;
+// Perp: name → the most leverage Hyperliquid allows on it
+let _perpMaxLevCache = null;
 // Spot: name → { pairIndex, szDecimals }
 let _spotIndexCache = null;
 
@@ -26,9 +28,11 @@ async function _loadCaches() {
     const meta = await info.meta();
     _assetIndexCache = {};
     _perpSzCache = {};
+    _perpMaxLevCache = {};
     meta.universe.forEach((a, i) => {
       _assetIndexCache[a.name.toUpperCase()] = i;
       _perpSzCache[a.name.toUpperCase()] = a.szDecimals;
+      if (a.maxLeverage > 0) _perpMaxLevCache[a.name.toUpperCase()] = a.maxLeverage;
     });
   }
   if (!_spotIndexCache) {
@@ -232,6 +236,21 @@ export async function placeMarketOrder(privateKey, asset, side, size, slippage =
 }
 
 /**
+ * The most leverage Hyperliquid allows on an asset (VVV 3x, BTC 40x…), or null when it has no
+ * limit to speak of (spot) or the asset is not listed. Read from the exchange, kept while the app runs.
+ */
+export async function getMaxLeverage(asset) {
+  await _loadCaches();
+  if (isSpotAsset(asset)) return null;
+  return _perpMaxLevCache?.[String(asset).toUpperCase()] ?? null;
+}
+
+/** Why this leverage cannot be used on this asset, or null when it can. */
+export function leverageRefusal(asset, leverage, max) {
+  return max != null && Number(leverage) > max ? `${String(asset).toUpperCase()} allows at most ${max}x on Hyperliquid, and this asks for ${leverage}x. Set the leverage to ${max}x or lower.` : null;
+}
+
+/**
  * Set leverage for an asset before placing an order.
  * @param {string} privateKey  0x-prefixed private key
  * @param {string} asset       e.g. "BTC"
@@ -241,6 +260,8 @@ export async function placeMarketOrder(privateKey, asset, side, size, slippage =
 export async function setLeverage(privateKey, asset, leverage, isCross = false) {
   await _loadCaches();
   if (isSpotAsset(asset)) return;
+  const refused = leverageRefusal(asset, leverage, _perpMaxLevCache?.[String(asset).toUpperCase()] ?? null);
+  if (refused) throw new Error(refused + " Nothing was ordered.");
   const { exchange } = makeClients(privateKey);
   const assetIdx = await getAssetIndex(asset);
   console.log(`[hyperliquid] Setting leverage: ${leverage}x ${isCross ? "cross" : "isolated"} for ${asset}`);

@@ -86,7 +86,7 @@ function checkSeen(p, seenTick, slipBps) {
 async function record(deps, action, p, signer, valueUsd, extra) {
   try {
     const { insertTrade } = deps.db ?? await import("../db.mjs");
-    insertTrade({ strategy_id: "uniswap", action, asset: p.pair, size: valueUsd ?? 0, price: 1, leverage: 1, pnl: null,
+    insertTrade({ strategy_id: "uniswap", action, asset: p.pair, size: valueUsd ?? 0, price: 1, leverage: 1, pnl: action === "COLLECT FEES" ? valueUsd ?? null : null,   // fees are income; the rest only moves what is held
       result: { tokenId: p.tokenId, chain: p.chain, version: p.version, wallet: signer.name, signedWith: signer.kind === "vault" ? "vault and its other device" : "key", valueUsd: valueUsd ?? null, ...extra } });
   } catch (e) { console.error(`[lp] could not record ${action}:`, e.message); }
 }

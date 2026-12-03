@@ -414,13 +414,15 @@ export function insertLiquidationTrade(fill, strategyId) {
 
 
 /** A trade that happened before the app saw it (lp/history.mjs): dated when it happened, written once per `fill_hash`. → true when added. */
-export function insertPastTrade({ strategy_id, action, asset, size, date, created_at, fill_hash, result }) {
+export function insertPastTrade({ strategy_id, action, asset, size, date, created_at, fill_hash, result, pnl }) {
   if (!fill_hash) throw new Error("A past trade needs the transaction it came from.");
   if (hasTradeFill(fill_hash)) return false;
-  db.prepare("INSERT INTO trades (strategy_id, date, action, asset, size, price, leverage, pnl, result_json, fill_hash, created_at) VALUES (?, ?, ?, ?, ?, 1, 1, NULL, ?, ?, ?)")
-    .run(strategy_id, date, action, asset, size ?? null, result ? JSON.stringify(result) : null, fill_hash, created_at);
+  db.prepare("INSERT INTO trades (strategy_id, date, action, asset, size, price, leverage, pnl, result_json, fill_hash, created_at) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)")
+    .run(strategy_id, date, action, asset, size ?? null, pnl ?? null, result ? JSON.stringify(result) : null, fill_hash, created_at);
   return true;
 }
+/** Fee collections written without a P&L figure get their dollar value as P&L, like every other collection. Unpriced ones (size 0) are left. → rows changed. */
+export function fillCollectPnl() { return db.prepare("UPDATE trades SET pnl = size WHERE strategy_id = 'uniswap' AND action = 'COLLECT FEES' AND pnl IS NULL AND size > 0").run().changes; }
 export function hasTradeFill(fill_hash) { return !!db.prepare("SELECT id FROM trades WHERE fill_hash = ?").get(fill_hash); }
 /** Every row's result for one strategy id: for finding what is already recorded. */
 export function listTradeResults(strategy_id) { return db.prepare("SELECT id, result_json FROM trades WHERE strategy_id = ?").all(strategy_id); }

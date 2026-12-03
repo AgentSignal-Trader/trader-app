@@ -59,3 +59,11 @@ test("value points: one an hour, kept per account, older unnamed rows included",
   assert.equal(db.insertSnapshot({ net_liq: 7, account: "0xBB" }, t0 + 125 * 60_000), true);
   assert.deepEqual(db.getAccountValuePoints("0xaa"), [{ t: t0, v: 80 }, { t: t0 + 61 * 60_000, v: 90 }]);
 });
+
+test("leverage above the asset's own maximum is refused in words, anything else is not", async () => {
+  const { leverageRefusal } = await import("../hyperliquid.mjs");
+  assert.match(leverageRefusal("vvv", 10, 3), /VVV allows at most 3x on Hyperliquid.*10x.*3x or lower/);
+  assert.equal(leverageRefusal("VVV", 3, 3), null);
+  assert.equal(leverageRefusal("BTC", 10, 40), null);
+  assert.equal(leverageRefusal("NOPE", 50, null), null);          // no limit known: the exchange decides
+});

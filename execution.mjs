@@ -28,6 +28,7 @@ import { HyperliquidExchange } from "./exchanges/hyperliquid.mjs";
 import { KrakenExchange } from "./exchanges/kraken.mjs";
 import { AlpacaExchange } from "./exchanges/alpaca.mjs";
 import { CoinbaseExchange } from "./exchanges/coinbase.mjs";
+import { CryptoComExchange } from "./exchanges/cryptocom.mjs";
 import { SchwabExchange } from "./exchanges/schwab.mjs";
 
 export function getSignalUrl() {
@@ -105,6 +106,12 @@ export async function getExchange(strategy) {
     const passphrase = process.env.COINBASE_API_PASSPHRASE?.trim();
     if (!key || !secret || !passphrase) throw new Error("COINBASE_API_KEY, COINBASE_API_SECRET, and COINBASE_API_PASSPHRASE are required for Coinbase strategies");
     return new CoinbaseExchange(key, secret, passphrase);
+  }
+  if (exch === "cryptocom") {
+    const key = process.env.CRYPTOCOM_API_KEY?.trim();
+    const secret = process.env.CRYPTOCOM_API_SECRET?.trim();
+    if (!key || !secret) throw new Error("CRYPTOCOM_API_KEY and CRYPTOCOM_API_SECRET are required for Crypto.com strategies");
+    return new CryptoComExchange(key, secret);
   }
   if (exch === "schwab") {
     const key = process.env.SCHWAB_API_KEY?.trim();
@@ -1092,7 +1099,8 @@ async function executeTradeDetailed(strategy, signal, priorSignal, deps = {}) {
   const wantsLong  = signal === "LONG";
   const wantsShort = signal === "SHORT";
   const needClose  = !isFlat && (signal === "FLAT" || (wantsShort && isLong) || (wantsLong && !isLong));
-  const needOpen   = (wantsLong || wantsShort) && (isFlat || needClose);
+  // A spot-only exchange cannot be short: SHORT closes a holding and then stays flat.
+  const needOpen   = (wantsLong || (wantsShort && exchange.spotOnly !== true)) && (isFlat || needClose);
 
   if (!needClose && !needOpen) {
     console.log(`[trader] ⚪ HOLD — no action needed`);

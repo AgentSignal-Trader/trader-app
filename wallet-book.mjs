@@ -138,7 +138,7 @@ export function walletBook({ env = process.env } = {}) {
     });
   }
   const exchanges = [
-    ["Kraken", env.KRAKEN_API_KEY && env.KRAKEN_API_SECRET], ["Coinbase", env.COINBASE_API_KEY && env.COINBASE_API_SECRET],
+    ["Kraken", env.KRAKEN_API_KEY && env.KRAKEN_API_SECRET], ["Coinbase", env.COINBASE_API_KEY && env.COINBASE_API_SECRET], ["Crypto.com", env.CRYPTOCOM_API_KEY && env.CRYPTOCOM_API_SECRET],
     ["Alpaca", env.ALPACA_API_KEY && env.ALPACA_API_SECRET], ["Schwab", env.SCHWAB_API_KEY && env.SCHWAB_APP_SECRET],
   ];
   for (const [name, set] of exchanges) {

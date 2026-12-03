@@ -523,3 +523,17 @@ test("sync: sends every strategy given, reads a shared market once, survives a f
     if (hadKey === undefined) delete process.env.AGENT_API_KEY; else process.env.AGENT_API_KEY = hadKey;
   }
 });
+
+test("spot-only exchange: a SHORT signal opens nothing when flat, and only closes a holding", async () => {
+  const flat = new FakeExchange();
+  Object.defineProperty(flat, "spotOnly", { value: true });
+  const s1 = makeStrategy(db);
+  await run(s1, flat, "SHORT");
+  assert.deepEqual(flat.calls.filter(c => c[0] === "market"), []);
+
+  const long = new FakeExchange({ szi: 5, entryPx: 4 });
+  Object.defineProperty(long, "spotOnly", { value: true });
+  const s2 = makeStrategy(db);
+  await run(s2, long, "SHORT");
+  assert.equal(long.szi, 0);                                          // closed, and no short opened after it
+});

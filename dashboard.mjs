@@ -703,6 +703,7 @@ function shell(title, body, active = "") {
               <option value="kraken">Kraken</option>
               <option value="alpaca">Alpaca</option>
               <option value="coinbase">Coinbase</option>
+              <option value="cryptocom">Crypto.com (spot)</option>
               <option value="schwab">Schwab</option>
             </select>
           </div>
@@ -1643,7 +1644,7 @@ async function portfolioPage() {
             <td>${b.usd != null ? "$" + b.usd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—"}</td>
           </tr>`).join("")}</tbody>
       </table></div>
-      <p class="hint">Read only: the app shows this account and cannot trade or move anything on it.</p>` : cryptocomError
+      <p class="hint">A strategy set to Crypto.com trades this account's USD spot markets. Nothing here is moved or withdrawn by the app.</p>` : cryptocomError
         ? `<p class="hint" style="color:#f87171">Crypto.com could not be read: ${escHtml(cryptocomError)}. The balances here are missing from Total Value until this is fixed.</p>`
         : `<p class="hint">No Crypto.com balances found.</p>`}
     </div>
@@ -2223,7 +2224,7 @@ async function strategiesPage() {
                 ${(() => { const o = ownerOf(s.id); return o && o.kind !== "none"
                   ? `<span title="The agentsignal.app account this strategy belongs to${o.yours ? " (the one this app is connected to)" : " (not the one this app is connected to)"}">Account: <span style="color:${o.yours ? "rgba(255,255,255,0.6)" : "#fbbf24"}">${escHtml(o.label)}</span></span>`
                   : ""; })()}
-                <span>${s.leverage}x leverage · ${size} · ${{ kraken: "Kraken", alpaca: "Alpaca", coinbase: "Coinbase" }[s.exchange] ?? "Hyperliquid"} · every ${s.interval_minutes >= 1440 ? "day" : s.interval_minutes + "min"}${s.tp_pct ? ` · TP ${s.tp_pct}% → trail ${s.trail_pct ?? 0.5}%` : ""}</span>
+                <span>${s.leverage}x leverage · ${size} · ${{ kraken: "Kraken", alpaca: "Alpaca", coinbase: "Coinbase", cryptocom: "Crypto.com" }[s.exchange] ?? "Hyperliquid"} · every ${s.interval_minutes >= 1440 ? "day" : s.interval_minutes + "min"}${s.tp_pct ? ` · TP ${s.tp_pct}% → trail ${s.trail_pct ?? 0.5}%` : ""}</span>
                 ${latest?.date ? `<span>Signal: ${latest.date}</span>` : ""}
                 <span style="font-family:monospace">${s.id.slice(0,8)}…
                   <button onclick="copyId('${s.id}', this);event.stopPropagation()" style="background:none;border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:rgba(255,255,255,0.3);cursor:pointer;font-size:0.6rem;padding:0.05rem 0.3rem;margin-left:0.2rem;vertical-align:middle">copy</button>
@@ -2734,6 +2735,7 @@ async function historyPage() {
   const hlTrades      = trades.filter(t => tradeExchange(t) === 'hyperliquid');
   const krakenTrades  = trades.filter(t => tradeExchange(t) === 'kraken');
   const coinbaseTrades= trades.filter(t => tradeExchange(t) === 'coinbase');
+  const cryptocomTrades = trades.filter(t => tradeExchange(t) === 'cryptocom');
   const schwabTrades  = trades.filter(t => tradeExchange(t) === 'schwab');
   const uniswapTrades = trades.filter(t => tradeExchange(t) === 'uniswap');
   const paperTrades   = trades.filter(t => tradeExchange(t) === 'paper');
@@ -2822,6 +2824,7 @@ async function historyPage() {
     { key: 'hl',       label: 'HL',       stats: hlStats,       list: hlTrades,        empty: 'No Hyperliquid trades yet' },
     { key: 'kraken',   label: 'Kraken',   stats: krakenStats,   list: krakenTrades,    empty: 'No Kraken trades yet' },
     { key: 'coinbase', label: 'Coinbase', stats: coinbaseStats, list: coinbaseTrades,  empty: 'No Coinbase trades yet' },
+    { key: 'cryptocom', label: 'Crypto.com', stats: calcStats(cryptocomTrades), list: cryptocomTrades, empty: 'No Crypto.com trades yet' },
     { key: 'schwab',   label: 'Schwab',   stats: schwabStats,   list: schwabTrades,    empty: 'No Schwab trades yet' },
     { key: 'uniswap',  label: 'Uniswap',  stats: uniswapStats,  list: uniswapTrades,   empty: 'No Uniswap fee collections yet' },
     { key: 'paper',    label: 'Paper',    stats: paperStats,    list: paperTrades,     empty: 'No paper trades yet' },
@@ -2852,7 +2855,7 @@ async function historyPage() {
     ${tabPanes}
 
     <script>
-      const HISTORY_TABS = ['all','hl','kraken','coinbase','schwab','uniswap','paper'];
+      const HISTORY_TABS = ['all','hl','kraken','coinbase','cryptocom','schwab','uniswap','paper'];
       function switchTab(tab) {
         HISTORY_TABS.forEach(k => {
           const active = k === tab;
@@ -3282,7 +3285,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       </div>
     `,
     cryptocom: `
-      <p style="font-size:0.78rem;color:rgba(255,255,255,0.5);line-height:1.5;margin:0">Crypto.com <strong>Exchange</strong> account (not the phone App, which has no API). Balances only: the app shows what the account holds on the Portfolio page and cannot trade or move anything. Make the key with <strong>read</strong> permission only, trading and withdrawals off.</p>
+      <p style="font-size:0.78rem;color:rgba(255,255,255,0.5);line-height:1.5;margin:0">Crypto.com <strong>Exchange</strong> account (not the phone App, which has no API). The app shows what the account holds on the Portfolio page. A strategy set to Crypto.com buys and sells on its USD spot markets at market: for that the key needs <strong>trade</strong> permission; with read only, balances still show and orders are refused. Keep <strong>withdrawals off</strong>. Spot only, 1x, and the app never borrows. A strategy's position is all the account holds of that coin.</p>
       ${field("API Key", "CRYPTOCOM_API_KEY", val("CRYPTOCOM_API_KEY"), "password")}
       ${field("API Secret", "CRYPTOCOM_API_SECRET", val("CRYPTOCOM_API_SECRET"), "password")}
     `,
@@ -3695,6 +3698,7 @@ function addStrategyPage(error = "") {
               <option value="kraken">Kraken</option>
               <option value="alpaca">Alpaca</option>
               <option value="coinbase">Coinbase</option>
+              <option value="cryptocom">Crypto.com (spot)</option>
             </select>
           </div>
           <div>
@@ -4099,16 +4103,17 @@ async function tradingHlExchange() {
  */
 async function limitLeverage(select, note, symbol, exchange) {
   if (!select) return;
-  let max = null;
-  try { max = (await (await fetch("/api/max-leverage?symbol=" + encodeURIComponent(symbol || "") + "&exchange=" + encodeURIComponent(exchange || "hyperliquid"))).json()).max; } catch (e) { /* no limit known: the exchange still refuses */ }
+  let max = null, venue = "Hyperliquid";
+  try { const got = await (await fetch("/api/max-leverage?symbol=" + encodeURIComponent(symbol || "") + "&exchange=" + encodeURIComponent(exchange || "hyperliquid"))).json(); max = got.max; venue = got.venue || venue; } catch (e) { /* no limit known: the exchange still refuses */ }
   let over = false;
   for (const o of select.options) { o.disabled = max != null && +o.value > max; if (o.disabled && o.selected) over = true; }
   const name = String(symbol || "").toUpperCase().split("-")[0].split("/")[0];
-  if (note) note.textContent = max == null ? "" : over ? name + " allows at most " + max + "x on Hyperliquid. Choose " + max + "x or lower." : max < 50 ? name + ": at most " + max + "x on Hyperliquid." : "";
+  if (note) note.textContent = max == null ? "" : over ? name + " allows at most " + max + "x on " + venue + ". Choose " + max + "x or lower." : max < 50 ? name + ": at most " + max + "x on " + venue + "." : "";
 }
 
 /** Why a strategy's leverage cannot be saved, or null. Hyperliquid only; a failed lookup refuses nothing (the exchange still does). */
 async function leverageProblem(symbol, exchange, leverage) {
+  if (exchange === "cryptocom" && Number(leverage) > 1) return `Crypto.com is spot only here: choose 1x, not ${leverage}x.`;
   if ((exchange ?? "hyperliquid") !== "hyperliquid" || !(Number(leverage) > 1)) return null;
   try {
     const { getMaxLeverage, leverageRefusal } = await import("./hyperliquid.mjs");
@@ -4134,6 +4139,8 @@ async function handleOpen(body) {
     ? new AlpacaExchange(process.env.ALPACA_API_KEY, process.env.ALPACA_API_SECRET, process.env.ALPACA_PAPER === "true")
     : strategy.exchange === "coinbase"
     ? new CoinbaseExchange(process.env.COINBASE_API_KEY, process.env.COINBASE_API_SECRET, process.env.COINBASE_API_PASSPHRASE)
+    : strategy.exchange === "cryptocom"
+    ? new (await import("./exchanges/cryptocom.mjs")).CryptoComExchange(process.env.CRYPTOCOM_API_KEY, process.env.CRYPTOCOM_API_SECRET)
     : await tradingHlExchange();
 
   const asset    = strategy.symbol.replace(/-USD$/, "").replace(/\/USD$/, "");
@@ -5869,6 +5876,7 @@ const server = createServer(async (req, res) => {
 
     if (url.startsWith("/api/max-leverage") && method === "GET") {
       const q = new URL(url, "http://x").searchParams;
+      if (q.get("exchange") === "cryptocom") return json({ max: 1, venue: "Crypto.com (spot)" });
       if ((q.get("exchange") || "hyperliquid") !== "hyperliquid") return json({ max: null });
       try {
         const { getMaxLeverage } = await import("./hyperliquid.mjs");

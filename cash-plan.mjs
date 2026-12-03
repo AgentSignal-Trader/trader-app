@@ -181,9 +181,9 @@ export async function gatherSources({ env = process.env } = {}) {
     sources.push(src);
   }
 
-  // Crypto.com Exchange: read only, so every step there is done on the exchange itself
+  // Crypto.com Exchange
   if (env.CRYPTOCOM_API_KEY && env.CRYPTOCOM_API_SECRET) {
-    const src = { id: "cryptocom", venue: "Crypto.com", name: "Crypto.com", kind: "exchange", signs: "none", role: "watch", items: [] };
+    const src = { id: "cryptocom", venue: "Crypto.com", name: "Crypto.com", kind: "exchange", signs: "api", role: "automated", items: [] };
     const got = await settle("Crypto.com", async () => {
       const { CryptoComExchange } = await import("./exchanges/cryptocom.mjs");
       for (const b of await new CryptoComExchange(env.CRYPTOCOM_API_KEY, env.CRYPTOCOM_API_SECRET).listBalances()) {

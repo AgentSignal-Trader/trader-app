@@ -397,6 +397,29 @@ export function insertTrade({ strategy_id, action, asset, size, price, leverage,
   `).run(strategy_id, action, asset, size ?? null, price ?? null, leverage ?? null, pnl ?? null, result ? JSON.stringify(result) : null, venue);
 }
 
+// Fills imported from exchanges (trade-import.mjs). Apart from `trades`, which is the app's own log.
+db.exec(`CREATE TABLE IF NOT EXISTS exchange_fills (
+  venue TEXT NOT NULL, id TEXT NOT NULL, ms INTEGER NOT NULL, asset TEXT NOT NULL, side TEXT NOT NULL,
+  qty REAL NOT NULL, usd REAL, fee_usd REAL, effect TEXT, kind TEXT, PRIMARY KEY (venue, id))`);
+export function saveExchangeFills(fills) {
+  const add = db.prepare("INSERT OR IGNORE INTO exchange_fills (venue, id, ms, asset, side, qty, usd, fee_usd, effect, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  return db.transaction(list => list.reduce((n, f) => n + add.run(f.venue, f.id, f.ms, f.asset, f.side, f.qty, f.usd ?? null, f.fee_usd ?? 0, f.effect ?? null, f.kind ?? "trade").changes, 0))(fills);
+}
+export function listExchangeFills() { return db.prepare("SELECT * FROM exchange_fills").all(); }
+export function deleteExchangeFills(venue) { return db.prepare("DELETE FROM exchange_fills WHERE venue = ?").run(venue).changes; }
+
+// The owner's corrections, apart from the imported rows so importing or deleting leaves them alone.
+db.exec(`CREATE TABLE IF NOT EXISTS fill_corrections (
+  venue TEXT NOT NULL, id TEXT NOT NULL, excluded INTEGER NOT NULL DEFAULT 0, usd REAL, unit_cost REAL, PRIMARY KEY (venue, id))`);
+db.exec("CREATE TABLE IF NOT EXISTS import_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+export function listFillCorrections() { return db.prepare("SELECT * FROM fill_corrections").all(); }
+export function saveFillCorrection({ venue, id, excluded = false, usd = null, unit_cost = null }) {
+  if (!excluded && usd == null && unit_cost == null) return void db.prepare("DELETE FROM fill_corrections WHERE venue = ? AND id = ?").run(venue, id);
+  db.prepare("INSERT OR REPLACE INTO fill_corrections (venue, id, excluded, usd, unit_cost) VALUES (?, ?, ?, ?, ?)").run(venue, id, excluded ? 1 : 0, usd, unit_cost);
+}
+export function getImportSettingRows() { return db.prepare("SELECT * FROM import_settings").all(); }
+export function setImportSetting(key, value) { db.prepare("INSERT OR REPLACE INTO import_settings (key, value) VALUES (?, ?)").run(key, value); }
+
 // Migrate existing DB: add pnl column if it doesn't exist yet
 try { db.exec("ALTER TABLE trades ADD COLUMN pnl REAL"); } catch {}
 // Migrate: the exchange a trade was on. Rows of strategies that still exist are filled in.

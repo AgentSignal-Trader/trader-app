@@ -49,7 +49,7 @@ export function nextKrakenNonce(nowMs = Date.now()) {
   return _lastNonce.toString();
 }
 
-async function krakenRequest(apiKey, apiSecret, path, params = {}) {
+export async function krakenRequest(apiKey, apiSecret, path, params = {}) {
   const data = { ...params, nonce: nextKrakenNonce() };
   const sig = getSignature(path, data, apiSecret);
   const res = await fetch(BASE + path, {

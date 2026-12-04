@@ -3033,10 +3033,14 @@ async function historyPage() {
     </button>`
   ).join("");
 
+  const imp = await import("./history-import-page.mjs");
+  const imported = (await import("./import-settings.mjs")).importedHistory();
+
   const tabPanes = EXCHANGE_TABS.map((t, i) =>
     `<div id="pane-${t.key}"${i !== 0 ? ' style="display:none"' : ''}>
       ${renderStatBar(t.stats, `stats-${t.key}`)}
       <div class="card">${renderTradeTable(t.list.slice(0, 100), t.empty)}</div>
+      ${["kraken", "coinbase", "schwab", "cryptocom"].includes(t.key) ? imp.renderImported(t.key, imported) : ""}
       ${sigSectionsFor(t.key)}
     </div>`
   ).join("");
@@ -3049,8 +3053,10 @@ async function historyPage() {
       </div>
     </div>
 
+    <div style="margin-bottom:0.75rem">${imp.importBar(imported.settings)}</div>
     ${tabPanes}
 
+    <script>${imp.importScript()}</script>
     <script>
       const HISTORY_TABS = ['all','hl','kraken','coinbase','cryptocom','schwab','uniswap','paper'];
       function switchTab(tab) {
@@ -5848,6 +5854,25 @@ const server = createServer(async (req, res) => {
     if (url === "/strategies") return send(await strategiesPage());
     if (url === "/signals") return send(await signalsPage());
     if (url === "/history") return send(await historyPage());
+    // The exchanges' own trade history, read into this app's database (trade-import.mjs). Reads only.
+    if (url === "/api/history/import") {
+      const ti = await import("./trade-import.mjs");
+      if (method === "POST") {
+        const { importSettings } = await import("./import-settings.mjs");
+        ti.importTrades({ venues: importSettings().venues }).catch(e => console.error("[import]", e.message));
+      }
+      return json({ ok: true, job: ti.importStatus() });
+    }
+    if (method === "POST" && ["/api/history/settings", "/api/history/correct", "/api/history/delete"].includes(url)) {
+      try {
+        const body = JSON.parse((await readBody()) || "{}"), is = await import("./import-settings.mjs");
+        if (url.endsWith("/settings")) return json({ ok: true, settings: is.saveImportSettings(body) });
+        if (url.endsWith("/correct")) { is.correctFill(body); return json({ ok: true }); }
+        if (body.confirm !== "DELETE") return json({ ok: false, error: "Not confirmed." });
+        if ((await import("./trade-import.mjs")).importStatus()?.running) return json({ ok: false, error: "An import is running. Try again when it has finished." });
+        return json({ ok: true, deleted: (await import("./db.mjs")).deleteExchangeFills(String(body.venue)) });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
 
     // ── Strategy review (review.mjs reads; it never trades or changes a rule) ──
     if (url.startsWith("/review") && method === "GET") {

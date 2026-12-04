@@ -186,6 +186,12 @@ export class SchwabClient {
     return this._req("GET", TRADER + "/accounts/" + hash + "/orders?" + params);
   }
 
+  /** One kind of transaction between two dates (a year apart at most). Read only. */
+  async getTransactions(hash, from, to, types = "TRADE") {
+    const params = new URLSearchParams({ startDate: from.toISOString(), endDate: to.toISOString(), types });
+    return this._req("GET", TRADER + "/accounts/" + hash + "/transactions?" + params);
+  }
+
   async placeOrder(hash, order) {
     return this._req("POST", TRADER + "/accounts/" + hash + "/orders", order);
   }

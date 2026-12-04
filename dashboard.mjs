@@ -559,8 +559,7 @@ function shell(title, body, active = "") {
       AgentSignal Trader
     </div>
     <div class="nav-links">
-      <a class="nav-link ${active === "portfolio" ? "active" : ""}" href="/portfolio">Portfolio</a>
-      <a class="nav-link ${active === "positions" ? "active" : ""}" href="/positions">Positions</a>
+      <a class="nav-link ${active === "portfolio" ? "active" : ""}" href="/portfolio">Dashboard</a>
       <a class="nav-link ${active === "strategies" ? "active" : ""}" href="/strategies">Strategies</a>
       ${process.env.AGENT_API_KEY ? `<a class="nav-link ${active === "premium-fade" ? "active" : ""}" href="/premium-fade">Premium Fade</a>` : ""}
       <a class="nav-link ${active === "uniswap" ? "active" : ""}" href="/uniswap">Yield</a>
@@ -1426,22 +1425,12 @@ async function portfolioPage() {
   const cdcTotalUsd = cryptocomBalances.reduce((s, b) => s + (b.usd ?? 0), 0);
   const totalValue = hlEquity + cbTotalUsd + krTotalUsd + cdcTotalUsd + uniswapLiqUsd + schwabTotalUsd + walletsUsd;
 
-  // Liquid USDC/USD across all exchanges
-  const cbUsdcTotal = coinbaseAccounts
-    .filter(a => a.currency === "USD" || a.currency === "USDC" || a.currency === "USDT")
-    .reduce((s, a) => s + parseFloat(a.available_balance?.value ?? "0"), 0);
-  const krUsdcTotal = Object.entries(krakenBalances)
-    .filter(([k]) => ["ZUSD","USDC","USDT"].includes(k))
-    .reduce((s, [, v]) => s + parseFloat(v), 0);
-  const cdcUsdcTotal = cryptocomBalances.filter(b => b.cash).reduce((s, b) => s + Math.max(0, b.amount - b.reserved), 0);
-  const totalUsdc = hlAvailable + cbUsdcTotal + krUsdcTotal + cdcUsdcTotal;
-
   // YTD P&L
   // Hyperliquid's own records where they can be read: the app's trade log misses
   // closes made by a stop order on the exchange and does not include fees, so it
   // reads better than the account really did. Other exchanges still use the log.
   let ytdPnl = getYtdPnl();
-  let ytdSource = "from this app's trade log";
+  let hlResult = null;               // Hyperliquid's own figure, for the YTD card
   // Every address that may have traded: the trading wallet, the other saved
   // wallets and the vault. (`hlAddress` above is only the one account this page
   // displays, which is the vault whenever "show on portfolio" is on, and the
@@ -1463,15 +1452,14 @@ async function portfolioPage() {
       // No closing fill found anywhere while the log has results: something was
       // not read (wrong account, exchange unreachable). Keep the log's figure.
       if (hl.complete && (hl.closes > 0 || ytdPnl === 0)) {
+        const { getFundingPaid } = await import("./hyperliquid.mjs");
+        const funding = await Promise.all([...addresses].map(a => getFundingPaid(a, yearStart))).then(x => x.reduce((s, v) => s + v, 0)).catch(() => null);
+        hlResult = { net: hl.net, fees: hl.fees, funding };
         const other = getYtdPnlExcept("hyperliquid");
         ytdPnl = hl.net + other;
-        ytdSource = `Hyperliquid from the exchange's records across ${addresses.size} wallet${addresses.size === 1 ? "" : "s"}, after $${hl.fees.toFixed(2)} in fees${other ? "; other exchanges from this app's trade log" : ""}`;
       }
     }
   } catch (e) { console.error("[dashboard] realised P&L from exchange:", e.message); }
-  const startingValue = totalValue - ytdPnl;
-  const ytdPct = startingValue > 0 ? (ytdPnl / startingValue) * 100 : 0;
-  const ytdSign = ytdPnl >= 0 ? "+" : "−";
 
   const hlTotalValue = hlEquity;
   // One point an hour for the account that trades, and none when it could not be read
@@ -1499,10 +1487,10 @@ async function portfolioPage() {
   // ── All tab: the split by venue, and the whole over time ────────────────────
   // The parts add up to Total Value above. A point is saved for the chart only
   // when every venue was read: a venue that failed would draw a fall that never happened.
-  let overviewHtml = "";
+  let overviewHtml = "", charts = {};
   try {
     const po = await import("./portfolio-overview.mjs");
-    const { insertPortfolioValue, getPortfolioValues } = await import("./db.mjs");
+    const { insertPortfolioValue, getPortfolioValues, getPortfolioHistory } = await import("./db.mjs");
     const shortAddr = a => a.slice(0, 6) + "…" + a.slice(-4);
     const venues = [
       { name: "Hyperliquid", usd: hlTotalValue },
@@ -1523,7 +1511,8 @@ async function portfolioPage() {
       walletsError ? "Wallets on chain" : "",
       ...walletCards.filter(c => !c.h?.data || (c.h.data.chains ?? []).some(x => x.error)).map(c => c.e.name),
     ].filter(Boolean);
-    if (!failed.length) insertPortfolioValue({ total: totalValue, venues: venues.filter(v => v.usd >= 0.01) });
+    if (!failed.length) insertPortfolioValue({ total: totalValue, venues: venues.filter(v => v.usd >= 0.01), pools: poolsUsd });
+    charts = po.tabCharts(getPortfolioHistory());
 
     // The same money, asset by asset (the By asset tab).
     const held = [];
@@ -1554,22 +1543,29 @@ async function portfolioPage() {
     overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;
   }
 
-  return shell("Portfolio", `
+  // ── The YTD P&L and Rewards & fees cards (money-summary.mjs) ──
+  const ms = await import("./money-summary.mjs");
+  let money = { cards: "", dialogs: "" };
+  try {
+    const { listResultRows } = await import("./db.mjs");
+    const { importedResults } = await import("./import-settings.mjs");
+    money = ms.renderMoney(ms.summarise({
+      hl: hlResult, trades: listResultRows(), fills: importedResults(), paper: process.env.ALPACA_PAPER === "true",
+      strategyExchange: Object.fromEntries(getStrategies().map(s => [s.id, s.exchange ?? "hyperliquid"])),
+    }));
+  } catch (e) {
+    console.error("[dashboard] P&L and income cards:", e.message);
+    money.cards = `<div class="stat"><div class="label">YTD P&amp;L</div><div class="sub">Could not be worked out: ${escHtml(e.message)}</div></div>`;
+  }
+
+  return shell("Dashboard", `
     ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="stat-row stat-line" style="margin-bottom:2rem">
       <div class="stat">
         <div class="label">Total Value</div>
         <div class="value">$${totalValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
       </div>
-      <div class="stat">
-        <div class="label">USDC Balance</div>
-        <div class="value cyan">$${totalUsdc.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-      </div>
-      <div class="stat">
-        <div class="label">YTD P&amp;L</div>
-        <div class="value ${ytdPnl >= 0 ? "green" : "red"}">${ytdSign}$${Math.abs(ytdPnl).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div class="sub" title="${escHtml(ytdSource)}. Open positions are not included.">${ytdSign}${Math.abs(ytdPct).toFixed(1)}% · realised this year <span style="cursor:help">ⓘ</span></div>
-      </div>
+      ${money.cards}
       ${poolsUsd > 0.01 ? `<div class="stat">
         <div class="label">Liquidity pools</div>
         <div class="value" style="color:#a78bfa">$${poolsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
@@ -1632,6 +1628,7 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-cb" style="display:none">
+      ${charts.cb ?? ""}
       <div class="card" style="margin-bottom:1.5rem">
         <div style="display:flex;gap:2rem;align-items:flex-start">
           <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
@@ -1661,6 +1658,7 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-kr" style="display:none">
+      ${charts.kr ?? ""}
       <div class="card" style="margin-bottom:1.5rem">
         <div style="display:flex;gap:2rem;align-items:flex-start">
           <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
@@ -1690,6 +1688,7 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-cdc" style="display:none">
+      ${charts.cdc ?? ""}
       <div class="card" style="margin-bottom:1.5rem">
         <div style="display:flex;gap:2rem;align-items:flex-start">
           <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
@@ -1711,6 +1710,7 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-schwab" style="display:none">
+      ${charts.schwab ?? ""}
       ${schwab && !schwab.isAuthorized() ? `
         <div class="card" style="text-align:center;padding:2.5rem">
           <p style="color:rgba(255,255,255,0.5);margin-bottom:1rem">Schwab not yet authorized.</p>
@@ -1754,11 +1754,13 @@ async function portfolioPage() {
     </div>
 
     <div id="ppane-uni" style="display:none">
+      ${charts.uni ?? ""}
       ${poolsHtml}
       <p style="margin-top:0.75rem"><a href="/uniswap" style="font-size:0.78rem;color:#A8F1F7">Fees, returns and collecting are on the Yield page →</a></p>
     </div>
 
     <div id="ppane-wal" style="display:none">
+      ${charts.wal ?? ""}
       <style>${walletsCss}</style>
       ${walletsPane.html}
     </div>
@@ -2095,7 +2097,16 @@ async function portfolioPage() {
         }
       }
     </script>
+    ${money.dialogs}
+    ${ms.footer(hlAvailable)}
   `, "portfolio");
+}
+
+// Strategies and what they hold: two tabs of one page
+function strategyTabs(active) {
+  const tab = (key, label, href) => `<a href="${href}" style="font-size:0.75rem;font-weight:600;padding:0.3rem 0.9rem;border-radius:6px;text-decoration:none;${key === active ? "background:#A8F1F7;color:#000" : "color:rgba(255,255,255,0.5)"}">${label}</a>`;
+  return `<div style="display:inline-flex;gap:0.25rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:0.2rem;margin-bottom:1.25rem">
+    ${tab("strategies", "Strategies", "/strategies")}${tab("positions", "Positions", "/strategies?tab=positions")}</div>`;
 }
 
 async function positionsPage() {
@@ -2237,7 +2248,8 @@ async function positionsPage() {
     ? allRows.join("")
     : `<tr><td colspan="9" style="color:rgba(255,255,255,0.25);font-style:italic;text-align:center;padding:1.5rem">No open positions</td></tr>`;
 
-  return shell("Positions", `
+  return shell("Strategies", `
+    ${strategyTabs("positions")}
     ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="card">
       <table>
@@ -2245,7 +2257,7 @@ async function positionsPage() {
         <tbody>${tbody}</tbody>
       </table>
     </div>
-    <p class="hint">Auto-refreshes every 30s · <a href="/positions">Refresh now</a></p>
+    <p class="hint">Auto-refreshes every 30s · <a href="/strategies?tab=positions">Refresh now</a></p>
     <script>
       setTimeout(() => location.reload(), 30000);
       function addToPos(btn, asset, exchange, side, leverage) {
@@ -2307,7 +2319,7 @@ async function positionsPage() {
         document.getElementById('openModal').classList.add('open');
       }
     </script>
-  `, "positions");
+  `, "strategies");
 }
 
 function tvSymbol(symbol, exchange = "hyperliquid") {
@@ -2424,6 +2436,7 @@ async function strategiesPage() {
     : `<div style="color:rgba(255,255,255,0.25);font-style:italic;text-align:center;padding:2rem">No strategies yet. <a href="/add-strategy">Add one →</a></div>`;
 
   return shell("Strategies", `
+    ${strategyTabs("strategies")}
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.25rem">
       <p class="section-label" style="margin:0">Strategies</p>
       <a href="/add-strategy" class="nav-link btn-cyan" style="font-size:0.78rem;padding:0.3rem 0.75rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);color:#A8F1F7">+ Add Strategy</a>
@@ -3153,7 +3166,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       </div>
       <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;font-size:0.75rem;color:rgba(255,255,255,0.45)">
         <input type="checkbox" ${b.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${escHtml(b.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />
-        Portfolio
+        Dashboard
       </label>
       <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;font-size:0.75rem;color:rgba(255,255,255,0.45)" title="Show this wallet's Uniswap positions on the Yield page">
         <input type="checkbox" ${b.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${escHtml(b.id)}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />
@@ -3163,7 +3176,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     </div>`).join("");
   const watchedSection = `
     <p class="section-label" style="margin:1.4rem 0 0.4rem">Watched addresses</p>
-    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see in the Portfolio without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain, and a Cosmos address on twelve Cosmos chains.</p>
+    <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see on the Dashboard without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain, and a Cosmos address on twelve Cosmos chains.</p>
     ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
       <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, or Cosmos (cosmos1…, osmo1…)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
@@ -3250,7 +3263,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
             </label>
             <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
               <input type="checkbox" ${w.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${w.id}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />
-              Portfolio
+              Dashboard
             </label>
             <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
               <input type="checkbox" ${w.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${w.id}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />
@@ -3329,7 +3342,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         </label>
         <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
           <input type="checkbox" ${val("VAULT_SHOW_ON_PORTFOLIO") === "true" ? "checked" : ""} onchange="setVaultFlag('portfolio',this.checked)" style="accent-color:#A8F1F7" />
-          Portfolio
+          Dashboard
         </label>
         <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
           <input type="checkbox" ${val("VAULT_SHOW_ON_UNISWAP") === "true" ? "checked" : ""} onchange="setVaultFlag('uniswap',this.checked)" style="accent-color:#A8F1F7" />
@@ -3496,7 +3509,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       </div>
     `,
     cryptocom: `
-      <p style="font-size:0.78rem;color:rgba(255,255,255,0.5);line-height:1.5;margin:0">Crypto.com <strong>Exchange</strong> account (not the phone App, which has no API). The app shows what the account holds on the Portfolio page. A strategy set to Crypto.com buys and sells on its USD spot markets at market: for that the key needs <strong>trade</strong> permission; with read only, balances still show and orders are refused. Keep <strong>withdrawals off</strong>. Spot only, 1x, and the app never borrows. A strategy's position is all the account holds of that coin.</p>
+      <p style="font-size:0.78rem;color:rgba(255,255,255,0.5);line-height:1.5;margin:0">Crypto.com <strong>Exchange</strong> account (not the phone App, which has no API). The app shows what the account holds on the Dashboard. A strategy set to Crypto.com buys and sells on its USD spot markets at market: for that the key needs <strong>trade</strong> permission; with read only, balances still show and orders are refused. Keep <strong>withdrawals off</strong>. Spot only, 1x, and the app never borrows. A strategy's position is all the account holds of that coin.</p>
       ${field("API Key", "CRYPTOCOM_API_KEY", val("CRYPTOCOM_API_KEY"), "password")}
       ${field("API Secret", "CRYPTOCOM_API_SECRET", val("CRYPTOCOM_API_SECRET"), "password")}
     `,
@@ -5847,11 +5860,12 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    if (url === "/" || url === "") return redirect("/positions");
+    if (url === "/" || url === "") return redirect("/portfolio");
 
     if (url === "/portfolio") return send(await portfolioPage());
-    if (url === "/positions") return send(await positionsPage());
+    if (url === "/positions") return redirect("/strategies?tab=positions");          // positions are a tab of Strategies
     if (url === "/strategies") return send(await strategiesPage());
+    if (url === "/strategies?tab=positions") return send(await positionsPage());
     if (url === "/signals") return send(await signalsPage());
     if (url === "/history") return send(await historyPage());
     // The exchanges' own trade history, read into this app's database (trade-import.mjs). Reads only.
@@ -7194,7 +7208,7 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ error: e.message }, 500); }
     }
 
-    redirect("/positions");
+    redirect("/portfolio");
   } catch (err) {
     res.writeHead(500, { "Content-Type": "text/plain" });
     res.end(err.message);

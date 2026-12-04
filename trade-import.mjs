@@ -22,8 +22,9 @@ export function krakenFills(entries) {
     const asset = krakenAsset(e.asset), amount = Number(e.amount), fee = Number(e.fee ?? 0), ms = Math.round(e.time * 1000);
     if (["trade", "spend", "receive"].includes(e.type)) {
       (groups.get(e.refid) ?? groups.set(e.refid, []).get(e.refid)).push({ id: e.id, asset, amount, fee, ms });
-    } else if ((e.type === "staking" || (e.type === "earn" && e.subtype === "reward")) && amount > 0 && !CASH.has(asset)) {
-      out.push({ venue: "kraken", id: e.id, ms, asset, side: "buy", qty: amount - fee, usd: null, fee_usd: 0, kind: "reward" });
+    } else if ((e.type === "staking" || (e.type === "earn" && e.subtype === "reward")) && amount > 0) {
+      const dollars = CASH.has(asset);
+      out.push({ venue: "kraken", id: e.id, ms, asset, side: "buy", qty: amount - fee, usd: dollars ? amount - fee : null, fee_usd: 0, kind: dollars ? "income" : "reward" });
     } else if ((e.type === "margin" || e.type === "rollover") && CASH.has(asset) && (amount || fee)) {
       // A result only when money was made or lost; a rollover, or a fee on its own, is a financing cost
       out.push({ venue: "kraken", id: e.id, ms, asset: "margin", side: "sell", qty: 1, usd: amount - fee, fee_usd: 0, kind: e.type === "margin" && amount ? "margin" : "fee" });
@@ -76,10 +77,12 @@ const CB_TYPES = { buy: "trade", sell: "trade", trade: "convert", fiat_buy: "tra
 
 export function coinbaseTransaction(t) {
   const kind = CB_TYPES[t.type], asset = t.amount?.currency, amount = Number(t.amount?.amount);
-  if (!kind || !asset || CASH.has(asset) || !amount || (t.status && t.status !== "completed")) return null;
+  if (!kind || !asset || !amount || (t.status && t.status !== "completed")) return null;
+  if (CASH.has(asset) && !(kind === "reward" && amount > 0)) return null;
   // native_amount is what Coinbase says it was worth in the account's currency at the time, fees included
   const usd = t.native_amount?.currency === "USD" ? Math.abs(Number(t.native_amount.amount)) : null;
-  return { venue: "coinbase", id: t.id, ms: Date.parse(t.created_at), asset, side: amount > 0 ? "buy" : "sell", qty: Math.abs(amount), usd, fee_usd: 0, kind };
+  // A reward paid in dollars is income, not something with a cost of its own
+  return { venue: "coinbase", id: t.id, ms: Date.parse(t.created_at), asset, side: amount > 0 ? "buy" : "sell", qty: Math.abs(amount), usd, fee_usd: 0, kind: CASH.has(asset) ? "income" : kind };
 }
 
 export async function readCoinbase({ get, progress = () => {} }) {

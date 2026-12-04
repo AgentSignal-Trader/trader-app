@@ -48,7 +48,7 @@ export function renderVaultsSection(shares) {
           <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.unattended ? ` <strong style="color:#4ade80">Strategies may sign with this vault unattended:</strong> its password is kept in the Keychain.` : s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
             ${s.file_present === false ? `<br><span class="vs-bad">The share file is missing from this computer. Remove this entry and add the share again.</span>` : ""}</div>
         </div>
-        <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)"><input type="checkbox" ${s.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />Portfolio</label>
+        <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)"><input type="checkbox" ${s.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />Dashboard</label>
         <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="Show this vault's Uniswap positions on the Yield page"><input type="checkbox" ${s.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />Uniswap</label>
         ${s.kind === "fast_vault" && s.unattended ? `<label style="display:flex;align-items:center;gap:0.3rem;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="The most strategies may buy through this vault in a day on Uniswap, in dollars. Empty: no limit. Sales are never limited.">Buys a day $<input type="text" inputmode="decimal" autocomplete="off" placeholder="no limit" value="${esc(s.daily_buy_limit_usd ?? "")}" data-wallet="${esc(s.id)}" data-was="${esc(s.daily_buy_limit_usd ?? "")}" onchange="setWalletDailyLimit(this)" style="width:5rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fafafa;padding:0.2rem 0.4rem;font-size:0.74rem" /></label>` : ""}
         ${s.kind === "fast_vault" ? (s.unattended
@@ -146,7 +146,7 @@ function vaultsClient(root) {
   // ── The share's Cosmos account (an encrypted share needs its password once) ──
   root.querySelectorAll("[data-vs-cosmos]").forEach(btn => btn.addEventListener("click", () => {
     const box = dialog("<h3>Read the Cosmos account of " + esc(btn.dataset.name) + "</h3>"
-      + "<p>The app works out this vault's address on Cosmos Hub, Osmosis and Akash and keeps the address, so the Portfolio can read it. Nothing is signed and the password is not stored.</p>"
+      + "<p>The app works out this vault's address on Cosmos Hub, Osmosis and Akash and keeps the address, so the Dashboard can read it. Nothing is signed and the password is not stored.</p>"
       + '<label>Vault password<input type="password" id="vsCosPw" autocomplete="off"></label>'
       + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsCosGo">Read</button></div>');
     const go = async () => {

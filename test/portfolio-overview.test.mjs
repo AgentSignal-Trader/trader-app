@@ -69,3 +69,16 @@ test("by asset: one line however it is held, and a wallet's rows add up to what 
   assert.match(html, /data-tab="asset"/);
   assert.match(html, /data-pane="asset" hidden/);
 });
+
+test("each tab's line comes out of the saved points", async () => {
+  const { tabSeries } = await import("../portfolio-overview.mjs");
+  const history = [
+    { t: 1, venues: [{ name: "Kraken", usd: 5 }, { name: "Midgard", usd: 10 }], pools: null },
+    { t: 2, venues: [{ name: "Coinbase", usd: 7 }, { name: "Midgard", usd: 10 }, { name: "LBP", usd: 1 }], pools: 4 },
+  ];
+  assert.deepEqual(tabSeries(history, "kr"), [{ t: 1, v: 5 }, { t: 2, v: 0 }]);
+  assert.deepEqual(tabSeries(history, "cb"), [{ t: 2, v: 7 }]);
+  assert.deepEqual(tabSeries(history, "wal"), [{ t: 1, v: 10 }, { t: 2, v: 11 }]);
+  assert.deepEqual(tabSeries(history, "uni"), [{ t: 2, v: 4 }]);
+  assert.deepEqual(tabSeries(history, "schwab"), []);
+});

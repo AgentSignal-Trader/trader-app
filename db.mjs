@@ -405,6 +405,7 @@ export function saveExchangeFills(fills) {
   const add = db.prepare("INSERT OR IGNORE INTO exchange_fills (venue, id, ms, asset, side, qty, usd, fee_usd, effect, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   return db.transaction(list => list.reduce((n, f) => n + add.run(f.venue, f.id, f.ms, f.asset, f.side, f.qty, f.usd ?? null, f.fee_usd ?? 0, f.effect ?? null, f.kind ?? "trade").changes, 0))(fills);
 }
+export function listResultRows() { return db.prepare("SELECT strategy_id, action, pnl, exchange, result_json, date, created_at FROM trades WHERE pnl IS NOT NULL").all(); }
 export function listExchangeFills() { return db.prepare("SELECT * FROM exchange_fills").all(); }
 export function deleteExchangeFills(venue) { return db.prepare("DELETE FROM exchange_fills WHERE venue = ?").run(venue).changes; }
 
@@ -889,11 +890,20 @@ db.exec(`
 export const PORTFOLIO_VALUE_EVERY_MS = 60 * 60_000;
 
 /** Saves a point unless one was saved within the hour. Returns true when saved. */
-export function insertPortfolioValue({ total, venues = [] }, now = Date.now()) {
+// What the liquidity pools came to, for the Pools tab's chart. Points from before 2026-12-04 have none.
+try { db.exec("ALTER TABLE portfolio_values ADD COLUMN pools REAL"); } catch {}
+
+/** Oldest first, with the split: [{ t, venues: [{ name, usd }], pools }]. */
+export function getPortfolioHistory(days = 730, now = Date.now()) {
+  return db.prepare("SELECT at AS t, venues, pools FROM portfolio_values WHERE at >= ? ORDER BY at ASC").all(now - days * 86_400_000)
+    .map(r => ({ t: r.t, venues: JSON.parse(r.venues || "[]"), pools: r.pools }));
+}
+
+export function insertPortfolioValue({ total, venues = [], pools = null }, now = Date.now()) {
   if (!Number.isFinite(total) || total <= 0) return false;
   const last = db.prepare("SELECT MAX(at) AS at FROM portfolio_values").get()?.at;
   if (last && now - last < PORTFOLIO_VALUE_EVERY_MS) return false;
-  db.prepare("INSERT INTO portfolio_values (at, total, venues) VALUES (?, ?, ?)").run(now, total, JSON.stringify(venues));
+  db.prepare("INSERT INTO portfolio_values (at, total, venues, pools) VALUES (?, ?, ?, ?)").run(now, total, JSON.stringify(venues), pools);
   return true;
 }
 

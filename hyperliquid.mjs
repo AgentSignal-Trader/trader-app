@@ -463,6 +463,20 @@ export async function getRealizedPnl(address, sinceMs) {
   return { pnl, fees, net: pnl - fees, closes, complete };
 }
 
+/** Funding paid (negative) or received since `sinceMs`, in USDC. Read in pages of up to 500. */
+export async function getFundingPaid(address, sinceMs) {
+  const info = new InfoClient({ transport });
+  let total = 0, start = sinceMs;
+  for (let page = 0; page < 100; page++) {
+    const rows = await info.userFunding({ user: address, startTime: start });
+    if (!rows?.length) break;
+    total += rows.reduce((s, r) => s + parseFloat(r.delta?.usdc ?? "0"), 0);
+    if (rows.length < 500) break;
+    start = Math.max(...rows.map(r => Number(r.time))) + 1;
+  }
+  return total;
+}
+
 /**
  * Fetch fills where the given address was liquidated (not where they liquidated others).
  * @param {string} address  0x-prefixed wallet address

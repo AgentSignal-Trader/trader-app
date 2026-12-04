@@ -63,7 +63,7 @@ export function stepFor(source, item) {
   if (value == null) base.flags.push("No price: its value and what it would fetch are unknown");
   const cost = rate => (value != null ? value * rate : 0);
 
-  if (item.type === "order") return { ...base, action: `Cancel the resting order${item.detail ? ` (${item.detail})` : ""}`, built: source.venue === "Hyperliquid", note: source.venue === "Hyperliquid" ? "From Portfolio → Orders" : null };
+  if (item.type === "order") return { ...base, action: `Cancel the resting order${item.detail ? ` (${item.detail})` : ""}`, built: source.venue === "Hyperliquid", note: source.venue === "Hyperliquid" ? "From Dashboard → Orders" : null };
   if (item.type === "perp") return { ...base, action: `Close the ${item.detail ?? "position"} at market`, built: true, cost_usd: cost(COST.hyperliquid), note: "From the Positions page" };
 
   if (source.kind === "exchange") {

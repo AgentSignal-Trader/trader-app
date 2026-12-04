@@ -15,7 +15,7 @@ export function renderImported(venue, { settings, results, years, venuesWithData
   const listed = mine.filter(r => recent.has(r) || r.unknown_qty > 1e-9 || r.corrected).reverse();
   const rows = listed.map(r => `<tr${r.excluded ? ' style="opacity:0.45"' : ""}>
       <td>${new Date(r.ms).toISOString().slice(0, 16).replace("T", " ")}</td>
-      <td>${esc(r.kind === "margin" ? "Margin" : r.kind === "corporate" ? "Split or rename" : r.kind === "reward" ? "Reward" : r.side === "buy" ? "Buy" : "Sell")}</td>
+      <td>${esc(r.kind === "margin" ? "Margin" : r.kind === "corporate" ? "Split or rename" : r.kind === "reward" || r.kind === "income" ? "Reward" : r.side === "buy" ? "Buy" : "Sell")}</td>
       <td>${r.kind === "margin" ? "—" : `${qty(r.qty)} ${esc(r.asset)}`}</td>
       <td>${r.usd == null || r.kind === "margin" ? "—" : "$" + r.usd.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
       <td>${r.excluded ? "Left out" : r.pnl != null ? money(r.pnl) : ""}${r.unknown_qty > 1e-9 ? ` <span style="color:#fbbf24" title="${esc(qty(r.unknown_qty))} ${esc(r.asset)} had no known purchase">cost unknown</span>` : ""}${r.corrected && !r.excluded ? ' <span class="hint">corrected</span>' : ""}</td>
@@ -23,7 +23,7 @@ export function renderImported(venue, { settings, results, years, venuesWithData
     </tr>`).join("");
   return `<p class="section-label">Imported from the exchange: realised P&amp;L, ${method}</p>
     <div class="card"><table><thead><tr><th>Year</th><th>Realised P&amp;L</th><th>Sales</th><th>With cost unknown</th><th title="Rollover and other margin fees. Already counted in the P&amp;L.">Financing fees (included)</th></tr></thead><tbody>${yearRows || `<tr><td colspan="5">No sales</td></tr>`}</tbody></table>
-      <p class="hint">Shown from ${esc(settings.from)}; older trades are used for what things cost. P&amp;L covers only what has a known cost. Not a tax report, and not part of the Portfolio's YTD figure.</p></div>
+      <p class="hint">Shown from ${esc(settings.from)}; older trades are used for what things cost. P&amp;L covers only what has a known cost. This year's figures are part of the Dashboard's YTD P&amp;L. Not a tax report.</p></div>
     <div class="card"><table><thead><tr><th>Time (UTC)</th><th>Type</th><th>Amount</th><th>Value</th><th>P&amp;L</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       ${mine.length > listed.length ? `<p class="hint">Showing ${listed.length} of ${mine.length}: the latest 200, and any with cost unknown or corrected.</p>` : ""}</div>`;
 }

@@ -16,6 +16,7 @@ export function fifo(fills, { method = "fifo" } = {}) {
   const sorted = [...fills].sort((a, b) => a.ms - b.ms || (a.side === "buy" ? -1 : 1));
   return sorted.map(f => {
     if (f.kind === "margin" || f.kind === "fee") return { ...f, pnl: f.usd, matched_qty: 0, unknown_qty: 0 };     // the exchange's own figure
+    if (f.kind === "income") return { ...f, pnl: null, matched_qty: 0, unknown_qty: 0 };     // dollars received: no lot
     const key = `${poolOf(f.venue)}:${f.asset}`;
     const lots = books.get(key) ?? books.set(key, []).get(key);
     // A split or rename: forget what was held, so later sales say "cost unknown" and not a wrong figure

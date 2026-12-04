@@ -41,16 +41,20 @@ export function correctFill({ venue, id, excluded, usd, unit_cost }) {
   saveFillCorrection({ venue, id, excluded: !!excluded, usd: number(usd, "Value"), unit_cost: number(unit_cost, "Cost per unit") });
 }
 
-/** The imported fills with corrections applied and P&L worked out. */
-export function importedHistory() {
-  const settings = importSettings();
+/** Every imported fill, with corrections applied and P&L worked out, oldest first. */
+export function importedResults(settings = importSettings()) {
   const fixes = new Map(listFillCorrections().map(c => [`${c.venue}\n${c.id}`, c]));
   const fills = listExchangeFills().map(f => {
     const c = fixes.get(`${f.venue}\n${f.id}`);
     return c ? { ...f, excluded: !!c.excluded, usd: c.usd ?? f.usd, unit_cost: c.unit_cost, set_usd: c.usd, corrected: true } : f;
   });
-  const results = [...fifo(fills.filter(f => !f.excluded), { method: settings.method }), ...fills.filter(f => f.excluded).map(f => ({ ...f, pnl: null, matched_qty: 0, unknown_qty: 0 }))]
+  return [...fifo(fills.filter(f => !f.excluded), { method: settings.method }), ...fills.filter(f => f.excluded).map(f => ({ ...f, pnl: null, matched_qty: 0, unknown_qty: 0 }))]
     .sort((a, b) => a.ms - b.ms);
+}
+
+/** What the History page shows: from the start date on. */
+export function importedHistory() {
+  const settings = importSettings(), results = importedResults(settings);
   const from = Date.parse(settings.from);
   const shown = results.filter(r => r.ms >= from);
   return { settings, results: shown, years: byVenueYear(shown.filter(r => !r.excluded)), venuesWithData: [...new Set(results.map(r => r.venue))] };

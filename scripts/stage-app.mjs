@@ -25,7 +25,7 @@ const STAGE = resolve(ROOT, ".app-stage");
 
 const SOURCE_FILES = [
   "analyst.mjs", "dashboard.mjs", "db.mjs", "execution.mjs", "hyperliquid.mjs", "markets.mjs", "paths.mjs",
-  "review.mjs", "review-page.mjs", "review-apply.mjs", "journal.mjs", "secrets.mjs", "schwab-signin.mjs", "schwab-expiry.mjs", "agent-wallet.mjs", "manual-orders.mjs", "exchange-orders.mjs", "dashboard-access.mjs", "key-migration.mjs", "wallet-book.mjs", "wallets-page.mjs", "vaults.mjs", "vaults-page.mjs", "vault-actions.mjs", "vault-dialog.mjs", "cash-plan.mjs", "lp-page.mjs", "swap-page.mjs", "staking-page.mjs", "portfolio-overview.mjs", "market-signals.mjs", "hl-account.mjs", "cosmos-page.mjs", "trade-history.mjs", "trade-import.mjs", "history-import-page.mjs", "fifo.mjs", "import-settings.mjs",
+  "review.mjs", "review-page.mjs", "review-apply.mjs", "journal.mjs", "secrets.mjs", "schwab-signin.mjs", "schwab-expiry.mjs", "agent-wallet.mjs", "manual-orders.mjs", "exchange-orders.mjs", "dashboard-access.mjs", "key-migration.mjs", "wallet-book.mjs", "wallets-page.mjs", "vaults.mjs", "vaults-page.mjs", "vault-actions.mjs", "vault-dialog.mjs", "cash-plan.mjs", "lp-page.mjs", "swap-page.mjs", "staking-page.mjs", "portfolio-overview.mjs", "market-signals.mjs", "hl-account.mjs", "cosmos-page.mjs", "trade-history.mjs", "trade-import.mjs", "history-import-page.mjs", "fifo.mjs", "money-summary.mjs", "import-settings.mjs",
   "runlock.mjs", "scheduler.mjs", "accumulate.mjs", "uniswap-api.mjs", "vultisig-account.mjs", "vultisig-vault.mjs",
   "ecosystem.config.cjs",
 ];

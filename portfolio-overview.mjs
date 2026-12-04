@@ -185,6 +185,31 @@ function ringScript() {
 /**
  * `points`: [{ t: ms, v: usd }] oldest first. Drawn in the page.
  */
+const EXCHANGES = { cb: "Coinbase", kr: "Kraken", cdc: "Crypto.com", schwab: "Schwab" };
+const NOT_WALLETS = new Set(["Hyperliquid", ...Object.values(EXCHANGES)]);
+
+/**
+ * One tab's value over time, out of the portfolio's saved points: [{ t, v }]. `tab`: an exchange key,
+ * "wal" (every venue that is not an exchange) or "uni" (the pools). An exchange's line starts at the
+ * first point that has it; after that, a point without it held nothing.
+ */
+export function tabSeries(history, tab) {
+  if (tab === "uni") return history.filter(p => p.pools != null).map(p => ({ t: p.t, v: p.pools }));
+  const mine = name => (tab === "wal" ? !NOT_WALLETS.has(name) : name === EXCHANGES[tab]);
+  const all = history.map(p => ({ t: p.t, has: p.venues.some(v => mine(v.name)), v: p.venues.filter(v => mine(v.name)).reduce((s, v) => s + v.usd, 0) }));
+  const first = all.findIndex(p => p.has);
+  return first < 0 ? [] : all.slice(first).map(({ t, v }) => ({ t, v }));
+}
+
+/** The chart card for each of those tabs: { cb: html, … }. */
+export function tabCharts(history) {
+  const titles = { cb: "Coinbase value", kr: "Kraken value", cdc: "Crypto.com value", schwab: "Schwab value", wal: "Wallets value", uni: "Liquidity pools value" };
+  return Object.fromEntries(Object.entries(titles).map(([tab, title]) => [tab, `<div style="margin-bottom:1.5rem">${renderValueHistory(tabSeries(history, tab), {
+    id: `tab-${tab}`, title, label: `${title} over time`,
+    note: tab === "wal" ? "All listed wallets together. Adding or removing a wallet shows as a jump." : "One point is saved each hour while the app is open, and only when every venue could be read.",
+  })}</div>`]));
+}
+
 export function renderValueHistory(points, { skipped = "", id = "po", title = "Portfolio value", note = "One point is saved each hour while the app is open, and only when every venue could be read.", label = "Total portfolio value over time" } = {}) {
   const data = JSON.stringify(points.map(p => [p.t, Math.round(p.v * 100) / 100])).replace(/</g, "\\u003c");
   return `<div class="card po-card" id="${esc(id)}Hist">

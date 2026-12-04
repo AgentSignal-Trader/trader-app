@@ -1365,13 +1365,12 @@ async function portfolioPage() {
   // addresses (no key in the app) are read the same way.
   let walletCards = [], walletsUsd = 0, walletsError = null;
   try {
-    const { walletBook, readEntries, countedUsd } = await import("./wallet-book.mjs");
+    const { walletBook, portfolioEntries, readEntries, countedUsd } = await import("./wallet-book.mjs");
+    await (await import("./vaults.mjs")).fillCosmosAddresses();   // shares added before the app read their Cosmos account
     const book = walletBook();
-    const shown = book.filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
     // The Vultisig vault is a wallet like the others (until 2026-11-28 it had a tab of its own that
-    // listed only tokens typed in by hand). It leads the list, unless its address is already a row.
-    const vaultEntry = book.find(e => e.source === "vault" && e.address);
-    if (vaultEntry && !shown.some(e => e.address === vaultEntry.address)) shown.unshift(vaultEntry);
+    // listed only tokens typed in by hand). It leads the list.
+    const shown = portfolioEntries(book);
     if (shown.length) {
       // EVM addresses, Cosmos addresses, and for the vault both plus the networks neither reader
       // covers (Arbitrum, BNB Chain), in one portfolio per entry
@@ -1525,7 +1524,29 @@ async function portfolioPage() {
       ...walletCards.filter(c => !c.h?.data || (c.h.data.chains ?? []).some(x => x.error)).map(c => c.e.name),
     ].filter(Boolean);
     if (!failed.length) insertPortfolioValue({ total: totalValue, venues: venues.filter(v => v.usd >= 0.01) });
-    overviewHtml = po.renderOverview({ venues, failed, points: getPortfolioValues() });
+
+    // The same money, asset by asset (the By asset tab).
+    const held = [];
+    const add = (symbol, usd, venue) => held.push({ symbol, usd, venue });
+    add("USDC", hlTotalValue, "Hyperliquid");        // the account's value is its USDC, margin included
+    const cash = new Set(["USD", "USDC", "USDT"]);
+    for (const [key, usd] of Object.entries(coinbaseUsdValues)) add(cash.has(key) ? key : coinbaseAccounts.find(a => a.uuid === key)?.currency ?? "Other Coinbase", usd, "Coinbase");
+    for (const [key, usd] of Object.entries(krakenUsdValues)) add(key === "XXBT" ? "BTC" : key === "XETH" ? "ETH" : key === "ZUSD" ? "USD" : key.replace(/^[XZ](?=[A-Z]{3})/, ""), usd, "Kraken");
+    for (const b of cryptocomBalances) add(b.currency, b.usd, "Crypto.com");
+    for (const account of schwabAccounts) {
+      const sa = account.securitiesAccount ?? {};
+      let rest = parseFloat(sa.currentBalances?.liquidationValue ?? sa.currentBalances?.totalCash ?? 0);
+      for (const p of sa.positions ?? []) {
+        const usd = parseFloat(p.marketValue ?? 0);
+        if (usd > 0) { add(p.instrument?.symbol ?? "Other Schwab", usd, "Schwab"); rest -= usd; }
+      }
+      add("USD", rest, "Schwab");
+    }
+    for (const p of uniOpen) {
+      for (const [token, usd] of [[p.token0, p.amount0Usd], [p.token1, p.amount1Usd]]) add(token.symbol, usd, "Pools");
+    }
+    for (const c of walletCards) held.push(...po.walletAssetRows(c.h?.data, c.e.name));
+    overviewHtml = po.renderOverview({ venues, assets: po.assetTotals(held), failed, points: getPortfolioValues() });
   } catch (e) {
     console.error("[dashboard] all tab:", e.message);
     overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;
@@ -6417,7 +6438,7 @@ const server = createServer(async (req, res) => {
     // Every one of these is started by the owner from a screen. None runs on a timer.
     if (url.startsWith("/api/cosmos/") && method === "POST") {
       // A claim, move or swap changes what is staked or waiting: the Yield page must read it again.
-      if (url.endsWith("/claim") || url.endsWith("/ibc") || url.endsWith("/swap")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
+      if (url.endsWith("/claim") || url.endsWith("/ibc") || url.endsWith("/swap") || url.endsWith("/stake")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
       try {
         const body = JSON.parse((await readBody()) || "{}");
         const keys = await import("./cosmos/keys.mjs");
@@ -6437,6 +6458,12 @@ const server = createServer(async (req, res) => {
         }
         // Who signs: a key from the Keychain, or the vault with its server (wallet id "vultisig")
         const signerFor = async (wallet, chainKey) => {
+          if (wallet.startsWith("vault-")) {
+            const { loadForCosmos } = await import("./vaults.mjs");
+            const { vaultCosmosSigner } = await import("./cosmos/vault-signer.mjs");
+            const got = await loadForCosmos({ id: wallet, password: String(body.password ?? "") });
+            return vaultCosmosSigner(chainKey, { load: async () => got, expected: got.expected, name: got.name });
+          }
           if (wallet !== "vultisig") return keys.cosmosSigner(wallet, chainKey);
           const expected = getEnvValue("VAULT_COSMOS_ADDRESS");
           if (!expected) throw new Error("The vault has no Cosmos address on record.");
@@ -6449,6 +6476,34 @@ const server = createServer(async (req, res) => {
           };
           return vaultCosmosSigner(chainKey, { load, expected });
         };
+        // The staking dialog's list: reads only, so no password and no signer
+        if (url === "/api/cosmos/staking-state") {
+          const [{ walletBook }, sv, st, { cosmosAddressFor }] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs"), import("./cosmos/stake.mjs"), import("./cosmos/address.mjs")]);
+          const entry = sv.cosmosEntries(walletBook()).find(e => String(e.id) === String(body.wallet));
+          if (!entry) throw new Error("That wallet is not on the list.");
+          const chain = st.stakeChain(String(body.chain));
+          return json({ ok: true, wallet: entry.name, ...(await st.stakingState(chain, cosmosAddressFor(entry.address, chain.prefix))) });
+        }
+        if (url === "/api/cosmos/stake-preview" || url === "/api/cosmos/stake") {
+          const st = await import("./cosmos/stake.mjs");
+          const ask = { action: String(body.action), validator: String(body.validator ?? ""), to: String(body.to ?? ""), amount: String(body.amount ?? "") };
+          if (url === "/api/cosmos/stake" && body.confirm !== "STAKE") return json({ ok: false, error: "Not confirmed." });
+          if (url === "/api/cosmos/stake" && process.env.TRADER_DRY_RUN === "1") return json({ ok: false, error: "Dry run: nothing is signed." });
+          st.stakeChain(String(body.chain));                      // refuse before the vault is unlocked
+          const signer = await signerFor(String(body.wallet), String(body.chain));
+          if (url === "/api/cosmos/stake-preview") return json({ ok: true, ...(await st.previewStake(signer, ask)) });
+          const out = await st.runStake(signer, ask);
+          const done = out.confirmed && out.ok;
+          const label = { stake: "STAKE", unstake: "UNSTAKE", redelegate: "REDELEGATE", claim: "CLAIM REWARDS", compound: "COMPOUND REWARDS" }[out.action];
+          if (done) try {
+            const income = out.action === "claim" || out.action === "compound";
+            insertTrade({
+              strategy_id: "cosmos", action: label, asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: income ? out.value_usd ?? null : null,
+              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validator: out.from, to: out.to, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
+            });
+          } catch (e) { console.error("[cosmos] could not record the staking:", e.message); }
+          return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
+        }
         if (url === "/api/cosmos/ibc-preview" || url === "/api/cosmos/ibc") {
           const ibc = await import("./cosmos/ibc.mjs");
           const ask = { to: String(body.to), amount: String(body.amount ?? "") };
@@ -6501,7 +6556,7 @@ const server = createServer(async (req, res) => {
           return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
         }
         return json({ ok: false, error: "Not found" }, 404);
-      } catch (e) { return json({ ok: false, error: e.message }); }
+      } catch (e) { return json({ ok: false, error: e.message, code: e.code }); }
     }
 
     // ── Vault shares signed with another device (vaults.mjs) ──
@@ -6520,6 +6575,11 @@ const server = createServer(async (req, res) => {
         if (url === "/api/vaults/cancel") return json({ ok: true, job: v.cancelJob(String(body.id)) });
         // Unattended signing with a Fast Vault (vaults.mjs storePassword): the password is proved, kept in the Keychain,
         // and the vault becomes Automated in one step, because that is the one thing the owner is agreeing to.
+        if (url === "/api/vaults/read-cosmos") {
+          const out = await v.readCosmosAddress({ id: String(body.id), password: String(body.password ?? "") });
+          (await import("./cosmos/staking-view.mjs"))._clearStakingCache();
+          return json({ ok: true, ...out });
+        }
         if (url === "/api/vaults/allow-unattended") {
           const out = await v.storePassword({ id: String(body.id), password: String(body.password ?? "") });
           (await import("./wallet-book.mjs")).setRole(String(body.id), "automated");
@@ -6983,6 +7043,7 @@ const server = createServer(async (req, res) => {
     if (url.startsWith("/api/yield/staking") && method === "GET") {
       try {
         const [{ walletBook }, sv] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs")]);
+        await (await import("./vaults.mjs")).fillCosmosAddresses();
         const entries = sv.cosmosEntries(walletBook());
         const view = await sv.stakingByChain(entries, { fresh: url.includes("fresh=1") });
         return json({ ok: true, wallets: entries.length, ...view });

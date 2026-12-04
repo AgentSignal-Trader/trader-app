@@ -269,3 +269,20 @@ test("the vault's other networks become wallet chains; Ethereum and Base are lef
   assert.equal(cached.chains.length, 1);                        // the cached copy is untouched
   assert.equal(withExtraChains(cached, []), cached);
 });
+
+test("a vault whose Ethereum address is also a listed wallet keeps its other networks", async () => {
+  const { portfolioEntries, readEntries, _clearHoldingsCache } = await import("../wallet-book.mjs");
+  _clearHoldingsCache();
+  const atom = "cosmos1qurswpc8qurswpc8qurswpc8qurswpc8nn86qp";
+  assert.match(atom, /^cosmos1/);
+  const listed = { id: 1, source: "wallets", address: "0x" + "ab".repeat(20), show_on_portfolio: true, kind: "eoa" };
+  const vault = { id: "vultisig", source: "vault", name: "Vultisig vault", address: listed.address, cosmos_address: atom };
+  const entries = portfolioEntries([listed, vault]);
+  assert.deepEqual(entries.map(e => e.id), [1]);                 // one wallet, one card
+  const asked = [];
+  const read = chainId => async a => { asked.push(a); return { address: a, chains: [{ chainId, holdings: [], totalUsd: 1 }], totalUsd: 1 }; };
+  const got = await readEntries(entries, { evm: read(1), cosmos: read(118000), vaultBalances: { arbitrum: { native: 1, nativeUsd: 2 }, akash: { native: 9, nativeUsd: 9 } } });
+  assert.deepEqual(asked.sort(), [listed.address, atom].sort());
+  // Ethereum, Cosmos and Arbitrum, once each; Akash comes with the Cosmos reading, not twice.
+  assert.deepEqual(got.get(1).data.chains.map(c => c.chainId), [1, 118000, 42161]);
+});

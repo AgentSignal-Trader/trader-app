@@ -89,6 +89,7 @@ export async function inspectShare({ content, password }) {
     threshold: Number(vault.threshold ?? 0) || null,
     encrypted,
     address: (await vault.address(Chain.Hyperliquid)).toLowerCase(),      // the same derivation the signer uses (vultisig-account.mjs)
+    cosmos_address: await vault.address(Chain.Cosmos).catch(() => null),   // the same account on Osmosis and Akash
   };
 }
 
@@ -121,7 +122,7 @@ export async function addShare({ content, password, name }, { inspect = inspectS
   mkdirSync(VAULTS_DIR, { recursive: true });
   writeFileSync(shareFile(id), content, { encoding: "utf8", mode: 0o600 });
   const label = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || p.name;
-  const info = { type: p.type, kind: p.kind, localPartyId: p.localPartyId, signers: p.signers, threshold: p.threshold, encrypted: p.encrypted, address: p.address, added_at: new Date().toISOString() };
+  const info = { type: p.type, kind: p.kind, localPartyId: p.localPartyId, signers: p.signers, threshold: p.threshold, encrypted: p.encrypted, address: p.address, cosmos_address: p.cosmos_address ?? null, added_at: new Date().toISOString() };
   writeFileSync(infoFile(id), JSON.stringify(info, null, 2), { encoding: "utf8", mode: 0o600 });
   try { insertVaultWallet({ id, name: label, address: p.address, kind: p.kind }); }
   catch (e) { try { unlinkSync(shareFile(id)); unlinkSync(infoFile(id)); } catch {} throw e; }
@@ -131,6 +132,47 @@ export async function addShare({ content, password, name }, { inspect = inspectS
 /** What is known about an added share. Null if there is none under that id. */
 export function shareInfo(id) {
   try { return { id, ...JSON.parse(readFileSync(infoFile(id), "utf8")), file_present: existsSync(shareFile(id)) }; } catch { return null; }
+}
+
+/**
+ * Read a share's Cosmos address and keep it with the share, so the Portfolio and the Yield page can read that
+ * account. Shares added before 2026-12-04 do not have it. An encrypted one needs its password once.
+ */
+export async function readCosmosAddress({ id, password }, { inspect = inspectShare } = {}) {
+  const info = shareInfo(id);
+  if (!info?.file_present) throw new Error("No vault share with that id.");
+  const pass = password || recall(id) || (hasSecret(vaultSecret(id)) ? getSecret(vaultSecret(id)) : "");
+  const got = await inspect({ content: readFileSync(shareFile(id), "utf8"), password: pass || undefined });
+  if (got.address !== info.address) throw new Error("The share file is not the one that was added. Nothing was changed.");
+  if (!got.cosmos_address) throw new Error("This share gave no Cosmos address.");
+  const { id: _id, file_present: _there, ...kept } = info;
+  writeFileSync(infoFile(id), JSON.stringify({ ...kept, cosmos_address: got.cosmos_address }, null, 2), { encoding: "utf8", mode: 0o600 });
+  return { id, cosmos_address: got.cosmos_address };
+}
+
+/** Read the Cosmos address of every share that needs no password for it. A failure is logged and tried again later. */
+export async function fillCosmosAddresses(deps = {}) {
+  for (const s of listShares()) {
+    if (s.cosmos_address || !s.file_present || (s.encrypted && !s.unattended)) continue;
+    try { await readCosmosAddress({ id: s.id }, deps); } catch (e) { console.error(`[vault] ${s.name}: Cosmos address: ${e.message}`); }
+  }
+}
+
+/**
+ * A Fast Vault share opened to sign a Cosmos transaction the owner started: with the password typed now, the one
+ * remembered for ten minutes, or the one kept for unattended signing. → what cosmos/vault-signer.mjs `load` returns.
+ */
+export async function loadForCosmos({ id, password }, deps = {}) {
+  const info = shareInfo(id);
+  const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!info?.file_present || !row) throw new Error("No vault share with that id.");
+  if (info.type !== "fast") throw new Error(`${row.name} signs with another device, and signing on Cosmos that way is not built.`);
+  const pass = password || recall(id) || (hasSecret(vaultSecret(id)) ? getSecret(vaultSecret(id)) : "");
+  if (!pass) { const e = new Error(`Enter the password of ${row.name}.`); e.code = "password_required"; throw e; }
+  const load = deps.loadAccount ?? (await import("./vultisig-account.mjs")).loadVultisigAccount;
+  const { vault } = await load({ vultPath: shareFile(id), password: pass });
+  const { Chain } = await import("@vultisig/sdk");
+  return { vault, Chain, name: row.name, expected: info.cosmos_address };
 }
 
 /** Every vault share in the wallet list, with what is known about each. */

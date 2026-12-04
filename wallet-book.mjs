@@ -34,6 +34,7 @@
 import { privateKeyToAccount } from "viem/accounts";
 import { isCosmosAddress, parseCosmosAddresses } from "./cosmos/address.mjs";
 import { hasSecret, cosmosSecret, vaultSecret } from "./secrets.mjs";
+import { shareInfo } from "./vaults.mjs";
 import {
   listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, setWalletOrder, deleteWallet,
   getTradingWallet, setTradingWallet,
@@ -114,6 +115,7 @@ export function walletBook({ env = process.env } = {}) {
     const entry = {
       id: r.id, name: r.name, kind, role, address: address ?? null,
       controller: r.controller ?? null,
+      cosmos_address: r.is_vault ? shareInfo(r.id)?.cosmos_address ?? null : null,
       trades_for: r.hl_account ?? null,                       // hl_agent: the account it trades for
       can_sign: !!r.has_key || !!r.is_vault || !!r.is_cosmos_key,
       key_missing: r.is_cosmos_key ? !hasSecret(cosmosSecret(r.id)) : !!w?.key_missing,
@@ -341,20 +343,47 @@ export function withExtraChains(portfolio, extra) {
  * not be read is left in as an empty network carrying the error, so the card
  * says so and the totals know the reading is not whole.
  */
+/**
+ * The wallets the Portfolio reads: the listed ones it is told to show, led by the Vultisig vault.
+ * When the vault's Ethereum address is already a listed row, its Cosmos account, Arbitrum and
+ * BNB Chain are added to that row (one card). Until 2026-12-04 the whole entry was left out, and those with it.
+ */
+export function portfolioEntries(book) {
+  const listed = book.filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
+  // One Cosmos account is read once: a vault share's is left off when another row already reads it.
+  const taken = new Set([...listed.filter(e => !e.cosmos_address).map(e => e.address), book.find(e => e.source === "vault")?.cosmos_address].filter(Boolean));
+  const shown = listed.map(e => {
+    if (!e.cosmos_address) return e;
+    if (taken.has(e.cosmos_address)) return { ...e, cosmos_address: null };
+    taken.add(e.cosmos_address);
+    return e;
+  });
+  const vault = book.find(e => e.source === "vault" && e.address);
+  if (!vault) return shown;
+  if (!shown.some(e => e.address === vault.address)) return [vault, ...shown];
+  // Its Cosmos account and the other networks join that row, so one wallet is one card.
+  const cosmosElsewhere = shown.some(e => e.address === vault.cosmos_address || (e.address !== vault.address && e.cosmos_address === vault.cosmos_address));
+  return shown.map(e => (e.address !== vault.address ? e : {
+    ...e, vault_extras: true,
+    cosmos_address: e.cosmos_address || (cosmosElsewhere ? null : vault.cosmos_address) || null,
+  }));
+}
+
 export async function readEntries(entries, { env = process.env, evm = null, cosmos = null, vaultBalances = null, maxWaitMs } = {}) {
   const evmRead = evm ?? (async a => {
     if (!env.ALCHEMY_API_KEY) throw new Error("An Alchemy API key is needed to read this address (Settings)");
     return (await import("./evm/portfolio.mjs")).fetchWalletPortfolio(a, []);
   });
   const cosmosRead = cosmos ?? (async a => (await import("./cosmos/portfolio.mjs")).fetchCosmosPortfolio(a));
-  const addressesOf = e => [e.address, e.cosmos_address].filter(Boolean);
+  const addressesOf = e => [...new Set([e.address, e.cosmos_address].filter(Boolean))];
   const all = [...new Set(entries.flatMap(addressesOf))];
   const got = await holdingsFor(all, { fetcher: a => (isCosmosAddress(a) ? cosmosRead(a) : evmRead(a)), ...(maxWaitMs ? { maxWaitMs } : {}) });
   const out = new Map();
   for (const e of entries) {
     const halves = addressesOf(e).map(a => ({ a, h: got.get(a) }));
     let h;
-    if (halves.length === 1) h = halves[0].h;
+    if (!halves.length) h = { data: { address: e.address, chains: [], totalUsd: 0 }, at: Date.now(), loading: false, error: null };
+    else if (halves.length === 1) h = halves[0].h;
     else {
       const read = halves.filter(x => x.h?.data);
       if (!read.length) h = halves.find(x => x.h?.error)?.h ?? halves[0].h;
@@ -369,7 +398,7 @@ export async function readEntries(entries, { env = process.env, evm = null, cosm
         };
       }
     }
-    if (e.source === "vault" && h?.data) h = { ...h, data: withExtraChains(h.data, vaultExtraChains(vaultBalances, { skip: e.cosmos_address ? ["cosmos", "akash"] : [] })) };
+    if ((e.source === "vault" || e.vault_extras) && h?.data) h = { ...h, data: withExtraChains(h.data, vaultExtraChains(vaultBalances, { skip: e.cosmos_address ? ["cosmos", "akash"] : [] })) };
     out.set(e.id, h);
   }
   return out;

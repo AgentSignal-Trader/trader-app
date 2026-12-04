@@ -118,12 +118,59 @@ export const COSMOS_ACTIONS_CSS = `
 .ca-note { color: #fbbf24; font-size: 0.78rem; line-height: 1.45; margin-bottom: 0.4rem; }
 .ca-err { color: #f87171; font-size: 0.8rem; line-height: 1.45; }
 .ca-ok { color: #4ade80; font-size: 0.82rem; line-height: 1.5; }
+.ca-stake { border: 1px solid rgba(168,241,247,0.4); color: #A8F1F7; background: transparent; border-radius: 7px; padding: 0.3rem 0.7rem; font-size: 0.76rem; cursor: pointer; white-space: nowrap; }
+.sk-box.modal-flow { width: min(720px, 94vw); max-width: 720px; }
+.sk-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0 0 0.7rem; }
+.sk-tabs button { background: transparent; border: 1px solid rgba(255,255,255,0.15); color: rgba(255,255,255,0.6); border-radius: 7px; padding: 0.3rem 0.7rem; font-size: 0.76rem; cursor: pointer; }
+.sk-tabs button.on { border-color: #A8F1F7; color: #A8F1F7; }
+.sk-sum { font-size: 0.76rem; color: rgba(255,255,255,0.55); margin: 0 0 0.7rem; }
+.sk-list { max-height: 15rem; overflow-y: auto; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; margin: 0 0 0.8rem; }
+.sk-row { display: grid; grid-template-columns: 1fr 4.5rem 3.5rem 7rem 6rem; gap: 0.5rem; width: 100%; text-align: right; background: transparent; border: 0; border-bottom: 1px solid rgba(255,255,255,0.06); color: #e4e4e7; font-size: 0.74rem; padding: 0.4rem 0.6rem; font-variant-numeric: tabular-nums; }
+button.sk-row { cursor: pointer; }
+button.sk-row.on { background: rgba(168,241,247,0.12); }
+.sk-row span:first-child { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-head { color: rgba(255,255,255,0.4); position: sticky; top: 0; background: #141414; }
+.sk-Active { color: #4ade80; } .sk-Jailed { color: #f87171; } .sk-Inactive { color: #fbbf24; }
+.sk-find { width: 100%; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.15); border-radius: 7px; color: #fff; font-size: 0.8rem; padding: 0.4rem 0.6rem; margin: 0 0 0.5rem; }
 `;
 
 export const cosmosActionsScript = () => `(${actionsScript.toString()})();`;
 
 function actionsScript() {
-  const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+  const send_ = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+  // A vault share's password, kept for this page only (gone when it is left or reloaded)
+  const passwords = {};
+  const askPassword = message => new Promise(done => {
+    const back = node("div", "modal-overlay open"), box = node("div", "modal");
+    back.appendChild(box);
+    box.appendChild(node("div", "modal-title", "Vault password"));
+    box.appendChild(node("div", "modal-body", message));
+    const input = node("input");
+    input.type = "password"; input.autocomplete = "off"; input.setAttribute("aria-label", "Vault password");
+    box.appendChild(input);
+    const acts = node("div", "modal-actions");
+    box.appendChild(acts);
+    const finish = value => { back.remove(); done(value); };
+    const cancel = node("button", "modal-cancel", "Cancel"), go = node("button", "modal-confirm-green", "Continue");
+    cancel.type = go.type = "button";
+    cancel.addEventListener("click", () => finish(null));
+    go.addEventListener("click", () => finish(input.value));
+    input.addEventListener("keydown", e => { if (e.key === "Enter") finish(input.value); });
+    acts.appendChild(cancel); acts.appendChild(go);
+    document.body.appendChild(back);
+    input.focus();
+  });
+  const post = async (path, body) => {
+    let r = await send_(path, { ...body, password: passwords[body.wallet] });
+    if (r.code === "password_required") {
+      const typed = await askPassword(r.error);
+      if (!typed) return { ok: false, error: "No password was given. Nothing was signed." };
+      passwords[body.wallet] = typed;
+      r = await send_(path, { ...body, password: typed });
+    }
+    if (!r.ok) delete passwords[body.wallet];
+    return r;
+  };
   const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const num = n => (n >= 100 ? n.toFixed(2) : n >= 1 ? n.toFixed(4) : String(+n.toPrecision(4)));
   const usd = v => (v == null ? "" : v < 0.01 ? " (under $0.01)" : " ($" + v.toFixed(2) + ")");
@@ -297,7 +344,138 @@ function actionsScript() {
     }
   }
 
+  // Stake, unstake, redelegate, claim and compound on one chain for one wallet
+  async function openStake(wallet, chain) {
+    const back = node("div", "modal-overlay open"), box = node("div", "modal modal-flow ca-box sk-box");
+    back.appendChild(box);
+    document.body.appendChild(back);
+    const close = () => back.remove();
+    const button = (parent, label, cls, fn) => { const b = node("button", cls, label); b.type = "button"; b.addEventListener("click", fn); parent.appendChild(b); return b; };
+    const title = node("h3", "", "Staking");
+    box.appendChild(title);
+    const body = node("div");
+    box.appendChild(body);
+    const acts = node("div", "modal-actions");
+    box.appendChild(acts);
+    const shut = button(acts, "Close", "modal-cancel", close);
+    body.appendChild(node("p", "", "Reading the validators…"));
+    const s = await post("/api/cosmos/staking-state", { wallet, chain });
+    body.textContent = "";
+    if (!s.ok) { body.appendChild(node("p", "ca-err", s.error || "Could not read the staking.")); return; }
+    title.textContent = "Staking on " + s.chain + " · " + s.wallet;
+    body.appendChild(node("p", "sk-sum", "Free " + num(s.available) + " · Staked " + num(s.staked) + " · Rewards " + num(s.rewards) + " · Unbonding " + num(s.unbonding) + " " + s.symbol + (s.unbonding_days ? " · " + s.unbonding_days + " days to unstake" : "")));
+
+    const labels = { stake: "Stake", unstake: "Unstake", redelegate: "Redelegate", claim: "Claim rewards", compound: "Compound" };
+    let action = "stake", from = null, to = null, find = "", ready = false;
+    const tabs = node("div", "sk-tabs"), area = node("div"), result = node("div");
+    body.appendChild(tabs); body.appendChild(area); body.appendChild(result);
+    const go = button(acts, "Check", "modal-confirm-green", step);
+    const unready = () => { ready = false; result.textContent = ""; go.textContent = "Check"; go.disabled = false; };
+    let input = null;
+
+    // One list of validators. `pick` null: shown only. The owner's own come first, as the server sorted them.
+    function list(rows, chosen, pick, searchable) {
+      if (searchable) {
+        const search = node("input", "sk-find");
+        search.placeholder = "Find a validator"; search.value = find; search.spellcheck = false;
+        search.addEventListener("input", () => { find = search.value; fill(); });
+        area.appendChild(search);
+      }
+      const holder = node("div", "sk-list");
+      area.appendChild(holder);
+      function fill() {
+        holder.textContent = "";
+        const head = node("div", "sk-row sk-head");
+        for (const t of ["Validator", "Status", "Fee", "Your stake", "Rewards"]) head.appendChild(node("span", "", t));
+        holder.appendChild(head);
+        const shown = rows.filter(v => !find || !searchable || v.name.toLowerCase().includes(find.toLowerCase()));
+        for (const v of shown) {
+          const row = node(pick ? "button" : "div", "sk-row" + (chosen() === v.address ? " on" : ""));
+          if (pick) { row.type = "button"; row.addEventListener("click", () => { pick(v.address); unready(); fill(); }); }
+          row.appendChild(node("span", "", v.name));
+          row.appendChild(node("span", "sk-" + v.status, v.status));
+          row.appendChild(node("span", "", (v.commission * 100).toFixed(0) + "%"));
+          row.appendChild(node("span", "", v.staked > 0 ? num(v.staked) : "—"));
+          row.appendChild(node("span", "", v.reward > 0 ? num(v.reward) : "—"));
+          holder.appendChild(row);
+        }
+        if (!shown.length) holder.appendChild(node("div", "sk-row", "None"));
+      }
+      fill();
+    }
+
+    function draw() {
+      unready();
+      area.textContent = "";
+      input = null;
+      for (const b of tabs.children) b.className = b.dataset.action === action ? "on" : "";
+      const mine = s.validators.filter(v => v.staked > 0 || v.reward > 0);
+      if (action === "stake") list(s.validators, () => from, a => { from = a; }, true);
+      else if (action === "unstake") list(mine, () => from, a => { from = a; }, false);
+      else if (action === "redelegate") {
+        area.appendChild(node("p", "sk-sum", "Move from"));
+        list(mine, () => from, a => { from = a; }, false);
+        area.appendChild(node("p", "sk-sum", "To"));
+        list(s.validators, () => to, a => { to = a; }, true);
+      } else list(mine, () => null, null, false);
+      if (action === "stake" || action === "unstake" || action === "redelegate") {
+        const line = node("div", "ca-amount");
+        input = node("input");
+        input.placeholder = "Amount"; input.setAttribute("aria-label", "Amount of " + s.symbol); input.spellcheck = false;
+        input.addEventListener("input", unready);
+        line.appendChild(input);
+        line.appendChild(node("span", "", s.symbol));
+        // "max" is worked out by the app at signing, from what the chain says then
+        button(line, "Max", "", () => { input.value = "max"; unready(); });
+        area.appendChild(line);
+        if (action === "stake") area.appendChild(node("p", "sk-sum", "Max keeps " + s.reserve + " " + s.symbol + " back for fees."));
+      }
+    }
+    for (const key of Object.keys(labels)) button(tabs, labels[key], "", () => { action = key; draw(); }).dataset.action = key;
+    draw();
+
+    const ask = () => ({ wallet, chain, action, validator: from, to, amount: input ? input.value : "" });
+    async function step() {
+      const request = ask();
+      go.disabled = true;
+      if (!ready) {
+        go.textContent = "Checking…";
+        const p = await post("/api/cosmos/stake-preview", request);
+        go.disabled = false;
+        result.textContent = "";
+        if (!p.ok) { go.textContent = "Check"; result.appendChild(node("p", "ca-err", p.error || "Could not prepare it.")); return; }
+        const dl = node("dl");
+        const row = (k, v) => { dl.appendChild(node("dt", "", k)); dl.appendChild(node("dd", "", v)); };
+        row(labels[p.action], num(p.amount) + " " + p.symbol + usd(p.value_usd));
+        if (p.from) row(p.to ? "From" : "Validator", p.from);
+        else row("Validators", String(p.validators));
+        if (p.to) row("To", p.to);
+        row("Fee", num(p.fee) + " " + p.symbol + usd(p.fee_usd));
+        result.appendChild(dl);
+        for (const n of p.notes || []) result.appendChild(node("p", "ca-note", n));
+        if (p.signs_with === "vault") result.appendChild(node("p", "ca-note", "Signed by the vault with its server. This can take up to a minute."));
+        ready = true;
+        go.textContent = "Sign and send";
+        result.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      go.textContent = "Signing and sending…";
+      shut.disabled = true;
+      const r = await post("/api/cosmos/stake", { ...request, confirm: "STAKE" });
+      shut.disabled = false;
+      go.remove(); tabs.remove(); area.remove();
+      result.textContent = "";
+      if (!r.ok) result.appendChild(node("p", "ca-err", r.error || "It failed."));
+      else if (r.confirmed && r.done) result.appendChild(node("p", "ca-ok", "Done. Transaction " + r.hash));
+      else if (r.confirmed) result.appendChild(node("p", "ca-err", "The chain rejected the transaction: " + (r.error || "no reason given") + ". Transaction " + r.hash));
+      else result.appendChild(node("p", "ca-note", "Sent, but not confirmed within a minute. Do not send it again yet: look up transaction " + r.hash + " first."));
+      if (r.ok && window.loadStaking) window.loadStaking(true);
+    }
+  }
+
   document.addEventListener("click", e => {
+    const sk = e.target.closest(".ca-stake");
+    if (sk) return openStake(sk.dataset.wallet, sk.dataset.chain);
     const sw = e.target.closest(".ca-swap");
     if (sw) return openSwap({ wallet: sw.dataset.wallet, denom: sw.dataset.denom, symbol: sw.dataset.symbol });
     const btn = e.target.closest(".ca-btn");

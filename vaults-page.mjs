@@ -54,6 +54,7 @@ export function renderVaultsSection(shares) {
         ${s.kind === "fast_vault" ? (s.unattended
           ? `<button type="button" class="vs-btn" data-vs-stop="${esc(s.id)}" data-name="${esc(s.name)}">Stop unattended signing</button>`
           : `<button type="button" class="vs-btn" data-vs-allow="${esc(s.id)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Allow unattended signing…</button>`) : ""}
+        ${s.cosmos_address ? "" : `<button type="button" class="vs-btn" data-vs-cosmos="${esc(s.id)}" data-name="${esc(s.name)}">Read Cosmos account…</button>`}
         <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" data-other="${esc(others.join(", "))}" data-mine="${esc(s.localPartyId ?? "")}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
         <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
       </div>`;
@@ -141,6 +142,23 @@ function vaultsClient(root) {
       setTimeout(() => location.reload(), 700);
     });
   }
+
+  // ── The share's Cosmos account (an encrypted share needs its password once) ──
+  root.querySelectorAll("[data-vs-cosmos]").forEach(btn => btn.addEventListener("click", () => {
+    const box = dialog("<h3>Read the Cosmos account of " + esc(btn.dataset.name) + "</h3>"
+      + "<p>The app works out this vault's address on Cosmos Hub, Osmosis and Akash and keeps the address, so the Portfolio can read it. Nothing is signed and the password is not stored.</p>"
+      + '<label>Vault password<input type="password" id="vsCosPw" autocomplete="off"></label>'
+      + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsCosGo">Read</button></div>');
+    const go = async () => {
+      const r = await post("/api/vaults/read-cosmos", { id: btn.dataset.vsCosmos, password: box.querySelector("#vsCosPw").value });
+      if (!r.ok) return say(r.error || "Could not read it", "err");
+      say("Cosmos account added", "ok");
+      setTimeout(() => location.reload(), 700);
+    };
+    box.querySelector("#vsCosGo").addEventListener("click", go);
+    const pw = box.querySelector("#vsCosPw");
+    pw.focus(); pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  }));
 
   // ── Remove ──
   root.querySelectorAll("[data-vs-remove]").forEach(btn => btn.addEventListener("click", () => {

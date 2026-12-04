@@ -1,6 +1,6 @@
 /**
- * The Portfolio's "All" tab: where the money is (one ring, a part per venue)
- * and what the whole was worth over time.
+ * The Portfolio's "All" tab: where the money is (one ring, split by venue or by
+ * asset) and what the whole was worth over time.
  *
  * The ring is drawn here, on the server. The value chart is drawn in the page
  * so the period can be changed and a point read off under the pointer; its
@@ -42,6 +42,56 @@ export function venueParts(venues) {
   return { parts, total };
 }
 
+// One asset however it is held: wrapped ether is ether, wrapped bitcoin is bitcoin, and
+// "staked", "rewards" and exchange suffixes (ETH.B, ETH2) do not make another asset.
+const SAME_ASSET = { WETH: "ETH", ETH2: "ETH", XETH: "ETH", WBTC: "BTC", CBBTC: "BTC", XBT: "BTC", XXBT: "BTC", ZUSD: "USD" };
+
+export function assetName(symbol) {
+  const plain = String(symbol ?? "").trim().replace(/ (rewards|unbonding)$/i, "").replace(/\.[BSMFP]$/i, "");
+  const upper = plain.toUpperCase();
+  return SAME_ASSET[upper] ?? (upper || "?");
+}
+
+/**
+ * `rows`: [{ symbol, usd, venue }] → [{ name, usd, holds }] largest first, one per asset.
+ * `holds` names the venues it sits at.
+ */
+export function assetTotals(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    const usdValue = Number(r.usd);
+    if (!Number.isFinite(usdValue) || usdValue <= 0) continue;
+    const name = assetName(r.symbol);
+    const a = by.get(name) ?? { name, usd: 0, holds: new Set() };
+    a.usd += usdValue;
+    if (r.venue) a.holds.add(r.venue);
+    by.set(name, a);
+  }
+  return [...by.values()].map(a => ({ ...a, holds: [...a.holds] })).sort((a, b) => b.usd - a.usd);
+}
+
+/**
+ * What a wallet's portfolio holds, asset by asset, adding up to what its venue counts. A pool
+ * position or a staked balance is split into its parts; anything the parts do not cover stays
+ * under the holding's own name.
+ */
+export function walletAssetRows(portfolio, venue) {
+  const rows = [];
+  for (const chain of portfolio?.chains ?? []) {
+    for (const h of chain.holdings ?? []) {
+      if (!(h.usdValue > 0)) continue;
+      let rest = h.usdValue;
+      for (const p of h.parts ?? []) {
+        if (!(p.usdValue > 0)) continue;
+        rows.push({ symbol: p.symbol, usd: p.usdValue, venue });
+        rest -= p.usdValue;
+      }
+      if (rest >= 0.01) rows.push({ symbol: h.symbol, usd: rest, venue });
+    }
+  }
+  return rows;
+}
+
 // One part of the ring, from angle a0 to a1 (radians, 0 = twelve o'clock, clockwise)
 function arc(cx, cy, rOut, rIn, a0, a1) {
   const pt = (r, a) => `${(cx + r * Math.sin(a)).toFixed(2)} ${(cy - r * Math.cos(a)).toFixed(2)}`;
@@ -49,12 +99,12 @@ function arc(cx, cy, rOut, rIn, a0, a1) {
   return `M${pt(rOut, a0)} A${rOut} ${rOut} 0 ${big} 1 ${pt(rOut, a1)} L${pt(rIn, a1)} A${rIn} ${rIn} 0 ${big} 0 ${pt(rIn, a0)} Z`;
 }
 
-export function renderVenueRing(venues, { failed = [] } = {}) {
-  const { parts, total } = venueParts(venues);
-  const head = `<h2>By venue</h2>`;
-  const warn = failed.length
-    ? `<p class="po-warn">Could not be read just now, so missing here: ${esc(failed.join(", "))}.</p>` : "";
-  if (!parts.length) return `<div class="card po-card">${head}<p class="po-empty">Nothing to show yet. Balances appear here once an exchange or a wallet has been read.</p>${warn}</div>`;
+/** One ring and its list. `list`: [{ name, usd, holds? }]. → HTML, or "" with nothing to show. */
+function ring(list, label) {
+  const { parts, total } = venueParts(list);
+  if (!parts.length) return "";
+  // venueParts keeps only names and values; what a part is made of is looked up again for its row.
+  const holds = new Map(list.map(v => [String(v.name), v.holds]));
 
   const cx = 100, cy = 100, rOut = 92, rIn = 64;
   const gap = parts.length > 1 ? 2 / ((rOut + rIn) / 2) : 0;       // 2px of card between parts
@@ -69,37 +119,67 @@ export function renderVenueRing(venues, { failed = [] } = {}) {
     return `<path class="po-part" data-i="${i}" d="${d}" fill="${p.colour}"><title>${esc(p.name)}: ${usd(p.usd)} (${share(p.share)})</title></path>`;
   }).join("");
 
-  const rows = parts.map((p, i) => `<tr class="po-leg" data-i="${i}"${p.holds ? ` title="${esc(p.holds.join(", "))}"` : ""}>
+  const rows = parts.map((p, i) => {
+    const tip = p.holds ?? holds.get(p.name);
+    return `<tr class="po-leg" data-i="${i}"${tip?.length ? ` title="${esc(tip.join(", "))}"` : ""}>
       <td><span class="po-sw" style="background:${p.colour}"></span>${esc(p.name)}</td>
       <td class="r">${usd(p.usd)}</td>
       <td class="r po-dim">${share(p.share)}</td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
 
-  return `<div class="card po-card" id="poRing">
-    ${head}
-    <div class="po-ring">
-      <svg viewBox="0 0 200 200" role="img" aria-label="Share of the total held at each venue">
+  return `<div class="po-ring">
+      <svg viewBox="0 0 200 200" role="img" aria-label="${esc(label)}">
         ${paths}
         <text x="100" y="94" text-anchor="middle" class="po-mid-l">Total</text>
         <text x="100" y="114" text-anchor="middle" class="po-mid-v">${esc("$" + Math.round(total).toLocaleString("en-US"))}</text>
       </svg>
       <table class="po-legend"><tbody>${rows}</tbody></table>
-    </div>
+    </div>`;
+}
+
+/** The ring card. With `assets` it has two tabs, By venue and By asset. */
+export function renderVenueRing(venues, { failed = [], assets = null } = {}) {
+  const warn = failed.length
+    ? `<p class="po-warn">Could not be read just now, so missing here: ${esc(failed.join(", "))}.</p>` : "";
+  const byVenue = ring(venues, "Share of the total held at each venue");
+  if (!byVenue) return `<div class="card po-card"><h2>By venue</h2><p class="po-empty">Nothing to show yet. Balances appear here once an exchange or a wallet has been read.</p>${warn}</div>`;
+  const byAsset = assets ? ring(assets, "Share of the total held in each asset") : "";
+  const head = byAsset
+    ? `<div class="po-tabs" role="tablist">
+      <button type="button" role="tab" class="on" aria-selected="true" data-tab="venue">By venue</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="asset">By asset</button>
+    </div>` : `<h2>By venue</h2>`;
+
+  return `<div class="card po-card" id="poRing">
+    ${head}
+    <div data-pane="venue">${byVenue}</div>
+    ${byAsset ? `<div data-pane="asset" hidden>${byAsset}</div>` : ""}
     ${warn}
   </div>
   <script>(${ringScript.toString()})();</script>`;
 }
 
-// Pointing at a part of the ring or a row of the list picks out the other.
+// The tabs, and pointing at a part of a ring or a row of its list picks out the other.
 function ringScript() {
   const box = document.getElementById("poRing");
   if (!box) return;
-  const all = box.querySelectorAll("[data-i]");
-  const pick = i => all.forEach(el => el.classList.toggle("po-off", i !== null && el.dataset.i !== i));
-  all.forEach(el => {
-    el.addEventListener("mouseenter", () => pick(el.dataset.i));
-    el.addEventListener("mouseleave", () => pick(null));
+  const panes = box.querySelectorAll("[data-pane]");
+  panes.forEach(pane => {
+    const all = pane.querySelectorAll("[data-i]");
+    const pick = i => all.forEach(el => el.classList.toggle("po-off", i !== null && el.dataset.i !== i));
+    all.forEach(el => {
+      el.addEventListener("mouseenter", () => pick(el.dataset.i));
+      el.addEventListener("mouseleave", () => pick(null));
+    });
   });
+  const tabs = box.querySelectorAll("[data-tab]");
+  const show = name => {
+    tabs.forEach(t => { const on = t.dataset.tab === name; t.classList.toggle("on", on); t.setAttribute("aria-selected", String(on)); });
+    panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
+  };
+  tabs.forEach(t => t.addEventListener("click", () => { show(t.dataset.tab); try { localStorage.setItem("poRingTab", t.dataset.tab); } catch (e) {} }));
+  try { if (tabs.length && localStorage.getItem("poRingTab") === "asset") show("asset"); } catch (e) {}
 }
 
 /**
@@ -255,11 +335,11 @@ function historyScript(raw, cardId, label) {
   draw();
 }
 
-export function renderOverview({ venues, failed = [], points }) {
+export function renderOverview({ venues, assets = null, failed = [], points }) {
   const skipped = failed.length ? `Not saved this time: ${failed.join(", ")} could not be read.` : "";
   return `<style>${OVERVIEW_CSS}</style>
   <div class="po-grid2">
-    ${renderVenueRing(venues, { failed })}
+    ${renderVenueRing(venues, { failed, assets })}
     ${renderValueHistory(points, { skipped })}
   </div>`;
 }
@@ -269,6 +349,10 @@ export const OVERVIEW_CSS = `
 @media (max-width: 980px) { .po-grid2 { grid-template-columns: minmax(0, 1fr); } }
 .po-card { margin-bottom: 0; display: flex; flex-direction: column; }
 .po-card h2 { margin-bottom: 1rem; }
+.po-tabs { display: flex; gap: 0.25rem; margin-bottom: 1rem; }
+.po-tabs button { font-size: 0.75rem; font-weight: 600; padding: 0.3rem 0.75rem; border-radius: 7px; border: none; cursor: pointer; background: transparent; color: rgba(255,255,255,0.5); }
+.po-tabs button:hover { color: #fff; }
+.po-tabs button.on { background: rgba(255,255,255,0.1); color: #fff; }
 .po-ring { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
 .po-ring svg { width: 170px; height: 170px; flex: 0 0 auto; }
 .po-part { transition: opacity 0.12s; cursor: default; }

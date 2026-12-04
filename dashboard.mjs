@@ -5217,8 +5217,7 @@ async function loadPositions() {
     // Hide empty positions: no liquidity left and no fees to collect
     const allPositions = [...v3Positions, ...v4Positions].filter(uniHasValue);
 
-    _uniPositions.length = 0;
-    allPositions.forEach(p => _uniPositions.push(p));
+    yKeep('base', allPositions);
 
     // Get wallet addresses for display
     try {
@@ -5255,8 +5254,21 @@ async function loadPositions() {
   }
 }
 
-function renderUniTable(positions) {
-  const tbody = document.getElementById('uniTableBody');
+// Every position drawn, on any chain. A position number repeats across chains and versions, so rows are
+// named by all three.
+function yKeep(chain, positions) {
+  for (let i = _uniPositions.length - 1; i >= 0; i--) if (_uniPositions[i].chain === chain) _uniPositions.splice(i, 1);
+  positions.forEach(p => {
+    p.chain = chain;
+    p.version = p.version || 'v3';
+    p.uid = chain + '-' + p.version + '-' + p.tokenId;
+    delete _pnlCache[p.uid];
+    _uniPositions.push(p);
+  });
+}
+
+function renderUniTable(positions, tbodyId) {
+  const tbody = document.getElementById(tbodyId || 'uniTableBody');
   if (!positions.length) {
     tbody.innerHTML = '<tr class="uni-loading-row"><td colspan="6">No positions found</td></tr>';
     return;
@@ -5275,7 +5287,7 @@ function renderUniTable(positions) {
         parseFloat(p.fees0).toFixed(3) + ' ' + p.token0.symbol + ' + ' + parseFloat(p.fees1).toFixed(3) + ' ' + p.token1.symbol + '</div>'
       : '';
 
-    return '<tr id="urow-' + p.tokenId + '" data-id="' + p.tokenId + '" onclick="toggleUniRow(this.dataset.id)">' +
+    return '<tr id="urow-' + p.uid + '" data-id="' + p.uid + '" onclick="toggleUniRow(this.dataset.id)">' +
       '<td><div style="display:flex;align-items:center;gap:0.6rem">' +
       '<div style="display:flex;margin-right:2px">' +
       '<div class="pos-avatar" style="background:' + avatarBg0 + ';margin-right:-4px;z-index:1">' + p.token0.symbol.slice(0,2).toUpperCase() + '</div>' +
@@ -5287,30 +5299,28 @@ function renderUniTable(positions) {
       '<td>' + uStatusBadge(p) + '</td>' +
       '<td style="text-align:right"><div style="color:#fafafa;font-weight:500">' + liqVal + '</div>' + liqSub + '</td>' +
       '<td style="text-align:right"><div style="color:' + feesColor + ';font-weight:500">' + uFmt(p.totalFeesUsd) + '</div>' + feesSub + '</td>' +
-      '<td style="text-align:right"><span id="upct-' + p.tokenId + '" style="color:rgba(255,255,255,0.3);font-size:0.8rem">—</span></td>' +
-      '<td style="text-align:center"><span class="uni-chevron" id="uchev-' + p.tokenId + '">▾</span></td>' +
+      '<td style="text-align:right"><span id="upct-' + p.uid + '" style="color:rgba(255,255,255,0.3);font-size:0.8rem">—</span></td>' +
+      '<td style="text-align:center"><span class="uni-chevron" id="uchev-' + p.uid + '">▾</span></td>' +
       '</tr>' +
-      '<tr id="uexp-' + p.tokenId + '" style="display:none"><td colspan="6" style="padding:0">' +
-      '<div style="padding:1.25rem 1.25rem 1.5rem" id="uexpbody-' + p.tokenId + '">Loading…</div>' +
+      '<tr id="uexp-' + p.uid + '" style="display:none"><td colspan="6" style="padding:0">' +
+      '<div style="padding:1.25rem 1.25rem 1.5rem" id="uexpbody-' + p.uid + '">Loading…</div>' +
       '</td></tr>';
   }).join('');
 }
 
-const _expandedRows = new Set();
 const _pnlCache = {};
 
-function toggleUniRow(tokenId) {
-  const row = document.getElementById('uexp-' + tokenId);
-  const chev = document.getElementById('uchev-' + tokenId);
-  if (_expandedRows.has(tokenId)) {
+function toggleUniRow(uid) {
+  const row = document.getElementById('uexp-' + uid);
+  const chev = document.getElementById('uchev-' + uid);
+  // The row itself says whether it is open: a refresh redraws every row closed.
+  if (row.style.display !== 'none') {
     row.style.display = 'none';
     chev.classList.remove('open');
-    _expandedRows.delete(tokenId);
   } else {
     row.style.display = '';
     chev.classList.add('open');
-    _expandedRows.add(tokenId);
-    const pos = _uniPositions.find(p => p.tokenId === tokenId);
+    const pos = _uniPositions.find(p => p.uid === uid);
     if (pos) renderExpandedRow(pos);
   }
 }
@@ -5334,7 +5344,7 @@ function yWhyNoCollect(pos) {
   if (!w || w.canKey || !pos.hasFees) return '';
   // A vault share added in Settings (it has an id of its own) can collect a V3 position with its other device
   if (w.isShare && pos.version === 'v3') {
-    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)">Collect fees</button></div>';
+    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)">Collect fees</button></div>';
   }
   const why = w.isShare ? 'Collecting a V4 position with a vault is not built yet.' : w.signsWith === 'password' ? 'This is the older vault from Settings; collecting with it is not built.' : 'This wallet is watched: the app holds no key for it.';
   return '<div style="font-size:0.7rem;color:rgba(255,255,255,0.4);margin:0.2rem 0 0.4rem">' + why + '</div>';
@@ -5373,8 +5383,14 @@ async function yVaultCollect(e, tokenId) {
   });
 }
 
+// The position's page on Uniswap's own site, where it has one.
+function yUniswapLink(pos) {
+  if (pos.chain !== 'arbitrum' && pos.chain !== 'ethereum') return '';
+  return ' <a href="https://app.uniswap.org/positions/' + pos.version + '/' + pos.chain + '/' + pos.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none;margin-left:0.6rem">Uniswap ↗</a>';
+}
+
 function renderExpandedRow(pos) {
-  const container = document.getElementById('uexpbody-' + pos.tokenId);
+  const container = document.getElementById('uexpbody-' + pos.uid);
   container.innerHTML =
     '<div class="uni-detail-grid">' +
     // Price Range
@@ -5393,28 +5409,28 @@ function renderExpandedRow(pos) {
     '<div class="uni-detail-section">' +
     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.5rem">' +
     '<div class="dlabel">Uncollected Fees</div>' +
-    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
-    (pos.hasFees && pos.version === 'v4' ? '<button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v4&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.uid + '" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v4' ? '<button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: &quot;v4&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
     '</div>' + yWhyNoCollect(pos) +
     '<div class="uni-detail-row"><span>' + pos.token0.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees0).toFixed(4) + (pos.fees0Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees0Usd) + ')</span>' : '') + '</span></div>' +
     '<div class="uni-detail-row"><span>' + pos.token1.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees1).toFixed(4) + (pos.fees1Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees1Usd) + ')</span>' : '') + '</span></div>' +
     '</div>' +
     '</div>' +
-    '<div style="margin-top:0.9rem"><button class="lp-manage-btn" data-tid="' + pos.tokenId + '" data-ver="' + (pos.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: this.dataset.ver, tokenId: this.dataset.tid })" title="Remove, add, put fees back in or move the range. Each shows a preview first">Manage position</button></div>' +
-    '<div class="uni-pnl-section"><div id="upnl-' + pos.tokenId + '" style="color:rgba(255,255,255,0.35);font-size:0.8rem">Loading P&L…</div></div>';
+    '<div style="margin-top:0.9rem"><button class="lp-manage-btn" data-tid="' + pos.tokenId + '" data-ver="' + (pos.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: this.dataset.ver, tokenId: this.dataset.tid })" title="Remove, add, put fees back in or move the range. Each shows a preview first">Manage position</button>' + yUniswapLink(pos) + '</div>' +
+    '<div class="uni-pnl-section"><div id="upnl-' + pos.uid + '" style="color:rgba(255,255,255,0.35);font-size:0.8rem">Loading P&L…</div></div>';
 
   loadPnl(pos);
 }
 
 async function loadPnl(pos) {
-  const container = document.getElementById('upnl-' + pos.tokenId);
-  if (_pnlCache[pos.tokenId]) {
-    renderPnl(pos, _pnlCache[pos.tokenId]);
+  const container = document.getElementById('upnl-' + pos.uid);
+  if (_pnlCache[pos.uid]) {
+    renderPnl(pos, _pnlCache[pos.uid]);
     return;
   }
   try {
     const params = new URLSearchParams({
-      version: pos.version, tokenId: pos.tokenId,
+      chain: pos.chain, version: pos.version, tokenId: pos.tokenId,
       token0: pos.token0.address, token1: pos.token1.address,
       decimals0: pos.token0.decimals, decimals1: pos.token1.decimals,
       walletAddress: pos.walletAddress || _uniAddress, fee: pos.fee,
@@ -5427,31 +5443,34 @@ async function loadPnl(pos) {
     const res = await fetch('/uniswap/pnl?' + params.toString());
     const data = await res.json();
     if (data.error) { container.textContent = 'P&L: ' + data.error; return; }
-    _pnlCache[pos.tokenId] = data;
+    _pnlCache[pos.uid] = data;
     renderPnl(pos, data);
   } catch (e) { container.textContent = 'P&L error: ' + e.message; }
 }
 
 function renderPnl(pos, pnl) {
-  const container = document.getElementById('upnl-' + pos.tokenId);
+  const container = document.getElementById('upnl-' + pos.uid);
   if (!container) return;
 
   const current = pos.totalLiquidityUsd;
   const uncollected = pos.totalFeesUsd ?? 0;
-  const unrealized = current !== null && pnl.entryTotalUsd != null ? current - pnl.entryTotalUsd : null;
-  const collected = pnl.totalCollectedUsd ?? 0;
+  // What the position is worth now, plus what was taken out, less what was put in.
+  const unrealized = current !== null && pnl.entryTotalUsd != null && pnl.withdrawnUsd != null ? current + pnl.withdrawnUsd - pnl.entryTotalUsd : null;
+  const collected = pnl.feesCollectedUsd ?? 0;
   const totalReturn = unrealized !== null ? unrealized + collected + uncollected : null;
   const pctReturn = totalReturn !== null && pnl.entryTotalUsd ? (totalReturn / pnl.entryTotalUsd) * 100 : null;
   const daysIn = pnl.mintTimestamp ? (Date.now() / 1000 - pnl.mintTimestamp) / 86400 : null;
-  const annualized = pctReturn !== null && daysIn ? (pctReturn / daysIn) * 365 : null;
-  const feeApr = pnl.entryTotalUsd && daysIn
-    ? (((pnl.totalCollectedUsd ?? 0) + uncollected) / pnl.entryTotalUsd) * (365 / daysIn) * 100 : null;
+  // Yearly rates are on the money that was in it over that time, not on everything ever put in.
+  const base = pnl.averageInvestedUsd;
+  const annualized = totalReturn !== null && base && daysIn ? (totalReturn / base) * (365 / daysIn) * 100 : null;
+  const feeApr = base && daysIn ? ((collected + uncollected) / base) * (365 / daysIn) * 100 : null;
+  const deposited = pnl.deposits > 1 ? pnl.deposits + ' deposits since ' : '';
 
   const entryDate = pnl.mintTimestamp ? new Date(pnl.mintTimestamp * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
 
   // Update return column in table
   if (pctReturn !== null) {
-    const pctEl = document.getElementById('upct-' + pos.tokenId);
+    const pctEl = document.getElementById('upct-' + pos.uid);
     if (pctEl) {
       pctEl.textContent = (pctReturn >= 0 ? '+' : '') + pctReturn.toFixed(2) + '%';
       pctEl.style.color = pctReturn >= 0 ? '#4ade80' : '#f87171';
@@ -5461,42 +5480,40 @@ function renderPnl(pos, pnl) {
 
   const openCols = pos.hasLiquidity
     ? '<div class="uni-pnl-grid">' +
-      '<div class="uni-pnl-item"><div class="plabel">Entry Value</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + entryDate + '</div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Deposited</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + deposited + entryDate + '</div>' +
       (pnl.entryAmount0 > 0 ? '<div class="psub">' + pnl.entryAmount0.toFixed(3) + ' ' + pos.token0.symbol + (pnl.entryPrice0 ? ' @$' + pnl.entryPrice0.toFixed(3) : '') + '</div>' : '') +
       (pnl.entryAmount1 > 0 ? '<div class="psub">' + pnl.entryAmount1.toFixed(3) + ' ' + pos.token1.symbol + (pnl.entryPrice1 ? ' @$' + pnl.entryPrice1.toFixed(3) : '') + '</div>' : '') +
       '</div>' +
       '<div class="uni-pnl-item"><div class="plabel">Current Value</div><div class="pval">' + uFmt(current) + '</div></div>' +
-      '<div class="uni-pnl-item"><div class="plabel">Unrealized P&L</div><div class="pval" style="' + uColorClass(unrealized) + '">' + uFmtPnl(unrealized) + '</div><div class="psub">(incl. IL)</div></div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Value Change</div><div class="pval" style="' + uColorClass(unrealized) + '">' + uFmtPnl(unrealized) + '</div><div class="psub">(incl. IL)</div></div>' +
       '<div class="uni-pnl-item"><div class="plabel">Total Return</div><div class="pval" style="' + uColorClass(totalReturn) + '">' + uFmtPnl(totalReturn) + '</div>' +
       (pctReturn !== null ? '<div class="psub" style="' + uColorClass(pctReturn) + '">' + (pctReturn >= 0 ? '+' : '') + pctReturn.toFixed(2) + '%</div>' : '') +
       (annualized !== null && daysIn ? '<div class="psub">' + (annualized >= 0 ? '+' : '') + annualized.toFixed(1) + '% APR (total)</div>' : '') +
       (feeApr !== null && daysIn ? '<div class="psub" style="color:#A8F1F7">' + (feeApr >= 0 ? '+' : '') + feeApr.toFixed(1) + '% APR (fees · ' + Math.round(daysIn) + 'd)</div>' : '') +
       '</div></div>'
     : '<div class="uni-pnl-grid" style="grid-template-columns:repeat(3,1fr)">' +
-      '<div class="uni-pnl-item"><div class="plabel">Entry Value</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + entryDate + '</div></div>' +
-      '<div class="uni-pnl-item"><div class="plabel">Total Collected</div><div class="pval">' + uFmt(collected > 0 ? collected : null) + '</div></div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Deposited</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + deposited + entryDate + '</div></div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Taken Out + Fees</div><div class="pval">' + uFmt((pnl.withdrawnUsd ?? 0) + collected) + '</div></div>' +
       '<div class="uni-pnl-item"><div class="plabel">Net P&L</div><div class="pval" style="' + uColorClass(totalReturn) + '">' + uFmtPnl(totalReturn) + '</div>' +
       (pctReturn !== null ? '<div class="psub" style="' + uColorClass(totalReturn) + '">' + (pctReturn >= 0 ? '+' : '') + pctReturn.toFixed(2) + '%</div>' : '') +
       (annualized !== null && daysIn ? '<div class="psub">' + (annualized >= 0 ? '+' : '') + annualized.toFixed(1) + '% APR · ' + Math.round(daysIn) + 'd</div>' : '') +
       '</div></div>';
 
   let feesHtml = '';
-  if (!pnl.v4CollectedUnavailable && (pnl.fees0 > 0 || pnl.fees1 > 0 || pnl.collectionsCount > 0)) {
+  if (pnl.collectionsCount > 0 || pnl.principal0 > 0 || pnl.principal1 > 0) {
     feesHtml = '<div class="uni-fees-box">' +
       '<div class="flabel">Fees earned (taxable income)</div>' +
       '<div class="uni-fees-row">' +
       '<span>' + pos.token0.symbol + ': <span style="color:#A8F1F7">' + pnl.fees0.toFixed(4) + (pnl.fees0Usd ? ' (' + uFmt(pnl.fees0Usd) + ')' : '') + '</span></span>' +
       '<span>' + pos.token1.symbol + ': <span style="color:#A8F1F7">' + pnl.fees1.toFixed(4) + (pnl.fees1Usd ? ' (' + uFmt(pnl.fees1Usd) + ')' : '') + '</span></span>' +
       '</div>' +
-      '<div class="flabel">Principal returned</div>' +
+      '<div class="flabel">Liquidity taken out</div>' +
       '<div class="uni-fees-row">' +
       '<span>' + pos.token0.symbol + ': <span style="color:rgba(255,255,255,0.75)">' + (pnl.principal0 ?? 0).toFixed(4) + (pnl.principal0Usd ? ' (' + uFmt(pnl.principal0Usd) + ')' : '') + '</span></span>' +
       '<span>' + pos.token1.symbol + ': <span style="color:rgba(255,255,255,0.75)">' + (pnl.principal1 ?? 0).toFixed(4) + (pnl.principal1Usd ? ' (' + uFmt(pnl.principal1Usd) + ')' : '') + '</span></span>' +
       '</div>' +
       (pos.hasLiquidity ? '<div class="uni-fees-row" style="margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid rgba(255,255,255,0.06)"><span>Uncollected: <span style="color:#A8F1F7">' + uFmt(uncollected > 0 ? uncollected : null) + '</span></span></div>' : '') +
       '</div>';
-  } else if (pnl.v4CollectedUnavailable) {
-    feesHtml = '<div style="font-size:0.72rem;color:rgba(255,255,255,0.3);margin-top:0.5rem">Collected fees not tracked (V4)</div>';
   }
 
   container.innerHTML =
@@ -5593,39 +5610,28 @@ loadPositions();
 <script>
 // ── Arbitrum, Ethereum and Robinhood Chain: the same accordion as Base ───────
 const Y_OTHER = [
-  { key: 'arbitrum', name: 'Arbitrum', note: 'V3', app: 'arbitrum' },
-  { key: 'ethereum', name: 'Ethereum', note: 'V3 + V4', app: 'ethereum' },
-  { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4', app: null },
+  { key: 'arbitrum', name: 'Arbitrum', note: 'V3' },
+  { key: 'ethereum', name: 'Ethereum', note: 'V3 + V4' },
+  { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4' },
 ];
 document.getElementById('yOtherChains').innerHTML = Y_OTHER.map(c =>
   '<details class="yl-chain" id="ychain-' + c.key + '">' +
   '<summary><span class="yl-chev">▶</span><span class="yl-name">' + c.name + '</span><span class="yl-meta" id="ymeta-' + c.key + '">' + c.note + ' · loading…</span><span class="yl-fees" id="yfees-' + c.key + '"></span><span class="yl-total zero" id="ytotal-' + c.key + '">…</span></summary>' +
-  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th style="width:9rem"></th></tr></thead>' +
-  '<tbody id="' + c.key + '-tbody"><tr class="uni-loading-row"><td colspan="5">Loading…</td></tr></tbody></table></div></details>').join('');
+  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th>Return</th><th style="width:2rem"></th></tr></thead>' +
+  '<tbody id="' + c.key + '-tbody"><tr class="uni-loading-row"><td colspan="6">Loading…</td></tr></tbody></table></div></details>').join('');
 
 async function loadChainPositions(c) {
   const tbody = document.getElementById(c.key + '-tbody');
-  const cell = (html, style) => '<tr class="uni-loading-row"><td colspan="5"' + (style ? ' style="' + style + '"' : '') + '>' + html + '</td></tr>';
+  const cell = (html, style) => '<tr class="uni-loading-row"><td colspan="6"' + (style ? ' style="' + style + '"' : '') + '>' + html + '</td></tr>';
   try {
     await yLoadWalletNames();
     const data = await fetch('/uniswap/' + c.key + '/positions').then(r => r.json());
     if (data.error) { tbody.innerHTML = cell(data.error, 'color:#f87171'); ySetChain(c.key, [], 'Could not be read'); return; }
     const positions = (data.positions ?? []).filter(uniHasValue).sort((a, b) => (b.totalLiquidityUsd ?? 0) - (a.totalLiquidityUsd ?? 0));
+    yKeep(c.key, positions);
     ySetChain(c.key, positions);
     if (!positions.length) { tbody.innerHTML = cell('No positions on ' + c.name + '.'); return; }
-    tbody.innerHTML = positions.map(p => {
-      const liq = p.totalLiquidityUsd !== null ? uFmt(p.totalLiquidityUsd) : '—';
-      const liqSub = p.totalLiquidityUsd !== null && (p.amount0 > 0 || p.amount1 > 0)
-        ? '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.1rem">' + p.amount0.toFixed(3) + ' ' + p.token0.symbol + ' + ' + p.amount1.toFixed(3) + ' ' + p.token1.symbol + '</div>' : '';
-      const fees = p.totalFeesUsd !== null && p.totalFeesUsd !== undefined ? uFmt(p.totalFeesUsd) : '—';
-      const manage = c.app ? '<a href="https://app.uniswap.org/positions/' + (p.version === 'v4' ? 'v4' : 'v3') + '/' + c.app + '/' + p.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none">Uniswap ↗</a>' : '';
-      return '<tr style="cursor:default"><td><div style="font-weight:600;color:#fafafa">' + p.token0.symbol + '/' + p.token1.symbol + uVersionBadge(p.version || 'v3') + '</div>' +
-        '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + uWallet(p.walletAddress) + '</div></td>' +
-        '<td style="text-align:left">' + uStatusBadge(p) + '</td>' +
-        '<td><div style="color:#fafafa;font-weight:500">' + liq + '</div>' + liqSub + '</td>' +
-        '<td style="color:' + (p.hasFees ? '#A8F1F7' : 'rgba(255,255,255,0.3)') + '">' + fees + '</td>' +
-        '<td style="white-space:nowrap"><button class="lp-manage-btn" data-chain="' + c.key + '" data-tid="' + p.tokenId + '" data-ver="' + (p.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: this.dataset.chain, version: this.dataset.ver, tokenId: this.dataset.tid })">Manage</button>' + (manage ? ' ' + manage : '') + '</td></tr>';
-    }).join('');
+    renderUniTable(positions, c.key + '-tbody');
   } catch (e) {
     tbody.innerHTML = cell('Error: ' + e.message, 'color:#f87171');
     ySetChain(c.key, [], 'Could not be read');

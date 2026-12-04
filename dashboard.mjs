@@ -1546,7 +1546,9 @@ async function portfolioPage() {
       for (const [token, usd] of [[p.token0, p.amount0Usd], [p.token1, p.amount1Usd]]) add(token.symbol, usd, "Pools");
     }
     for (const c of walletCards) held.push(...po.walletAssetRows(c.h?.data, c.e.name));
-    overviewHtml = po.renderOverview({ venues, assets: po.assetTotals(held), failed, points: getPortfolioValues() });
+    const off = [...new Set(walletCards.flatMap(c => (c.h?.data?.chains ?? []).filter(x => x.notEnabled).flatMap(x => x.warnings)))];
+    overviewHtml = po.renderOverview({ venues, assets: po.assetTotals(held), failed, points: getPortfolioValues() })
+      + off.map(w => `<p class="hint" style="color:#fbbf24">${escHtml(w)}.</p>`).join("");
   } catch (e) {
     console.error("[dashboard] all tab:", e.message);
     overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;

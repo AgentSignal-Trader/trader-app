@@ -190,7 +190,7 @@ export async function fetchTokenPrices(chain, addresses, opts = {}) {
     if (wantsNative) {
         const wrapped = prices[chain.wrappedNative];
         if (wrapped)
-            prices[NATIVE_ADDRESS] = { price: wrapped.price, symbol: 'ETH', decimals: 18, source: wrapped.source };
+            prices[NATIVE_ADDRESS] = { price: wrapped.price, symbol: chain.native?.symbol ?? 'ETH', decimals: 18, source: wrapped.source };
     }
     return prices;
 }

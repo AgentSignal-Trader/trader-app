@@ -109,8 +109,8 @@ test("an entry with an EVM and a Cosmos address gets one portfolio; a half that 
   const cosmos = async a => ({ address: a, chains: [chain(118000, 40)], totalUsd: 40 });
   const got = await wb.readEntries([vault, plain, watched], { evm, cosmos, vaultBalances: { arbitrum: { native: 1, nativeUsd: 7, tokens: [] }, akash: { symbol: "AKT", native: 5, nativeUsd: 9, tokens: [] } } });
   const v = got.get("vultisig").data;
-  assert.deepEqual(v.chains.map(c => c.chainId), [1, 118000, 42161]);            // akash from the old reader is not added twice
-  assert.equal(wb.countedUsd(v), 147);
+  assert.deepEqual(v.chains.map(c => c.chainId), [1, 118000]);            // arbitrum is the wallet reader's now, akash the Cosmos one's: neither twice
+  assert.equal(wb.countedUsd(v), 140);
   assert.match(got.get("w1").error, /rpc down/);
   assert.equal(got.get("w2").data.totalUsd, 40);
 

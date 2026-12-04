@@ -599,8 +599,8 @@ export async function fetchChainHoldings(chain, holder, manualContracts) {
     const [nativeRaw, balances, v3, v4, manualResult] = await Promise.all([
         client.getBalance({ address: holder }),
         readErc20Balances(chain, holder),
-        guard('Uniswap V3', fetchV3Positions(chain.id, holder), []),
-        guard('Uniswap V4', fetchV4Positions(chain.id, holder), []),
+        chain.uniswap.v3PositionManager ? guard('Uniswap V3', fetchV3Positions(chain.id, holder), []) : [],
+        chain.uniswap.v4PositionManager ? guard('Uniswap V4', fetchV4Positions(chain.id, holder), []) : [],
         guard('added contracts', readManualContracts(chain, holder, manual), { holdings: [], warnings: [] }),
     ]);
     warnings.push(...manualResult.warnings);
@@ -622,8 +622,8 @@ export async function fetchChainHoldings(chain, holder, manualContracts) {
             chainId: chain.id,
             kind: 'native',
             contract: null,
-            symbol: 'ETH',
-            name: 'Ether',
+            symbol: chain.native?.symbol ?? 'ETH',
+            name: chain.native?.name ?? 'Ether',
             amount,
             priceUsd: price,
             usdValue: price !== null ? amount * price : null,
@@ -670,7 +670,13 @@ export async function fetchWalletPortfolio(rawAddress, contracts) {
             return await fetchChainHoldings(chain, holder, manual);
         }
         catch (err) {
-            console.error(`EVM portfolio ${chain.name} ${holder}:`, err);
+            // A network switched off in the owner's Alchemy app is said, not counted as a failed read:
+            // otherwise no point of the value history would be saved until it is switched on.
+            // The first call to fail may not say why, so ask once more in a way that does
+            const why = await alchemyRpc(chain, 'eth_chainId', []).then(() => '', message);
+            if (/is not enabled for this app/i.test(why))
+                return { chainId: chain.id, holdings: [], totalUsd: 0, dustHidden: 0, unpricedHidden: 0, warnings: [`${chain.name} is not read: it is switched off in your Alchemy app`], notEnabled: true };
+            console.error(`EVM portfolio ${chain.name} ${holder}:`, message(err));
             return { chainId: chain.id, holdings: [], totalUsd: 0, dustHidden: 0, unpricedHidden: 0, warnings: [], error: message(err) };
         }
     }));

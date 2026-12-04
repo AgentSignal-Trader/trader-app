@@ -7,7 +7,10 @@
 //   SCW  -> who controls it, read from the wallet itself (Modular Account v2
 //           fallback signer, owner(), or Safe getOwners())
 import { getAddress, isAddress, parseAbi } from 'viem';
-import { ALCHEMY_MAV2_FACTORY, EVM_CHAINS } from './chains.mjs';
+import { ALCHEMY_MAV2_FACTORY, EVM_CHAINS as ALL_CHAINS } from './chains.mjs';
+
+// The chains our smart wallets are made on
+const EVM_CHAINS = ALL_CHAINS.filter((c) => [1, 8453, 4663].includes(c.id));
 import { getEvmClient } from './client.mjs';
 
 const FACTORY_ABI = parseAbi(['function getAddressSemiModular(address owner, uint256 salt) view returns (address)']);

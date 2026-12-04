@@ -1,4 +1,5 @@
 // Ported from toknwrks lib/evm/chains.ts (types removed, logic unchanged) on 2026-11-27.
+// 2026-12-04: Arbitrum, Polygon, BNB Chain and Avalanche added here only; toknwrks has not got them.
 // The same reader backs toknwrks' /defi/multiwallet/portfolio page: keep the two in step.
 
 export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
@@ -59,6 +60,68 @@ export const EVM_CHAINS = [
             v4PositionManager: '0x58daec3116aae6d93017baaea7749052e8a04fa7',
             v4StateView: '0xf3334192d15450cdd385c8b70e03f9a6bd9e673b',
         },
+    },
+    {
+        id: 42161,
+        key: 'arbitrum',
+        name: 'Arbitrum',
+        alchemyNetwork: 'arb-mainnet',
+        llamaPrefix: 'arbitrum',
+        geckoNetwork: 'arbitrum',
+        dexscreenerSlug: 'arbitrum',
+        explorer: 'https://arbiscan.io',
+        wrappedNative: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1',
+        alchemyPriceFallback: false,
+        uniswap: {
+            v3PositionManager: '0xc36442b4a4522e871399cd717abdd847ab11fe88',
+            v3Factory: '0x1f98431c8ad98523631ae4a59f267346ea31f984',
+            v4PositionManager: '0xd88f38f930b7952f2db2432cb002e7abbf3dd869',
+            v4StateView: '0x76fd297e2d437cd7f76d50f01afe6160f86e9990',
+            v2Factory: '0xf1d7cc64fb4452f05c498126312ebe29f30fbcf9',
+        },
+    },
+    // Tokens only below: the app swaps to these but handles no liquidity positions on them.
+    {
+        id: 137,
+        key: 'polygon',
+        name: 'Polygon',
+        alchemyNetwork: 'polygon-mainnet',
+        llamaPrefix: 'polygon',
+        geckoNetwork: 'polygon_pos',
+        dexscreenerSlug: 'polygon',
+        explorer: 'https://polygonscan.com',
+        wrappedNative: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+        alchemyPriceFallback: false,
+        native: { symbol: 'POL', name: 'POL' },
+        uniswap: {},
+    },
+    {
+        id: 56,
+        key: 'bsc',
+        name: 'BNB Chain',
+        alchemyNetwork: 'bnb-mainnet',
+        llamaPrefix: 'bsc',
+        geckoNetwork: 'bsc',
+        dexscreenerSlug: 'bsc',
+        explorer: 'https://bscscan.com',
+        wrappedNative: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+        alchemyPriceFallback: false,
+        native: { symbol: 'BNB', name: 'BNB' },
+        uniswap: {},
+    },
+    {
+        id: 43114,
+        key: 'avalanche',
+        name: 'Avalanche',
+        alchemyNetwork: 'avax-mainnet',
+        llamaPrefix: 'avax',
+        geckoNetwork: 'avax',
+        dexscreenerSlug: 'avalanche',
+        explorer: 'https://snowtrace.io',
+        wrappedNative: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7',
+        alchemyPriceFallback: false,
+        native: { symbol: 'AVAX', name: 'Avalanche' },
+        uniswap: {},
     },
 ];
 

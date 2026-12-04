@@ -29,7 +29,7 @@ export function getEvmClient(chainId) {
         chain: defineChain({
             id: chain.id,
             name: chain.name,
-            nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+            nativeCurrency: { name: chain.native?.name ?? 'Ether', symbol: chain.native?.symbol ?? 'ETH', decimals: 18 },
             rpcUrls: { default: { http: [rpcUrl] } },
             contracts: { multicall3: { address: MULTICALL3 } },
         }),
@@ -49,8 +49,11 @@ export async function alchemyRpc(chain, method, params) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
-    if (!res.ok)
-        throw new Error(`Alchemy ${chain.name} ${method}: HTTP ${res.status}`);
+    if (!res.ok) {
+        // Alchemy says why in the body (a network switched off in the app is a 403)
+        const why = await res.json().then((d) => d?.error?.message).catch(() => null);
+        throw new Error(`Alchemy ${chain.name} ${method}: HTTP ${res.status}${why ? ` ${why}` : ''}`);
+    }
     const data = await res.json();
     if (data.error)
         throw new Error(`Alchemy ${chain.name} ${method}: ${data.error.message}`);

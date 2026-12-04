@@ -250,7 +250,7 @@ test("the Wallets tab draws every wallet, and its page script is valid", async (
   assert.match(renderWalletsPane({ cards: [], error: "no Alchemy key" }).html, /could not be read: no Alchemy key/);
 });
 
-test("the vault's other networks become wallet chains; Ethereum and Base are left to the wallet reader", async () => {
+test("the vault's Cosmos networks become wallet chains; the EVM ones are left to the wallet reader", async () => {
   const { vaultExtraChains, withExtraChains, countedUsd } = await import("../wallet-book.mjs");
   const extra = vaultExtraChains({
     ethereum: { native: 1, nativeUsd: 3000, tokens: [] },
@@ -259,13 +259,12 @@ test("the vault's other networks become wallet chains; Ethereum and Base are lef
     bsc: { native: 0, nativeUsd: 0, tokens: [] },
     akash: { symbol: "AKT", native: 10, nativeUsd: 0, tokens: [] },
   });
-  assert.deepEqual(extra.map(c => c.chainId), [42161, "akash"]);
-  assert.deepEqual(extra[0].holdings.map(h => [h.symbol, h.kind, h.usdValue]), [["ETH", "native", 1500], ["ARB", "token", 50]]);
-  assert.equal(extra[1].holdings[0].usdValue, null);            // no price is not zero dollars
+  assert.deepEqual(extra.map(c => c.chainId), ["akash"]);        // every EVM network is the wallet reader's
+  assert.equal(extra[0].holdings[0].usdValue, null);            // no price is not zero dollars
   const cached = { chains: [{ chainId: 1, holdings: [{ usdValue: 100 }], totalUsd: 100 }], totalUsd: 100 };
   const whole = withExtraChains(cached, extra);
-  assert.equal(whole.totalUsd, 1650);
-  assert.equal(countedUsd(whole), 1650);
+  assert.equal(whole.totalUsd, 100);
+  assert.equal(countedUsd(whole), 100);
   assert.equal(cached.chains.length, 1);                        // the cached copy is untouched
   assert.equal(withExtraChains(cached, []), cached);
 });
@@ -283,6 +282,6 @@ test("a vault whose Ethereum address is also a listed wallet keeps its other net
   const read = chainId => async a => { asked.push(a); return { address: a, chains: [{ chainId, holdings: [], totalUsd: 1 }], totalUsd: 1 }; };
   const got = await readEntries(entries, { evm: read(1), cosmos: read(118000), vaultBalances: { arbitrum: { native: 1, nativeUsd: 2 }, akash: { native: 9, nativeUsd: 9 } } });
   assert.deepEqual(asked.sort(), [listed.address, atom].sort());
-  // Ethereum, Cosmos and Arbitrum, once each; Akash comes with the Cosmos reading, not twice.
-  assert.deepEqual(got.get(1).data.chains.map(c => c.chainId), [1, 118000, 42161]);
+  // Ethereum and Cosmos, once each; Akash comes with the Cosmos reading, not twice.
+  assert.deepEqual(got.get(1).data.chains.map(c => c.chainId), [1, 118000]);
 });

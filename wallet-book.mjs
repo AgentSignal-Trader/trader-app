@@ -302,7 +302,7 @@ const LP_KINDS = new Set(["lp-v2", "lp-v3", "lp-v4"]);
  */
 // Networks the vault holds on that evm/portfolio.mjs does not read. The ids are
 // only labels here (wallets-page.mjs names them); nothing is sent to them.
-export const VAULT_EXTRA_CHAINS = { arbitrum: [42161, "ETH"], bsc: [56, "BNB"], cosmos: ["cosmos", null], akash: ["akash", null] };
+export const VAULT_EXTRA_CHAINS = { cosmos: ["cosmos", null], akash: ["akash", null] };
 
 /**
  * `balances` is what the dashboard's vault reader returns, keyed by network:
@@ -415,7 +415,7 @@ export function countedUsd(portfolio, { lpCountedElsewhere = false } = {}) {
   return usd;
 }
 
-const EVM_CHAIN_IDS = new Set([1, 8453, 4663]);
+const EVM_CHAIN_IDS = new Set([1, 8453, 4663, 42161, 137, 56, 43114]);
 const POOL_KINDS = new Set(["lp-v2", "lp-v3", "lp-v4"]);
 const STAKING_KINDS = new Set(["staked", "bonded"]);
 

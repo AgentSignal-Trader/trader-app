@@ -18,7 +18,7 @@ export function renderImported(venue, { settings, results, years, venuesWithData
       <td>${esc(r.kind === "margin" ? "Margin" : r.kind === "corporate" ? "Split or rename" : r.kind === "reward" || r.kind === "income" ? "Reward" : r.side === "buy" ? "Buy" : "Sell")}</td>
       <td>${r.kind === "margin" ? "—" : `${qty(r.qty)} ${esc(r.asset)}`}</td>
       <td>${r.usd == null || r.kind === "margin" ? "—" : "$" + r.usd.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
-      <td>${r.excluded ? "Left out" : r.pnl != null ? money(r.pnl) : ""}${r.unknown_qty > 1e-9 ? ` <span style="color:#fbbf24" title="${esc(qty(r.unknown_qty))} ${esc(r.asset)} had no known purchase">cost unknown</span>` : ""}${r.corrected && !r.excluded ? ' <span class="hint">corrected</span>' : ""}</td>
+      <td>${r.excluded ? "Left out" : r.pnl != null ? money(r.pnl) : ""}${r.unknown_qty > 1e-9 ? ` <span style="color:#d9fbfd" title="${esc(qty(r.unknown_qty))} ${esc(r.asset)} had no known purchase">cost unknown</span>` : ""}${r.corrected && !r.excluded ? ' <span class="hint">corrected</span>' : ""}</td>
       <td><button type="button" class="imp-edit" data-venue="${esc(r.venue)}" data-id="${esc(r.id)}" data-what="${esc(`${r.side === "buy" ? "Buy" : "Sell"} ${qty(r.qty)} ${r.asset}`)}" data-side="${esc(r.side)}" data-usd="${r.set_usd ?? ""}" data-cost="${r.unit_cost ?? ""}" data-excluded="${r.excluded ? "1" : ""}">Edit</button></td>
     </tr>`).join("");
   return `<p class="section-label">Imported from the exchange: realised P&amp;L, ${method}</p>

@@ -25,7 +25,7 @@ export const VAULTS_CSS = `
 .vs-dialog dd { margin: 0; color: #fff; word-break: break-all; }
 .vs-dialog input[type=text], .vs-dialog input[type=password] { width: 100%; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.18); border-radius: 7px; color: #fff; padding: 0.45rem 0.6rem; font-size: 0.82rem; margin-top: 0.25rem; }
 .vs-dialog label { display: block; font-size: 0.75rem; color: rgba(255,255,255,0.55); margin-bottom: 0.7rem; }
-.vs-warn { color: #fbbf24; }
+.vs-warn { color: #d9fbfd; }
 .vs-bad { color: #f87171; }
 .vs-good { color: #4ade80; }
 .vs-qr { background: #fff; border-radius: 10px; padding: 0.6rem; width: 260px; height: 260px; margin: 0.4rem auto 0.9rem; }
@@ -64,7 +64,7 @@ export function renderVaultsSection(shares) {
     <style>${VAULTS_CSS}</style>
     <div id="vaultShares">
       <p class="section-label" style="margin:1.6rem 0 0.4rem">Vaults signed with another device</p>
-      <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">Add one share of a Vultisig vault. The app cannot sign with it alone: a Secure Vault needs its other device to approve each signature, so nothing on this Mac can move its funds without you. These are always <strong style="color:#fbbf24">Manual</strong>.</p>
+      <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem;line-height:1.5">Add one share of a Vultisig vault. The app cannot sign with it alone: a Secure Vault needs its other device to approve each signature, so nothing on this Mac can move its funds without you. These are always <strong style="color:#d9fbfd">Manual</strong>.</p>
       ${rows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
       <div style="margin-top:0.6rem">
         <input type="file" id="vsFile" accept=".vult,.bak,.dat,.txt" style="display:none" />

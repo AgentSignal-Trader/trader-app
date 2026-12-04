@@ -17,7 +17,8 @@
     "app:stage": "node scripts/stage-app.mjs",
     "app:dev": "node scripts/stage-app.mjs && electron .app-stage",
     "app:dev:dry": "node scripts/stage-app.mjs && TRADER_DRY_RUN=1 electron .app-stage",
-    "app:build": "node scripts/stage-app.mjs && electron-builder --projectDir .app-stage --config electron-builder.json --mac dir --arm64"
+    "app:build": "node scripts/stage-app.mjs && electron-builder --projectDir .app-stage --config electron-builder.json --mac dir --arm64",
+    "app:dmg": "node scripts/release-mac.mjs"
   },
   "dependencies": {
     "@cosmjs/amino": "^0.39.0",

@@ -15,7 +15,7 @@ export const STAKING_CSS = `
 .st-addr { font-size: 0.68rem; color: rgba(255,255,255,0.35); font-family: monospace; }
 .st-sub { font-size: 0.68rem; color: rgba(255,255,255,0.35); margin-top: 0.1rem; }
 .st-why { font-size: 0.68rem; color: rgba(255,255,255,0.4); }
-.st-failed { font-size: 0.74rem; color: #fbbf24; margin: 0.4rem 0 0; }
+.st-failed { font-size: 0.74rem; color: #d9fbfd; margin: 0.4rem 0 0; }
 #stakingChains .uni-table tbody tr { cursor: default; }
 #stakingChains .ca-btn { white-space: nowrap; }
 `;

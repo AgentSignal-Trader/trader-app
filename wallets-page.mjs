@@ -29,7 +29,7 @@ const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", cosmos: "Cosmos Hub", 
 const chainName = id => CHAIN.get(id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? OTHER_CHAIN[id] ?? `Chain ${id}`;
 const READ_ON = `${EVM_CHAINS.map(c => c.name).join(", ")}, and ${COSMOS_CHAINS.length} Cosmos chains for a Cosmos address`;
 const KIND = { native: "Native", token: "Token", vault: "Vault", staked: "Staked", bonded: "Bonded", "lp-v2": "LP V2", "lp-v3": "LP V3", "lp-v4": "LP V4" };
-const ROLE = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
+const ROLE = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#d9fbfd"], automated: ["Automated", "#4ade80"] };
 
 export const WALLETS_CSS = `
 .wl-views { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; }

@@ -76,7 +76,7 @@ for (const strategy of strategies) {
 
   // Check interval — skip if not due yet
   if (!isStrategyDue(strategy.id)) {
-    console.log(`[trader] ⏱ Not due yet (every ${strategy.interval_minutes}min) — skipping`);
+    console.log(`[trader] Not due yet (every ${strategy.interval_minutes}min) — skipping`);
     continue;
   }
 

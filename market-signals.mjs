@@ -68,7 +68,7 @@ export async function fetchMarketSignals({ base, fetcher = fetch, now = Date.now
 }
 
 const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
-// Emoji the site puts in front of its labels ("🔴 Strong Risk Off") are dropped: the tone is shown by the card
+// Emoji the site puts in front of its labels (a coloured dot before "Strong Risk Off") are dropped: the tone is shown by the card
 const plain = s => String(s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 const firstSentence = s => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); const m = t.match(/^.*?[.!?](\s|$)/); return (m ? m[0] : t).trim(); };
 
@@ -150,6 +150,6 @@ export const SIGNALS_CSS = `
 .ms-ends { display: flex; justify-content: space-between; font-size: 0.65rem; color: rgba(255,255,255,0.35); margin-top: 0.35rem; font-variant-numeric: tabular-nums; }
 .ms-facts { font-size: 0.76rem; color: rgba(255,255,255,0.6); line-height: 1.45; margin-top: 0.7rem; }
 .ms-date { font-size: 0.68rem; color: rgba(255,255,255,0.35); margin-top: auto; padding-top: 0.8rem; }
-.ms-date.old { color: #fbbf24; }
-.ms-miss { font-size: 0.8rem; color: #fbbf24; line-height: 1.45; }
+.ms-date.old { color: #d9fbfd; }
+.ms-miss { font-size: 0.8rem; color: #d9fbfd; line-height: 1.45; }
 `;

@@ -22,7 +22,7 @@ export const LP_PAGE_CSS = `
 .lp-row > span:first-child { min-width: 5.5rem; }
 .lp-row input { width: 8rem; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.18); border-radius: 7px; color: #fff; padding: 0.3rem 0.5rem; font-size: 0.78rem; }
 .lp-sub { color: rgba(255,255,255,0.4); font-size: 0.72rem; }
-.lp-note { font-size: 0.74rem; color: #fbbf24; margin: 0 0 0.5rem; }
+.lp-note { font-size: 0.74rem; color: #d9fbfd; margin: 0 0 0.5rem; }
 .lp-stages { margin: 0 0 0.8rem 1.1rem; padding: 0; font-size: 0.8rem; }
 .lp-stages li { margin-bottom: 0.45rem; }
 .lp-manage-btn { font-size: 0.72rem; padding: 0.3rem 0.75rem; border-radius: 6px; border: 1px solid rgba(168,241,247,0.3); color: #A8F1F7; background: transparent; cursor: pointer; white-space: nowrap; }
@@ -97,7 +97,7 @@ function lpPageClient() {
   };
 
   // A pool with no position yet: the one thing to do is open one. `ref` is { chain, pool, wallet, wallets, symbols }.
-  const OPEN = { tab: "Open a position", defaults: Object.assign({ widthPct: 10, amount0: "", amount1: "", swap: 1, slippagePct: 1 }, rangeDefaults),
+  const OPEN = { tab: "Open a position", defaults: Object.assign({ widthPct: 10, amount0: "", amount1: "", swap: 0, slippagePct: 1 }, rangeDefaults),
     controls: (o, pos, ref) => { const sym = ref.symbols || ["token 0", "token 1"], ws = ref.wallets || [];
       const amount = i => '<div class="lp-row"><span>' + esc(sym[i]) + '</span><input type="text" inputmode="decimal" data-input="amount' + i + '" data-blank="1" placeholder="0.0" value="' + esc(o["amount" + i]) + '">'
         + '<button type="button" class="lp-opt' + (o["amount" + i] === "max" ? " on" : "") + '" data-maxfor="amount' + i + '">All held</button></div>';
@@ -107,8 +107,8 @@ function lpPageClient() {
         + amount(0) + amount(1)
         + (o.custom ? '<div class="lp-row"><span>When filled</span><button type="button" class="lp-opt' + (o.fill ? "" : " on") + '" data-set="fill" data-value="0">Leave it open</button><button type="button" class="lp-opt' + (o.fill ? " on" : "") + '" data-set="fill" data-value="1">Close when filled</button><span class="lp-sub">like a limit order that earns until it fills</span></div>' : "")
         + (ref.version === "v4" ? '<p class="lp-sub" style="margin:-0.3rem 0 0.7rem">' + (o.custom ? "A range wholly above or below the price takes one token only. " : "") + 'A range round the price needs both tokens. Swapping in a V4 pool is not built, so enter both; what does not fit stays in the wallet.</p>'
-          : '<div class="lp-row"><span>If the mix is off</span><button type="button" class="lp-opt' + (o.swap ? " on" : "") + '" data-set="swap" data-value="1">Swap to fit</button><button type="button" class="lp-opt' + (o.swap ? "" : " on") + '" data-set="swap" data-value="0">Use what fits</button>'
-            + '<span class="lp-sub">' + (o.custom ? "for a one-token range keep Use what fits: a swap would sell all you enter" : "a range needs both tokens in a set mix") + '</span></div>') + limit(o); } };
+          : '<div class="lp-row"><span>If the mix is off</span><button type="button" class="lp-opt' + (o.swap ? " on" : "") + '" data-set="swap" data-value="1">Swap to fit</button><button type="button" class="lp-opt' + (o.swap ? "" : " on") + '" data-set="swap" data-value="0">Fit to range</button>'
+            + '<span class="lp-sub">' + (o.custom ? "for a one-token range keep Fit to range: a swap would sell all you enter" : "a range needs both tokens in a set mix") + '</span></div>') + limit(o); } };
 
   // ── Pools the owner added (lp/pools.mjs): a row under the chain's positions, with "Open position" ──
   const poolRow = p => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_pct) + "% pool · " + esc(p.version) + (p.hooks ? " · hook " + short(p.hooks) : "") + " · "
@@ -267,6 +267,8 @@ function lpPageClient() {
         + (forPool ? "" : '<div id="lpLimit" style="border-top:1px solid rgba(255,255,255,0.08);margin-top:0.8rem;padding-top:0.7rem"></div>')
         + '<div class="modal-actions">' + closeBtn() + (s.kind ? '<button type="button" class="modal-confirm-green" id="lpGo">' + esc(s.kind === "vault" ? "Continue with the vault" : v.button) + "</button>" : "") + "</div>");
       wire();
+      // The amount worked out for the empty box: shown in it, but not kept, so it follows the other box
+      for (const k in v.fill || {}) { const i = box.querySelector("[data-input=" + k + "]"); if (i && !i.value) { i.value = v.fill[k]; i.style.color = "#A8F1F7"; i.title = "Worked out to fit the range"; } }
       limitBox(mine);
       const go = box.querySelector("#lpGo");
       if (go) go.addEventListener("click", () => (s.kind === "vault" ? viaVault(v, action, Object.assign({}, shape(opts), { seen_tick: pos.tick }), []) : viaKey(v, go)));
@@ -299,7 +301,7 @@ function lpPageClient() {
       }));
       shade.querySelectorAll("[data-custom]").forEach(b => b.addEventListener("click", () => {
         opts.custom = Number(b.dataset.custom);
-        if (forPool) opts.swap = opts.custom ? 0 : 1;
+        if (forPool) opts.swap = 0;
         load();
       }));
       // A price typed in one unit means something else in the other, so changing the unit empties both.

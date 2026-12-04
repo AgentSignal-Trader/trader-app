@@ -151,8 +151,12 @@ test("a V4 pool by its ID: listed as V4, and its first position is one call to t
   assert.deepEqual([mint.to, mint.value], [PM, 0n]);
   const { decodeAbiParameters } = await import("viem");
   assert.equal(decodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], mint.args[0])[0], "0x020d");          // MINT_POSITION, SETTLE_PAIR
-  // one token only: a V4 pool cannot be swapped in from here, and it says to enter both
-  await assert.rejects(() => _plan("open", ref4, { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "" } }, w), /needs both USDC and VVV.*Enter an amount of each: swapping in a Uniswap V4 pool is not built/);
+  // Fit to range: one box filled, the other worked out from what the wallet holds
+  const fit = await _plan("open", ref4, { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "" } }, w);
+  assert.ok(Number(fit.fill.amount1) > 0 && Number(fit.fill.amount1) <= 500, JSON.stringify(fit.fill));
+  // so much of one side that the other runs out: says so, and that a swap is needed
+  const short = await _plan("open", ref4, { widthPct: 10, swap: false, amounts: { amount0: "max", amount1: "" } }, { ...w, readBalances: async () => ({ balance0: 10n ** 24n, balance1: 10n ** 18n }) });
+  assert.ok(short.warnings.some(x => /Only .* fits.*A swap is needed/.test(x)), short.warnings.join(" "));
   await assert.rejects(() => _plan("open", ref4, { widthPct: 10, amounts: { amount0: "100", amount1: "" } }, w), /swapping in a Uniswap V4 pool is not built/);
   assert.equal((await handleLp("/api/lp/preview", { action: "open", chain: "base", pool: ID, wallet: OWNER, options: { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "max" } } }, w)).preview.position.version, "v4");
 });

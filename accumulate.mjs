@@ -237,7 +237,7 @@ export async function runAccumulateOnce(strategy, deps = {}) {
   let s = state;
   const record = (action, fill, pnl = null, result = null) => {
     insertTrade({ strategy_id: strategy.id, action, asset, size: fill?.size ?? null, price: fill?.price ?? reading.price, leverage: 1, pnl, result });
-    console.log(`[accumulate] ✅ ${action}`);
+    console.log(`[accumulate] ${action}`);
   };
   const gain = fill => (entry > 0 ? Math.round((fill.price - entry) * fill.size * 100) / 100 : null);
   for (const step of steps) {

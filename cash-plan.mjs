@@ -275,7 +275,7 @@ export async function gatherSources({ env = process.env } = {}) {
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const usd = v => v == null ? "—" : (v < 0 ? "−" : "") + "$" + Math.abs(Number(v)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qty = v => v == null ? "" : Number(v) >= 1000 ? Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(+Number(v).toPrecision(5));
-const WHO_COLOUR = { app: "#4ade80", click: "#fbbf24", phone: "#A8F1F7", password: "#A8F1F7", elsewhere: "rgba(255,255,255,0.45)" };
+const WHO_COLOUR = { app: "#4ade80", click: "#d9fbfd", phone: "#A8F1F7", password: "#A8F1F7", elsewhere: "rgba(255,255,255,0.45)" };
 
 export const CASH_CSS = WALLETS_CSS + `
 .cp-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; margin-bottom: 1rem; }
@@ -289,7 +289,7 @@ export const CASH_CSS = WALLETS_CSS + `
 .cp-status { font-size: 0.64rem; border-radius: 999px; padding: 0.08rem 0.5rem; white-space: nowrap; }
 .cp-status.ok { background: rgba(74,222,128,0.12); color: #4ade80; }
 .cp-status.no { background: rgba(255,255,255,0.07); color: rgba(255,255,255,0.55); }
-.cp-flag { margin-top: 0.2rem; font-size: 0.7rem; color: #fbbf24; }
+.cp-flag { margin-top: 0.2rem; font-size: 0.7rem; color: #d9fbfd; }
 .cp-venue { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(255,255,255,0.45); border-radius: 999px; background: rgba(255,255,255,0.07); padding: 0.08rem 0.5rem; white-space: nowrap; }
 `;
 
@@ -309,7 +309,7 @@ export function renderCashPlan(plan) {
         <td class="r">${s.done ? "" : `<span class="cp-status ${s.built ? "ok" : "no"}">${s.built ? "Can do today" : "Not built"}</span>`}</td>
       </tr>`;
     }).join("");
-    const [roleText, roleColour] = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] }[g.role] ?? [null, null];
+    const [roleText, roleColour] = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#d9fbfd"], automated: ["Automated", "#4ade80"] }[g.role] ?? [null, null];
     return `<div class="wl-card${i === 0 ? " open" : ""}">
         <div class="wl-head" style="cursor:pointer" onclick="this.parentElement.classList.toggle('open')">
           <span class="wl-toggle">▶</span>
@@ -337,14 +337,14 @@ export function renderCashPlan(plan) {
     <div class="cp-tiles">
       <div class="cp-tile"><div class="l">Everything, now</div><div class="v" style="color:#fafafa">${usd(t.total)}</div><div class="s">${plan.groups.length} place${plan.groups.length === 1 ? "" : "s"}</div></div>
       <div class="cp-tile"><div class="l">Already cash</div><div class="v" style="color:#4ade80">${usd(t.cash)}</div><div class="s">dollars and dollar stablecoins, where they sit</div></div>
-      <div class="cp-tile"><div class="l">To convert</div><div class="v" style="color:#fbbf24">${usd(t.to_convert)}</div><div class="s">${t.steps} step${t.steps === 1 ? "" : "s"}</div></div>
+      <div class="cp-tile"><div class="l">To convert</div><div class="v" style="color:#d9fbfd">${usd(t.to_convert)}</div><div class="s">${t.steps} step${t.steps === 1 ? "" : "s"}</div></div>
       <div class="cp-tile"><div class="l">Rough result</div><div class="v" style="color:#A8F1F7">${usd(t.proceeds)}</div><div class="s">after about ${usd(t.cost)} in fees at ordinary rates. Price impact is not estimated.</div></div>
     </div>
     <div class="cp-strip">${who || "Nothing to convert."}</div>
     <div class="cp-strip">
       <span><span class="cp-status ok">Can do today</span> <b>${t.built.steps}</b> step${t.built.steps === 1 ? "" : "s"}, <b>${usd(t.built.value)}</b></span>
       <span><span class="cp-status no">Not built</span> <b>${t.not_built.steps}</b> step${t.not_built.steps === 1 ? "" : "s"}, <b>${usd(t.not_built.value)}</b></span>
-      ${t.flagged.steps ? `<span style="color:#fbbf24">Needs a closer look: <b>${t.flagged.steps}</b> step${t.flagged.steps === 1 ? "" : "s"}, <b>${usd(t.flagged.value)}</b></span>` : ""}
+      ${t.flagged.steps ? `<span style="color:#d9fbfd">Needs a closer look: <b>${t.flagged.steps}</b> step${t.flagged.steps === 1 ? "" : "s"}, <b>${usd(t.flagged.value)}</b></span>` : ""}
       ${t.unpriced ? `<span>No price: <b>${t.unpriced}</b></span>` : ""}
     </div>
     ${groups}

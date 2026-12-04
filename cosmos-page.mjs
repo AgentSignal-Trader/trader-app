@@ -32,7 +32,7 @@ export function renderCosmosKeysSection(wallets, { keychain = true } = {}) {
       <div><span id="ckFrom">This key controls</span> <span id="ckAddr" style="font-family:ui-monospace,monospace;color:#A8F1F7;overflow-wrap:anywhere"></span></div>
       <div style="color:rgba(255,255,255,0.5);margin:0.2rem 0 0.6rem">Check it against the address Keplr shows for Cosmos Hub. If it matches, save it. If it does not and you pasted a phrase, try the next account number.</div>
       <button type="button" class="btn btn-cyan" id="ckSave">Save to the Keychain</button>
-    </div>` : `<p style="font-size:0.78rem;color:#fbbf24">No Keychain is available here, so a Cosmos key cannot be saved.</p>`}
+    </div>` : `<p style="font-size:0.78rem;color:#d9fbfd">No Keychain is available here, so a Cosmos key cannot be saved.</p>`}
     <div id="ckError" style="display:none;font-size:0.75rem;color:#f87171;margin-top:0.5rem"></div>
   </div>`;
   return { html, script: `(${keysScript.toString()})();` };
@@ -115,7 +115,7 @@ export const COSMOS_ACTIONS_CSS = `
 .ca-box dl { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1rem; margin: 0 0 0.9rem; }
 .ca-box dt { color: rgba(255,255,255,0.5); }
 .ca-box dd { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.ca-note { color: #fbbf24; font-size: 0.78rem; line-height: 1.45; margin-bottom: 0.4rem; }
+.ca-note { color: #d9fbfd; font-size: 0.78rem; line-height: 1.45; margin-bottom: 0.4rem; }
 .ca-err { color: #f87171; font-size: 0.8rem; line-height: 1.45; }
 .ca-ok { color: #4ade80; font-size: 0.82rem; line-height: 1.5; }
 .ca-stake { border: 1px solid rgba(168,241,247,0.4); color: #A8F1F7; background: transparent; border-radius: 7px; padding: 0.3rem 0.7rem; font-size: 0.76rem; cursor: pointer; white-space: nowrap; }
@@ -130,7 +130,7 @@ button.sk-row { cursor: pointer; }
 button.sk-row.on { background: rgba(168,241,247,0.12); }
 .sk-row span:first-child { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sk-head { color: rgba(255,255,255,0.4); position: sticky; top: 0; background: #141414; }
-.sk-Active { color: #4ade80; } .sk-Jailed { color: #f87171; } .sk-Inactive { color: #fbbf24; }
+.sk-Active { color: #4ade80; } .sk-Jailed { color: #f87171; } .sk-Inactive { color: #d9fbfd; }
 .sk-find { width: 100%; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.15); border-radius: 7px; color: #fff; font-size: 0.8rem; padding: 0.4rem 0.6rem; margin: 0 0 0.5rem; }
 `;
 

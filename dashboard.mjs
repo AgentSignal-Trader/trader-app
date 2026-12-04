@@ -339,7 +339,7 @@ const CSS = `
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: #09090b; color: #e4e4e7; min-height: 100vh; }
 a { color: #A8F1F7; text-decoration: none; }
-a:hover { color: #8ae8f0; }
+a:hover { color: #a8f1f7; }
 header { background: #09090b; border-bottom: 1px solid rgba(255,255,255,0.07); padding: 0.9rem 2rem; display: flex; align-items: center; gap: 1.5rem; position: sticky; top: 0; z-index: 10; }
 .logo { display: flex; align-items: center; gap: 0.6rem; font-size: 1rem; font-weight: 700; color: #fafafa; letter-spacing: -0.03em; }
 .logo img { width: 24px; height: 24px; border-radius: 4px; }
@@ -393,6 +393,7 @@ strong { color: #fafafa; }
 .stat .label { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255,255,255,0.45); margin-bottom: 0.35rem; }
 .stat .value { font-size: 1.15rem; font-weight: 700; color: #fafafa; letter-spacing: -0.02em; }
 .green { color: #4ade80; } .red { color: #f87171; } .cyan { color: #A8F1F7; }
+.stat .value.green { color: #4ade80; } .stat .value.red { color: #f87171; }
 .badge-long { background: rgba(74,222,128,0.1); color: #4ade80; border: 1px solid rgba(74,222,128,0.25); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.7rem; font-weight: 600; }
 .badge-short { background: rgba(248,113,113,0.1); color: #f87171; border: 1px solid rgba(248,113,113,0.25); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.7rem; font-weight: 600; }
 .badge-flat { background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.4); border: 1px solid rgba(255,255,255,0.1); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.7rem; font-weight: 600; }
@@ -424,8 +425,8 @@ strong { color: #fafafa; }
 .modal-confirm-green:hover { background:rgba(74,222,128,0.2); }
 .modal-confirm-red { background:rgba(248,113,113,0.12); border:1px solid rgba(248,113,113,0.35); color:#f87171; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
 .modal-confirm-red:hover { background:rgba(248,113,113,0.2); }
-.modal-confirm-amber { background:rgba(251,191,36,0.12); border:1px solid rgba(251,191,36,0.35); color:#fbbf24; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
-.modal-confirm-amber:hover { background:rgba(251,191,36,0.2); }
+.modal-confirm-amber { background:rgba(217,251,253,0.12); border:1px solid rgba(217,251,253,0.35); color:#d9fbfd; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
+.modal-confirm-amber:hover { background:rgba(217,251,253,0.2); }
 .modal-cancel:disabled, .modal-confirm-green:disabled, .modal-confirm-red:disabled, .modal-confirm-amber:disabled { opacity:0.5; cursor:default; }
 /* The same modal for a dialog with free-form content (a heading, text, a form, a QR code): wider, and it scrolls. Every dialog in the app is .modal; see CLAUDE.md "Dialogs". */
 .modal.modal-flow { max-width:560px; max-height:90vh; overflow:auto; font-size:0.82rem; color:rgba(255,255,255,0.6); line-height:1.6; text-align:left; }
@@ -478,7 +479,7 @@ input:focus, select:focus { border-color: rgba(168,241,247,0.4); }
 `;
 
 // Role badges, shared by Settings and the Wallets tab (wallets-page.mjs has its own copy for the page it renders).
-const ROLE_BADGE = { watch: ["Watch", "rgba(255,255,255,0.45)"], manual: ["Manual", "#fbbf24"], automated: ["Automated", "#4ade80"] };
+const ROLE_BADGE = { watch: ["Watch", "rgba(255,255,255,0.45)"], manual: ["Manual", "#d9fbfd"], automated: ["Automated", "#4ade80"] };
 
 /**
  * The wallets a Uniswap strategy can be given, as <option>s. Only wallets whose key the app holds and that
@@ -507,7 +508,7 @@ function alertBanner() {
   const analystOn = process.env.CLAUDE_ANALYST === "true";
   const rows = alerts.map(a => {
     const critical = a.level === "critical";
-    const color = critical ? "#f87171" : "#fbbf24";
+    const color = critical ? "#f87171" : "#d9fbfd";
     const note = a.analysis
       ? `<div style="margin-top:0.5rem;padding:0.55rem 0.7rem;border-left:2px solid #A8F1F7;background:rgba(168,241,247,0.05);border-radius:0 6px 6px 0;font-size:0.8rem;line-height:1.5;color:rgba(255,255,255,0.8);white-space:pre-wrap"><span style="font-size:0.68rem;letter-spacing:0.04em;text-transform:uppercase;color:#A8F1F7">Claude's read</span>\n${escHtml(a.analysis)}</div>`
       : "";
@@ -515,7 +516,7 @@ function alertBanner() {
       ? `<button onclick="explainAlert(this, ${Number(a.id)})" style="font-size:0.72rem;padding:0.2rem 0.6rem;border-radius:6px;border:1px solid rgba(168,241,247,0.35);background:none;color:#A8F1F7;cursor:pointer;white-space:nowrap">Explain</button>`
       : "";
     return `<div style="display:flex;gap:0.75rem;align-items:flex-start;padding:0.6rem 0.9rem;border:1px solid ${color}55;background:${color}14;border-radius:8px;margin-bottom:0.4rem">
-      <span style="color:${color};font-weight:600;white-space:nowrap">${critical ? "⚠ Action needed" : "Notice"}</span>
+      <span style="color:${color};font-weight:600;white-space:nowrap">${critical ? "Action needed" : "Notice"}</span>
       <span style="flex:1;font-size:0.85rem;color:rgba(255,255,255,0.85)">${escHtml(a.message)}<br><span style="font-size:0.72rem;color:rgba(255,255,255,0.4)">${escHtml(a.created_at)} UTC</span>${note}</span>
       ${explainBtn}
       <button onclick="fetch('/api/alerts/dismiss',{method:'POST',body:JSON.stringify({id:${Number(a.id)}})}).then(()=>location.reload())" style="font-size:0.72rem;padding:0.2rem 0.6rem;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:none;color:rgba(255,255,255,0.6);cursor:pointer">Dismiss</button>
@@ -719,7 +720,7 @@ function shell(title, body, active = "") {
               <option value="1">1x</option><option value="2">2x</option><option value="3">3x</option>
               <option value="5">5x</option><option value="10">10x</option><option value="20">20x</option><option value="50">50x</option>
             </select>
-            <div id="em_leverage_note" style="font-size:0.67rem;color:#fbbf24;margin-top:0.2rem"></div>
+            <div id="em_leverage_note" style="font-size:0.67rem;color:#d9fbfd;margin-top:0.2rem"></div>
           </div>
           <div>
             <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Exchange</label>
@@ -878,9 +879,9 @@ function shell(title, body, active = "") {
           <div class="flow-step"><span class="num">3</span><span>If the signal has flipped (e.g. FLAT → LONG), it places a market order.</span></div>
           <div class="flow-step"><span class="num">4</span><span>If the signal hasn't changed, it holds — no order is placed.</span></div>
         </div>
-        <div class="modal-schedule">⏱ Runs: \${sched.label}<br><span style="opacity:0.6;font-size:0.7rem">\${sched.detail}</span></div>
+        <div class="modal-schedule">Runs: \${sched.label}<br><span style="opacity:0.6;font-size:0.7rem">\${sched.detail}</span></div>
         \${IS_ALPHA
-          ? \`<div style="margin-top:1rem;padding:0.6rem 0.85rem;background:rgba(251,191,36,0.06);border:1px solid rgba(251,191,36,0.2);border-radius:8px;font-size:0.78rem;color:rgba(251,191,36,0.85)">✦ Alpha — signals included in your subscription</div>\`
+          ? \`<div style="margin-top:1rem;padding:0.6rem 0.85rem;background:rgba(217,251,253,0.06);border:1px solid rgba(217,251,253,0.2);border-radius:8px;font-size:0.78rem;color:rgba(217,251,253,0.85)">Alpha — signals included in your subscription</div>\`
           : \`<div style="margin-top:1rem;padding:0.85rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px">
           <div style="font-size:0.78rem;font-weight:600;color:#fafafa;margin-bottom:0.6rem">Signal subscription</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.35rem">
@@ -924,7 +925,7 @@ function shell(title, body, active = "") {
           alert('Subscription failed: ' + (subData.error ?? 'Unknown error'));
           return;
         }
-        console.log('[subscribe] ✅ Subscribed until', subData.expires_at);
+        console.log('[subscribe] Subscribed until', subData.expires_at);
         await fetch('/api/set-subscription-period', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1003,7 +1004,7 @@ function shell(title, body, active = "") {
         + (shortEntry ? '<div>' + sectionLabel('Short Entry', 'rgba(248,113,113,0.7)') + '<br><span style="font-size:0.75rem">' + renderRules(shortEntry) + '</span></div>' : '')
         + (shortExit  ? '<div>' + sectionLabel('Short Exit',  'rgba(248,113,113,0.7)') + '<br><span style="font-size:0.75rem">' + renderRules(shortExit)  + '</span></div>' : '')
         + '</div>'
-        + '<div class="sched">⏱ ' + schedLabel + '</div>';
+        + '<div class="sched">' + schedLabel + '</div>';
     }
     document.addEventListener('click', function(e) {
       const pop = document.getElementById('infoPopover');
@@ -1316,7 +1317,7 @@ async function portfolioPage() {
         openOrders.push(...schwabOrders.map(o => {
           const leg   = o.orderLegCollection?.[0] ?? {};
           const instr = (leg.instruction ?? "").toUpperCase();
-          const side  = (instr === "BUY" || instr === "BUY_TO_OPEN") ? "buy" : "sell";
+          const side  = instr.startsWith("BUY") ? "buy" : "sell";
           return {
             exchange:   "Schwab",
             id:         String(o.orderId),
@@ -1537,7 +1538,7 @@ async function portfolioPage() {
     for (const c of walletCards) held.push(...po.walletAssetRows(c.h?.data, c.e.name));
     const off = [...new Set(walletCards.flatMap(c => (c.h?.data?.chains ?? []).filter(x => x.notEnabled).flatMap(x => x.warnings)))];
     overviewHtml = po.renderOverview({ venues, assets: po.assetTotals(held), failed, points: getPortfolioValues() })
-      + off.map(w => `<p class="hint" style="color:#fbbf24">${escHtml(w)}.</p>`).join("");
+      + off.map(w => `<p class="hint" style="color:#d9fbfd">${escHtml(w)}.</p>`).join("");
   } catch (e) {
     console.error("[dashboard] all tab:", e.message);
     overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;
@@ -1558,8 +1559,40 @@ async function portfolioPage() {
     money.cards = `<div class="stat"><div class="label">YTD P&amp;L</div><div class="sub">Could not be worked out: ${escHtml(e.message)}</div></div>`;
   }
 
+  const sp = await import("./schwab-page.mjs");
+
+  // ── Open P&L for the exchange tabs (holdings-pnl.mjs) ──
+  const hp = await import("./holdings-pnl.mjs");
+  const krName = key => (key === "XXBT" || key === "XBT" ? "BTC" : key === "XETH" ? "ETH" : key.replace(/^X(?=[A-Z]{3}$)/, "")).replace(/\.[A-Z]$/, "");
+  const cbQty = a => a.staked ? a.stakedAmount : parseFloat(a.available_balance?.value ?? "0") + parseFloat(a.hold?.value ?? "0");
+  const held = {};
+  const hold = (asset, qty) => { if (!["USD", "USDC", "USDT", "ZUSD", "USDG", "PYUSD"].includes(asset) && qty > 0) held[asset] = (held[asset] ?? 0) + qty; };
+  for (const a of coinbaseAccounts) hold(a.currency, cbQty(a));
+  for (const [key, v] of Object.entries(krakenBalances)) hold(krName(key), parseFloat(v));
+  for (const b of cryptocomBalances) hold(b.currency, b.amount);
+  let basis = {}, basisNote = "Cost is not known: import exchange history on the History page.";
+  try {
+    const { importedLots } = await import("./import-settings.mjs");
+    const { lots, to } = importedLots();
+    basis = hp.costBasis(lots, held);
+    if (to) basisNote = `Cost comes from imported history up to ${to} (fees included). Import again on the History page after trading.`;
+  } catch (e) { console.error("[dashboard] open P&L:", e.message); }
+
+  // ── Setup steps (onboarding.mjs) ──
+  const ob = await import("./onboarding.mjs");
+  let onboarding = "";
+  try {
+    const { listWalletBookRows } = await import("./db.mjs");
+    onboarding = ob.renderOnboarding(ob.steps({
+      wallets: listWalletBookRows().length + (getEnvValue("VAULT_ADDRESS") ? 1 : 0) + (PRIVATE_KEY ? 1 : 0),
+      exchanges: ["COINBASE_API_KEY", "KRAKEN_API_KEY", "CRYPTOCOM_API_KEY", "SCHWAB_CLIENT_ID", "ALPACA_API_KEY"].filter(k => getEnvValue(k)).length,
+      agentKey: !!getEnvValue("AGENT_API_KEY"), alchemyKey: !!getEnvValue("ALCHEMY_API_KEY"), strategies: getStrategies().length,
+    }));
+  } catch (e) { console.error("[dashboard] setup steps:", e.message); }
+
   return shell("Dashboard", `
-    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
+    ${onboarding}
+    ${!PRIVATE_KEY && !onboarding ? '<p style="color:#f87171;margin-bottom:1rem">No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="stat-row stat-line" style="margin-bottom:2rem">
       <div class="stat">
         <div class="label">Total Value</div>
@@ -1568,7 +1601,7 @@ async function portfolioPage() {
       ${money.cards}
       ${poolsUsd > 0.01 ? `<div class="stat">
         <div class="label">Liquidity pools</div>
-        <div class="value" style="color:#a78bfa">$${poolsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="value" style="color:#6fdbe6">$${poolsUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
         <div class="sub" title="V3 and V4. Part of the figures beside it, not added again.">${poolCount} position${poolCount === 1 ? "" : "s"} <span style="cursor:help">ⓘ</span></div>
       </div>` : ""}
       ${walletsUsd > 0.01 ? `<div class="stat">
@@ -1578,7 +1611,7 @@ async function portfolioPage() {
       </div>` : ""}
       ${schwabTotalUsd > 0.01 ? `<div class="stat">
         <div class="label">Schwab</div>
-        <div class="value" style="color:#fbbf24">$${schwabTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="value" style="color:#d9fbfd">$${schwabTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div>
       </div>` : ""}
     </div>
     <div style="display:flex;gap:0.25rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:0.2rem;margin-bottom:1.25rem">
@@ -1608,7 +1641,7 @@ async function portfolioPage() {
         </div>
         <div style="display:flex;gap:1.5rem;margin-bottom:0.9rem;flex-wrap:wrap">
           <div><div style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4)">Arbitrum USDC</div>
-            <div id="fundArbUsdc" style="font-size:0.95rem;font-weight:600;color:#64a0fa">—</div></div>
+            <div id="fundArbUsdc" style="font-size:0.95rem;font-weight:600;color:#38c0cf">—</div></div>
           <div><div id="fundLbl1" style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4)">HL Balance</div>
             <div id="fundBalance" style="font-size:0.95rem;font-weight:600;color:rgba(255,255,255,0.6)">—</div></div>
           <div><div id="fundLbl2" style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4)">In Positions</div>
@@ -1629,15 +1662,9 @@ async function portfolioPage() {
 
     <div id="ppane-cb" style="display:none">
       ${charts.cb ?? ""}
-      <div class="card" style="margin-bottom:1.5rem">
-        <div style="display:flex;gap:2rem;align-items:flex-start">
-          <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
-          <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${cbTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:flex-end;margin:-0.6rem 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('coinbase','')">New limit order</button></div>
+      <div style="display:flex;justify-content:flex-end;margin:0 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('coinbase','')">New limit order</button></div>
       ${coinbaseAccounts.length > 0 ? `<div class="card"><table>
-        <thead><tr><th>Currency</th><th>Available</th><th>Hold / Staked</th><th>Value (USD)</th><th></th></tr></thead>
+        <thead><tr><th>Currency</th><th>Available</th><th>Hold / Staked</th><th>Value (USD)</th><th>Avg cost</th><th>Open P&L</th><th></th></tr></thead>
         <tbody>${coinbaseAccounts.map(a => {
           const avail = parseFloat(a.available_balance?.value ?? "0");
           const hold  = a.staked ? a.stakedAmount : parseFloat(a.hold?.value ?? "0");
@@ -1651,23 +1678,19 @@ async function portfolioPage() {
             <td>${a.staked ? "—" : avail.toFixed(3)}</td>
             <td style="color:rgba(255,255,255,0.35)">${hold > 0 ? hold.toFixed(3) : "—"}</td>
             <td>${usdVal != null ? "$" + usdVal.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—"}</td>
+            ${hp.pnlCells(isUsd ? null : basis[a.currency], cbQty(a), usdVal)}
             <td>${sellBtn}</td>
           </tr>`;
         }).join("")}</tbody>
-      </table></div>` : `<p class="hint">No Coinbase balances found.</p>`}
+      </table></div>
+      <p class="hint">${basisNote}</p>` : `<p class="hint">No Coinbase balances found.</p>`}
     </div>
 
     <div id="ppane-kr" style="display:none">
       ${charts.kr ?? ""}
-      <div class="card" style="margin-bottom:1.5rem">
-        <div style="display:flex;gap:2rem;align-items:flex-start">
-          <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
-          <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${krTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:flex-end;margin:-0.6rem 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('kraken','')">New limit order</button></div>
+      <div style="display:flex;justify-content:flex-end;margin:0 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('kraken','')">New limit order</button></div>
       ${Object.keys(krakenBalances).length > 0 ? `<div class="card"><table>
-        <thead><tr><th>Asset</th><th>Balance</th><th>Value (USD)</th><th></th></tr></thead>
+        <thead><tr><th>Asset</th><th>Balance</th><th>Value (USD)</th><th>Avg cost</th><th>Open P&L</th><th></th></tr></thead>
         <tbody>${Object.entries(krakenBalances).map(([key, val]) => {
           const display = key === "XXBT" ? "BTC" : key === "XETH" ? "ETH" : key === "ZUSD" ? "USD" : key.replace(/^[XZ]/, "");
           const isUsd = ["ZUSD","USDC","USDT"].includes(key);
@@ -1679,38 +1702,36 @@ async function portfolioPage() {
             <td style="font-weight:600">${display}</td>
             <td>${amount.toFixed(3)}</td>
             <td>${usdVal != null ? "$" + usdVal.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—"}</td>
+            ${hp.pnlCells(isUsd ? null : basis[krName(key)], amount, usdVal)}
             <td>${sellBtn}</td>
           </tr>`;
         }).join("")}</tbody>
-      </table></div>` : krakenError
+      </table></div>
+      <p class="hint">${basisNote}</p>` : krakenError
         ? `<p class="hint" style="color:#f87171">Kraken could not be read: ${escHtml(krakenError)}. The balances here are missing from Total Value until this is fixed.</p>`
         : `<p class="hint">No Kraken balances found.</p>`}
     </div>
 
     <div id="ppane-cdc" style="display:none">
       ${charts.cdc ?? ""}
-      <div class="card" style="margin-bottom:1.5rem">
-        <div style="display:flex;gap:2rem;align-items:flex-start">
-          <div><div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.25rem">Total Value</div>
-          <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${cdcTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
-        </div>
-      </div>
       ${cryptocomBalances.length > 0 ? `<div class="card"><table>
-        <thead><tr><th>Asset</th><th>Balance</th><th>In open orders</th><th>Value (USD)</th></tr></thead>
+        <thead><tr><th>Asset</th><th>Balance</th><th>In open orders</th><th>Value (USD)</th><th>Avg cost</th><th>Open P&L</th></tr></thead>
         <tbody>${cryptocomBalances.map(b => `<tr>
             <td style="font-weight:600">${escHtml(b.currency)}</td>
             <td>${(+b.amount.toPrecision(8)).toLocaleString(undefined, {maximumFractionDigits:8})}</td>
             <td>${b.reserved > 0 ? (+b.reserved.toPrecision(8)).toLocaleString(undefined, {maximumFractionDigits:8}) : "—"}</td>
             <td>${b.usd != null ? "$" + b.usd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : "—"}</td>
+            ${hp.pnlCells(basis[b.currency], b.amount, b.usd)}
           </tr>`).join("")}</tbody>
       </table></div>
-      <p class="hint">A strategy set to Crypto.com trades this account's USD spot markets. Nothing here is moved or withdrawn by the app.</p>` : cryptocomError
+      <p class="hint">A strategy set to Crypto.com trades this account's USD spot markets. Nothing here is moved or withdrawn by the app. ${basisNote}</p>` : cryptocomError
         ? `<p class="hint" style="color:#f87171">Crypto.com could not be read: ${escHtml(cryptocomError)}. The balances here are missing from Total Value until this is fixed.</p>`
         : `<p class="hint">No Crypto.com balances found.</p>`}
     </div>
 
     <div id="ppane-schwab" style="display:none">
       ${charts.schwab ?? ""}
+      ${schwab?.isAuthorized() ? sp.schwabButtons() : ""}
       ${schwab && !schwab.isAuthorized() ? `
         <div class="card" style="text-align:center;padding:2.5rem">
           <p style="color:rgba(255,255,255,0.5);margin-bottom:1rem">Schwab not yet authorized.</p>
@@ -1738,15 +1759,17 @@ async function portfolioPage() {
             "<td>$" + avgPx.toFixed(2) + "</td>" +
             "<td>$" + mv.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) + "</td>" +
             "<td style='color:" + (dayPnl >= 0 ? "#4ade80" : "#f87171") + "'>" + (dayPnl >= 0 ? "+" : "") + "$" + Math.abs(dayPnl).toFixed(2) + "</td>" +
+            "<td>" + hp.schwabOpenPnl(p) + "</td>" +
+            "<td style='white-space:nowrap'>" + sp.schwabButtons(p) + "</td>" +
             "</tr>";
-        }).join("") || "<tr><td colspan='6' style='color:rgba(255,255,255,0.25);text-align:center;padding:1rem'>No open positions</td></tr>";
+        }).join("") || "<tr><td colspan='8' style='color:rgba(255,255,255,0.25);text-align:center;padding:1rem'>No open positions</td></tr>";
         return "<div class='card'><table>" +
-          "<thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg Price</th><th>Mkt Value</th><th>Day P&L</th></tr></thead>" +
+          "<thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg Price</th><th>Mkt Value</th><th>Day P&L</th><th>Open P&L</th><th></th></tr></thead>" +
           "<tbody>" + posRows + "</tbody></table>" +
           "<div style='display:flex;gap:1.5rem;margin-top:0.75rem;font-size:0.78rem;color:rgba(255,255,255,0.45)'>" +
           "<span>Account: <strong style='color:#fafafa'>" + (sa?.accountNumber ?? "—") + "</strong></span>" +
           "<span>Cash: <strong style='color:#fafafa'>$" + cashBal.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) + "</strong></span>" +
-          "<span>Total: <strong style='color:#fbbf24'>$" + liqValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) + "</strong></span>" +
+          "<span>Total: <strong style='color:#d9fbfd'>$" + liqValue.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) + "</strong></span>" +
           "</div></div>";
       }).join("") : schwabError
         ? `<p class="hint" style="color:#f87171">Schwab could not be read: ${escHtml(schwabError)}. Its balances are missing from Total Value until this is fixed.</p>`
@@ -1791,7 +1814,7 @@ async function portfolioPage() {
       <div class="stat"><div class="label">All-Time Spend</div><div class="value" style="font-size:0.95rem">$${fetchesTotal.spend.toFixed(2)}</div></div>
       <div class="stat"><div class="label">${payNetworkLabel} USDC</div><div class="value ${networkUsdc !== null && networkUsdc < 0.05 ? "red" : "cyan"}">${networkUsdc !== null ? "$" + networkUsdc.toFixed(4) : "—"}</div></div>
     </div>
-    ${networkUsdc !== null && networkUsdc < 0.05 ? `<p style="font-size:0.78rem;color:#f87171;margin-bottom:1.5rem">⚠️ Low ${payNetworkLabel} USDC — top up to continue fetching signals.</p>` : ""}
+    ${networkUsdc !== null && networkUsdc < 0.05 ? `<p style="font-size:0.78rem;color:#f87171;margin-bottom:1.5rem">Low ${payNetworkLabel} USDC — top up to continue fetching signals.</p>` : ""}
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
@@ -1845,7 +1868,7 @@ async function portfolioPage() {
         const short = _fundInfo.address.slice(0,6) + '…' + _fundInfo.address.slice(-4);
         const free = _fundInfo.withdrawable ?? 0;
         const sweepNote = (!isDep && !_fundInfo.unified && amt > free)
-          ? '<br><br><span style="color:#fbbf24">Note: ' + fmtUsd(Math.min(_fundInfo.spotUsdc ?? 0, amt - free)) + ' will be swept spot→perp first (extra signature).</span>'
+          ? '<br><br><span style="color:#d9fbfd">Note: ' + fmtUsd(Math.min(_fundInfo.spotUsdc ?? 0, amt - free)) + ' will be swept spot→perp first (extra signature).</span>'
           : '';
         document.getElementById('fundModalBody').innerHTML = isDep
           ? 'Transfer <strong>' + fmtUsd(amt) + ' USDC</strong> from ' + short + ' on Arbitrum to the Hyperliquid bridge.<br><br>This signs a real on-chain transaction and is irreversible. You pay Arbitrum gas.'
@@ -1952,7 +1975,7 @@ async function portfolioPage() {
             }
             if (info.dry_run) why = 'Dry-run mode: nothing is placed';
           }
-          el('loSum').innerHTML = sum + (warn ? '<div style="color:#fbbf24;margin-top:0.3rem">' + warn + '</div>' : '');
+          el('loSum').innerHTML = sum + (warn ? '<div style="color:#d9fbfd;margin-top:0.3rem">' + warn + '</div>' : '');
           confirmBtn.disabled = !!why;
           if (why) confirmBtn.textContent = why;
         };
@@ -2098,6 +2121,7 @@ async function portfolioPage() {
       }
     </script>
     ${money.dialogs}
+    ${schwab?.isAuthorized() ? sp.schwabDialog() : ""}
     ${ms.footer(hlAvailable)}
   `, "portfolio");
 }
@@ -2169,7 +2193,7 @@ async function positionsPage() {
         <td style="color:rgba(255,255,255,0.4);font-size:0.78rem">Uniswap (${escHtml(h.chain)})<br>${escHtml(h.strategy_name ?? "a removed strategy")}</td>
         <td><strong>${escHtml(h.symbol)}</strong></td>
         <td><span class="pos-long">▲ LONG</span></td>
-        <td>${+h.amount.toPrecision(6)}${h.moved ? ' <span style="color:rgba(255,255,255,0.3);font-size:0.7rem" title="The strategy bought more than the wallet now holds: some was moved away">(less than bought)</span>' : ""}${h.pending ? ' <span style="color:#fbbf24;font-size:0.7rem">a swap is not yet seen</span>' : ""}</td>
+        <td>${+h.amount.toPrecision(6)}${h.moved ? ' <span style="color:rgba(255,255,255,0.3);font-size:0.7rem" title="The strategy bought more than the wallet now holds: some was moved away">(less than bought)</span>' : ""}${h.pending ? ' <span style="color:#d9fbfd;font-size:0.7rem">a swap is not yet seen</span>' : ""}</td>
         <td>${h.entry > 0 ? money(h.entry, h.entry < 10 ? 4 : 2) : "—"}</td>
         <td>${pnlCell}</td>
         <td>${h.value != null ? money(h.value) : '<span style="color:rgba(255,255,255,0.35)" title="The price could not be read">no price</span>'}</td>
@@ -2250,7 +2274,7 @@ async function positionsPage() {
 
   return shell("Strategies", `
     ${strategyTabs("positions")}
-    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
+    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="card">
       <table>
         <thead><tr><th>Exchange</th><th>Asset</th><th>Side</th><th>Size</th><th>Entry</th><th>Unrealized P&L</th><th>Value</th><th>Liq. Price</th><th></th></tr></thead>
@@ -2377,7 +2401,7 @@ async function strategiesPage() {
           // Exit is re-evaluated live at runtime — show holding if position open
           if (posOpen && isScalper && posLong)  nextBadge = `<span style="font-size:0.68rem;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);border-radius:4px;padding:0.1rem 0.45rem">● long</span>`;
           else if (posOpen && isScalper)        nextBadge = `<span style="font-size:0.68rem;background:rgba(248,113,113,0.12);color:#f87171;border:1px solid rgba(248,113,113,0.3);border-radius:4px;padding:0.1rem 0.45rem">● short</span>`;
-          else if (posOpen)                     nextBadge = `<span style="font-size:0.68rem;background:rgba(251,191,36,0.1);color:#fbbf24;border:1px solid rgba(251,191,36,0.25);border-radius:4px;padding:0.1rem 0.45rem">↙ closing</span>`;
+          else if (posOpen)                     nextBadge = `<span style="font-size:0.68rem;background:rgba(217,251,253,0.1);color:#d9fbfd;border:1px solid rgba(217,251,253,0.25);border-radius:4px;padding:0.1rem 0.45rem">↙ closing</span>`;
           else                                  nextBadge = `<span style="font-size:0.68rem;background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:0.1rem 0.45rem">○ flat</span>`;
         }
 
@@ -2387,11 +2411,11 @@ async function strategiesPage() {
         const subExpired = s.subscription_period && s.subscription_expires_at && new Date(s.subscription_expires_at) <= new Date();
         const subValid   = s.subscription_period && s.subscription_expires_at && new Date(s.subscription_expires_at) > new Date();
         const subBadge   = isAlpha
-          ? `<span style="font-size:0.7rem;background:rgba(251,191,36,0.1);color:#fbbf24;border:1px solid rgba(251,191,36,0.25);border-radius:4px;padding:0.1rem 0.4rem">✦ Alpha</span>`
+          ? `<span style="font-size:0.7rem;background:rgba(217,251,253,0.1);color:#d9fbfd;border:1px solid rgba(217,251,253,0.25);border-radius:4px;padding:0.1rem 0.4rem">Alpha</span>`
           : subExpired
-          ? `<span style="font-size:0.7rem;background:rgba(251,191,36,0.15);color:#fbbf24;border:1px solid rgba(251,191,36,0.35);border-radius:4px;padding:0.1rem 0.4rem">⚠ Sub expired</span>`
+          ? `<span style="font-size:0.7rem;background:rgba(217,251,253,0.15);color:#d9fbfd;border:1px solid rgba(217,251,253,0.35);border-radius:4px;padding:0.1rem 0.4rem">Sub expired</span>`
           : subValid
-          ? `<span style="font-size:0.7rem;background:rgba(52,211,153,0.1);color:#34d399;border:1px solid rgba(52,211,153,0.25);border-radius:4px;padding:0.1rem 0.4rem">📋 Sub until ${new Date(s.subscription_expires_at).toLocaleDateString()}</span>`
+          ? `<span style="font-size:0.7rem;background:rgba(111,219,230,0.1);color:#6fdbe6;border:1px solid rgba(111,219,230,0.25);border-radius:4px;padding:0.1rem 0.4rem">Sub until ${new Date(s.subscription_expires_at).toLocaleDateString()}</span>`
           : `<span style="font-size:0.7rem;background:rgba(255,255,255,0.05);color:rgba(255,255,255,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:0.1rem 0.4rem">per-call</span>`;
         return `
         <div class="acc-item" id="acc-${s.id}">
@@ -2408,7 +2432,7 @@ async function strategiesPage() {
               </div>
               <div style="margin-top:0.3rem;font-size:0.72rem;color:rgba(255,255,255,0.35);display:flex;gap:1rem;flex-wrap:wrap">
                 ${(() => { const o = ownerOf(s.id); return o && o.kind !== "none"
-                  ? `<span title="The agentsignal.app account this strategy belongs to${o.yours ? " (the one this app is connected to)" : " (not the one this app is connected to)"}">Account: <span style="color:${o.yours ? "rgba(255,255,255,0.6)" : "#fbbf24"}">${escHtml(o.label)}</span></span>`
+                  ? `<span title="The agentsignal.app account this strategy belongs to${o.yours ? " (the one this app is connected to)" : " (not the one this app is connected to)"}">Account: <span style="color:${o.yours ? "rgba(255,255,255,0.6)" : "#d9fbfd"}">${escHtml(o.label)}</span></span>`
                   : ""; })()}
                 <span>${s.leverage}x leverage · ${size} · ${{ kraken: "Kraken", alpaca: "Alpaca", coinbase: "Coinbase", cryptocom: "Crypto.com", uniswap: "Uniswap on Base", schwab: "Schwab" }[s.exchange] ?? "Hyperliquid"} · every ${s.interval_minutes >= 1440 ? "day" : s.interval_minutes + "min"}${s.tp_pct ? ` · TP ${s.tp_pct}% → trail ${s.trail_pct ?? 0.5}%` : ""}</span>
                 ${latest?.date ? `<span>Signal: ${latest.date}</span>` : ""}
@@ -2651,7 +2675,7 @@ async function strategiesPage() {
         if (!box || !d.ok) { if (box) box.textContent = ''; return; }
         const a = d.advice;
         box.innerHTML =
-          (a.warning ? '<div style="padding:0.55rem 0.7rem;border:1px solid rgba(251,191,36,0.4);background:rgba(251,191,36,0.08);border-radius:8px;color:#fbbf24;line-height:1.45;margin-bottom:0.7rem">' + a.warning.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</div>' : '') +
+          (a.warning ? '<div style="padding:0.55rem 0.7rem;border:1px solid rgba(217,251,253,0.4);background:rgba(217,251,253,0.08);border-radius:8px;color:#d9fbfd;line-height:1.45;margin-bottom:0.7rem">' + a.warning.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</div>' : '') +
           '<label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.05em">Stop-loss for this position (%)</label>' +
           '<input id="omStopPct" type="number" step="any" min="0" max="99" value="' + a.suggested_stop_pct + '" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fafafa;padding:0.45rem 0.6rem;font-size:0.9rem" />' +
           '<div style="margin-top:0.35rem;font-size:0.72rem;color:rgba(255,255,255,0.4);line-height:1.4">Placed on the exchange as a stop order as soon as the position opens. For a limit order, when it fills. Empty or 0 means no stop.' +
@@ -2765,7 +2789,7 @@ async function strategiesPage() {
             const candleMin = CANDLE_TO_MIN[candleInterval];
             const mismatch = candleMin && candleMin !== (s.interval_minutes ?? 60);
             hint.style.display = 'block';
-            hint.style.color = mismatch ? 'rgba(251,191,36,0.7)' : 'rgba(255,255,255,0.3)';
+            hint.style.color = mismatch ? 'rgba(217,251,253,0.7)' : 'rgba(255,255,255,0.3)';
             hint.innerHTML = '';
             const strong = document.createElement('strong');
             strong.textContent = candleInterval;
@@ -2978,7 +3002,7 @@ async function historyPage() {
           const pnlStr = pnl != null
             ? `<span style="color:${pnl >= 0 ? "#4ade80" : "#f87171"}">${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}</span>`
             : "—";
-          const actionColor = isCollect ? "#A8F1F7" : isLiquidated ? "#f97316" : isEntry ? "#4ade80" : "#f87171";
+          const actionColor = isCollect ? "#A8F1F7" : isLiquidated ? "#f87171" : isEntry ? "#4ade80" : "#f87171";
           const strategyLabel = isCollect ? "Uniswap" : (t.strategy_name ?? (t.strategy_id === 'manual' ? 'Manual' : t.strategy_id ? t.strategy_id.slice(0,8) : '—'));
           return `<tr${isCollect ? ' style="background:rgba(168,241,247,0.03)"' : ''}>
             <td>${t.created_at.slice(0, 16)}</td>
@@ -3118,18 +3142,18 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
   }
 
   const TABS = [
-    { key: "general",      icon: "⚙️",  label: "General" },
-    { key: "hl",           icon: "⚡",  label: "DeFi Wallet" },
-    { key: "vultisig",     icon: "🔐",  label: "Vultisig MPC" },
-    { key: "agentsignal",  icon: `<img src="/public/logo.png" alt="" style="width:16px;height:16px;border-radius:3px;vertical-align:middle">`,  label: "AgentSignal" },
-    { key: "kraken",       icon: "🦑",  label: "Kraken" },
-    { key: "coinbase",     icon: "🔵",  label: "Coinbase" },
-    { key: "cryptocom",    icon: "🦁",  label: "Crypto.com" },
-    { key: "schwab",       icon: "📈",  label: "Schwab" },
-    { key: "alpaca",       icon: "🦙",  label: "Alpaca" },
-    { key: "alchemy",      icon: "🔮",  label: "Alchemy" },
-    { key: "payments",     icon: "💳",  label: "Payments" },
-    { key: "claude",       icon: "✳️",  label: "Claude Code" },
+    { key: "general",      label: "General" },
+    { key: "hl",           label: "DeFi Wallet" },
+    { key: "vultisig",     label: "Vultisig MPC" },
+    { key: "agentsignal",  label: "AgentSignal" },
+    { key: "kraken",       label: "Kraken" },
+    { key: "coinbase",     label: "Coinbase" },
+    { key: "cryptocom",    label: "Crypto.com" },
+    { key: "schwab",       label: "Schwab" },
+    { key: "alpaca",       label: "Alpaca" },
+    { key: "alchemy",      label: "Alchemy" },
+    { key: "payments",     label: "Payments" },
+    { key: "claude",       label: "Claude Code" },
   ];
 
   // Schwab section content
@@ -3224,7 +3248,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         ? `<div style="font-size:0.72rem;color:#4ade80;margin-top:0.2rem">Trading-only key for Hyperliquid account ${sh(w.hl_account)}. It can place and close trades. It cannot withdraw or send funds.</div>`
         : agentFor
           ? `<div style="font-size:0.72rem;color:rgba(255,255,255,0.5);margin-top:0.2rem">Hyperliquid trades are signed by a trading-only key, not this one.
-               <a href="#" onclick="hlAgentRemoveMain('${w.id}');return false" style="color:#fbbf24">Remove this key from the app…</a></div>`
+               <a href="#" onclick="hlAgentRemoveMain('${w.id}');return false" style="color:#d9fbfd">Remove this key from the app…</a></div>`
           : addr !== "—"
             ? `<div style="font-size:0.72rem;margin-top:0.2rem"><a href="#" onclick="hlAgentPreview('${w.id}');return false" style="color:#A8F1F7">Use a trading-only key for Hyperliquid…</a>
                  <span style="color:rgba(255,255,255,0.35)">so trades there are signed by a key that cannot withdraw</span></div>`
@@ -3245,7 +3269,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
               const b = bookById.get(w.id);
               if (!b) return "";
               if (b.roles.length < 2) return `<span title="A trading-only key is always used unattended" style="color:#4ade80">${escHtml(ROLE_BADGE[b.role]?.[0] ?? b.role)}</span>`;
-              return `<select data-wallet="${escHtml(w.id)}" data-was="${b.role}" onchange="setWalletRole(this)" title="Manual: you approve each action. Automated: strategies may use it unattended." style="background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:${b.role === "automated" ? "#4ade80" : "#fbbf24"};font-size:0.72rem;padding:0.2rem 0.35rem">
+              return `<select data-wallet="${escHtml(w.id)}" data-was="${b.role}" onchange="setWalletRole(this)" title="Manual: you approve each action. Automated: strategies may use it unattended." style="background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:${b.role === "automated" ? "#4ade80" : "#d9fbfd"};font-size:0.72rem;padding:0.2rem 0.35rem">
                 ${b.roles.map(r => `<option value="${r}" ${r === b.role ? "selected" : ""}>${ROLE_BADGE[r][0]}</option>`).join("")}
               </select>`;
             })()}
@@ -3296,7 +3320,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     if (n) parts.push(`${n} wallet key${n === 1 ? "" : "s"} in the database file`);
     if (st.env_key) parts.push("a wallet key in the .env file");
     if (st.env_password) parts.push("the vault password in the .env file");
-    return box("rgba(251,191,36,0.45)", `<strong style="color:#fbbf24">Keys are stored in plain files:</strong> ${parts.join(", ")}. Anything that can read or copy those files has them.
+    return box("rgba(217,251,253,0.45)", `<strong style="color:#d9fbfd">Keys are stored in plain files:</strong> ${parts.join(", ")}. Anything that can read or copy those files has them.
       <div style="margin-top:0.6rem"><button type="button" class="btn btn-cyan" onclick="keysMovePreview()">Move keys to the Keychain…</button></div>`);
   })();
 
@@ -3320,7 +3344,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     }
     const ok = vstatus.isDeviceShare;
     return `<div style="font-size:0.78rem;padding:0.7rem 0.85rem;background:rgba(${ok ? "74,222,128" : "248,113,113"},0.06);border:1px solid rgba(${ok ? "74,222,128" : "248,113,113"},0.2);border-radius:8px;color:${ok ? "#4ade80" : "#f87171"}">
-      ${ok ? "✓ Device-share vault ready" : "⚠ Wrong share — this is the SERVER party and will not co-sign"}
+      ${ok ? "✓ Device-share vault ready" : "Wrong share — this is the SERVER party and will not co-sign"}
       <div style="font-family:monospace;font-size:0.7rem;color:rgba(255,255,255,0.45);margin-top:0.35rem">addr ${vstatus.address}<br>party ${vstatus.localPartyId}</div>
     </div>`;
   })();
@@ -3330,7 +3354,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     <div style="display:flex;align-items:center;gap:0.75rem;padding:0.7rem 0.85rem;border:1px solid rgba(255,255,255,${vaultActive ? "0.15" : "0.07"});border-radius:8px;background:rgba(255,255,255,${vaultActive ? "0.04" : "0.02"});margin-bottom:0.5rem">
       <div style="flex:1;min-width:0">
         <div style="font-size:0.82rem;font-weight:600;color:#fafafa;display:flex;align-items:center;gap:0.5rem">
-          🔐 Vultisig MPC Vault
+          Vultisig MPC Vault
           ${vaultActive ? `<span style="font-size:0.68rem;background:rgba(168,241,247,0.1);color:#A8F1F7;border:1px solid rgba(168,241,247,0.25);border-radius:4px;padding:0.1rem 0.45rem">Active</span>` : ""}
         </div>
         <div style="font-size:0.72rem;font-family:monospace;color:rgba(255,255,255,0.35);margin-top:0.15rem">${vstatus.address.slice(0,6)}…${vstatus.address.slice(-4)} · ${vstatus.localPartyId}</div>
@@ -3427,7 +3451,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       <p style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-bottom:1.25rem">Used for Hyperliquid, Uniswap, and x402 signal payments.</p>
       ${keysCard}
       <p class="section-label" style="margin-bottom:0.75rem">Wallets</p>
-      <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#fbbf24">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be chosen for <strong>Hyperliquid</strong>: the one wallet that signs this app's Hyperliquid trades and pays for signals.</p>
+      <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#d9fbfd">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be chosen for <strong>Hyperliquid</strong>: the one wallet that signs this app's Hyperliquid trades and pays for signals.</p>
       ${vaultWalletRow}
       ${walletRows}
       ${vaultsSection.html}
@@ -3487,7 +3511,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         <button type="button" onclick="vaultCreate(this)" style="align-self:flex-start;background:#A8F1F7;color:#000;border:none;border-radius:7px;padding:0.45rem 1rem;font-size:0.78rem;font-weight:600;cursor:pointer">Create Vault →</button>
 
         <div id="vvVerifyBox" style="display:none;border-top:1px solid rgba(255,255,255,0.08);padding-top:0.75rem;margin-top:0.25rem;flex-direction:column;gap:0.5rem">
-          <div style="font-size:0.74rem;color:#fbbf24">Vault created. Enter the code emailed to you to finish — stay on this page.</div>
+          <div style="font-size:0.74rem;color:#d9fbfd">Vault created. Enter the code emailed to you to finish — stay on this page.</div>
           <div>
             <label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Verification code</label>
             <input id="vvCode" type="text" inputmode="numeric" placeholder="123456" style="width:100%;font-family:monospace;letter-spacing:0.2em" />
@@ -3545,10 +3569,10 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       ${field("Redirect URI", "SCHWAB_REDIRECT_URI", val("SCHWAB_REDIRECT_URI") || "https://127.0.0.1:4101/schwab/callback", "text",
         "Register this exact URL in your Schwab Developer app settings. Must match exactly.")}
       ${schwabStatusHtml}
-      <div style="margin-top:0.6rem;padding:0.75rem;background:rgba(251,191,36,0.04);border:1px solid rgba(251,191,36,0.15);border-radius:8px;font-size:0.75rem;color:rgba(255,255,255,0.5);line-height:1.6">
+      <div style="margin-top:0.6rem;padding:0.75rem;background:rgba(217,251,253,0.04);border:1px solid rgba(217,251,253,0.15);border-radius:8px;font-size:0.75rem;color:rgba(255,255,255,0.5);line-height:1.6">
         <strong style="color:rgba(255,255,255,0.7)">To connect:</strong><br>
         1. At <a href="https://developer.schwab.com" target="_blank" rel="noopener noreferrer" style="color:#A8F1F7">developer.schwab.com</a>, register and create your own personal (individual) app<br>
-        2. Give it this Redirect URI, exactly: <code style="color:#fbbf24">https://127.0.0.1:4101/schwab/callback</code><br>
+        2. Give it this Redirect URI, exactly: <code style="color:#d9fbfd">https://127.0.0.1:4101/schwab/callback</code><br>
         3. Copy the app's key and secret into the fields above and save<br>
         4. Press Sign in to Schwab and approve in the browser that opens<br>
         5. Schwab sends you back to this computer. The browser warns about the certificate (this app made it itself): choose to continue<br>
@@ -3583,21 +3607,21 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         ${TABS.map(t => `
           <button id="stab-btn-${t.key}" type="button" onclick="switchSTab('${t.key}')"
             style="display:flex;align-items:center;gap:0.6rem;width:100%;text-align:left;background:transparent;border:none;border-left:2px solid transparent;border-radius:0 6px 6px 0;padding:0.65rem 0.85rem;margin:0.1rem 0;font-size:0.82rem;color:rgba(255,255,255,0.45);cursor:pointer;transition:all 0.12s">
-            <span>${t.icon}</span>${t.label}
+            ${t.label}
           </button>`).join("")}
       </div>
 
       <!-- Main content -->
       <div style="flex:1;min-width:0">
         ${saved ? `<div style="color:#4ade80;font-size:0.82rem;margin-bottom:1.25rem;padding:0.6rem 0.85rem;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.2);border-radius:8px">✓ Settings saved. They apply from the next check; nothing needs restarting.</div>` : ""}
-        ${schwabAuthorized ? `<div style="color:#fbbf24;font-size:0.82rem;margin-bottom:1.25rem;padding:0.6rem 0.85rem;background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.25);border-radius:8px">✓ Schwab authorized successfully. Tokens stored and ready.</div>` : ""}
+        ${schwabAuthorized ? `<div style="color:#d9fbfd;font-size:0.82rem;margin-bottom:1.25rem;padding:0.6rem 0.85rem;background:rgba(217,251,253,0.08);border:1px solid rgba(217,251,253,0.25);border-radius:8px">✓ Schwab authorized successfully. Tokens stored and ready.</div>` : ""}
         ${error ? `<div style="color:#f87171;font-size:0.82rem;margin-bottom:1.25rem">${error}</div>` : ""}
 
         <form method="POST" action="/settings">
           ${TABS.map(t => `
             <div id="stab-pane-${t.key}" style="display:none">
               <div style="font-size:0.9rem;font-weight:700;color:#fafafa;margin-bottom:1.25rem;display:flex;align-items:center;gap:0.5rem">
-                <span style="font-size:1.1rem">${t.icon}</span>${t.label}
+                ${t.label}
               </div>
               <div style="display:flex;flex-direction:column;gap:0.85rem">
                 ${panes[t.key] || ""}
@@ -3767,7 +3791,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
           '<li>This app makes a new key on this Mac.</li>' +
           '<li>Your wallet <b>' + hlEsc(p.wallet_name) + '</b> signs one message telling Hyperliquid to approve it for account ' + hlShort(p.account) + ', under the name "' + hlEsc(p.agent_name) + '". No funds move.</li>' +
           '<li>The app checks that Hyperliquid lists the new key, then trades with it from now on.</li>' +
-          (p.replaces ? '<li style="color:#fbbf24">The key already approved under that name (' + hlShort(p.replaces) + ') stops working.</li>' : '') +
+          (p.replaces ? '<li style="color:#d9fbfd">The key already approved under that name (' + hlShort(p.replaces) + ') stops working.</li>' : '') +
         '</ul>' +
         '<p style="margin-top:0.7rem"><b>What does not change yet</b></p>' +
         '<ul style="margin:0.3rem 0 0 1.1rem;padding:0"><li>Your wallet key stays in this app until you remove it. Check that a trade works first, then remove it from this page.</li><li>Open positions and their stop orders are untouched.</li></ul>' +
@@ -3788,7 +3812,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       if (!d.ok) { hlModal('<span style="color:#f87171">' + hlEsc(d.error) + '</span>' + hlBtns()); return; }
       hlModal(
         '<p class="section-label">Remove this wallet key from the app</p>' +
-        '<p><b style="color:#fbbf24">Make sure this key is saved somewhere else first</b> (your wallet app, a password manager). This app cannot show it again or get it back.</p>' +
+        '<p><b style="color:#d9fbfd">Make sure this key is saved somewhere else first</b> (your wallet app, a password manager). This app cannot show it again or get it back.</p>' +
         '<p style="margin-top:0.7rem">Hyperliquid trading carries on with the trading-only key. These stop working from this app:</p>' +
         '<ul style="margin:0.3rem 0 0 1.1rem;padding:0">' + d.without_main_key.map(x => '<li>' + hlEsc(x) + '</li>').join('') + '</ul>' +
         '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Copies of this key that already exist in old backups of the files this app keeps are not removed by this. If that matters, move the funds to a new wallet.</p>' +
@@ -3861,7 +3885,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         + '<li>Each copy is read back from the Keychain and checked: it must give the same wallet address.</li>'
         + '<li>Only if every check passes, the keys are removed from the database file and the .env file.</li></ol>'
         + '<p>If any check fails, nothing is removed.</p>'
-        + '<p style="color:#fbbf24"><strong>Before you continue:</strong> after this, the Keychain on this Mac is the only place this app keeps these keys. Make sure each wallet is also saved somewhere of your own (your wallet app, or its recovery phrase).</p>'
+        + '<p style="color:#d9fbfd"><strong>Before you continue:</strong> after this, the Keychain on this Mac is the only place this app keeps these keys. Make sure each wallet is also saved somewhere of your own (your wallet app, or its recovery phrase).</p>'
         + '<p style="color:rgba(255,255,255,0.55)">This protects against copies of the app&#39;s files. It does not stop a program running under your Mac login from asking the Keychain.</p>'
         + '<p style="margin-top:0.9rem">Type <strong>MOVE</strong> to confirm: <input id="keysMoveConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
         + hlBtns('<button class="modal-confirm-green" onclick="keysMoveRun(this)">Move keys</button>'));
@@ -3873,7 +3897,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       if (!d.ok) { btn.disabled = false; btn.textContent = 'Move keys'; return showToast(d.error || 'Failed', 'err'); }
       const moved = d.moved.map(w => '<li><strong>' + hlEsc(w.name) + '</strong> ' + hlShort(w.address) + ' — checked</li>').join('');
       const left = d.leftover_files.length
-        ? '<p style="color:#fbbf24"><strong>Other files in the app folder still contain one of these keys:</strong></p><ul style="margin:0.4rem 0 0.9rem 1.2rem">' + d.leftover_files.map(f => '<li>' + hlEsc(f) + '</li>').join('') + '</ul><p>The app does not use them. Delete them if you do not need them.</p>'
+        ? '<p style="color:#d9fbfd"><strong>Other files in the app folder still contain one of these keys:</strong></p><ul style="margin:0.4rem 0 0.9rem 1.2rem">' + d.leftover_files.map(f => '<li>' + hlEsc(f) + '</li>').join('') + '</ul><p>The app does not use them. Delete them if you do not need them.</p>'
         : '<p style="color:#4ade80">Looked through the app folder and its data folder: none of the old keys were found in any file.</p>';
       hlModal('<h3 style="margin:0 0 0.8rem;font-size:1rem">Keys moved</h3>'
         + (moved ? '<ul style="margin:0.4rem 0 0.9rem 1.2rem">' + moved + '</ul>' : '')
@@ -3943,7 +3967,7 @@ function addStrategyPage(error = "") {
               <option value="1">1x</option><option value="2">2x</option><option value="3">3x</option>
               <option value="5">5x</option><option value="10">10x</option><option value="20">20x</option><option value="50">50x</option>
             </select>
-            <div id="as_leverage_note" style="font-size:0.67rem;color:#fbbf24;margin-top:0.2rem"></div>
+            <div id="as_leverage_note" style="font-size:0.67rem;color:#d9fbfd;margin-top:0.2rem"></div>
           </div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem">
@@ -4304,7 +4328,7 @@ async function handleSubscribeStrategy(body) {
 
   const calls = Math.round((60 / interval_minutes) * 24 * days);
   const priceUsd = (Math.round(calls * 0.01 * 100) / 100).toFixed(2);
-  console.log(`[subscribe] 💳 Paying $${priceUsd} USDC on ${networkCfg.label ?? serverNetwork}`);
+  console.log(`[subscribe] Paying $${priceUsd} USDC on ${networkCfg.label ?? serverNetwork}`);
 
   const paymentPayload = await client.createPaymentPayload(paymentRequired);
   const paymentHeader = encodePaymentSignatureHeader(paymentPayload);
@@ -4534,7 +4558,6 @@ async function premiumFadePage() {
   if (!process.env.AGENT_API_KEY) {
     return shell("Premium Fade", `
       <div class="card" style="text-align:center;padding:3rem">
-        <div style="font-size:2rem;margin-bottom:1rem">🔑</div>
         <p style="color:rgba(255,255,255,0.5);margin-bottom:1rem">Add your AgentSignal API key in Settings to access Premium Fade signals.</p>
         <a href="/settings" style="color:#A8F1F7;font-size:0.82rem">Go to Settings →</a>
       </div>`, "premium-fade");
@@ -4544,8 +4567,7 @@ async function premiumFadePage() {
     const tierLabel = user?.tier ?? "unknown";
     return shell("Premium Fade", `
       <div class="card" style="text-align:center;padding:3rem">
-        <div style="font-size:2rem;margin-bottom:1rem">🚫</div>
-        <p style="color:rgba(255,255,255,0.5);margin-bottom:0.5rem">Premium Fade signals require an <strong style="color:#fbbf24">Alpha</strong> subscription.</p>
+        <p style="color:rgba(255,255,255,0.5);margin-bottom:0.5rem">Premium Fade signals require an <strong style="color:#d9fbfd">Alpha</strong> subscription.</p>
         <p style="color:rgba(255,255,255,0.3);font-size:0.78rem;margin-bottom:1rem">Your current tier: <strong>${tierLabel}</strong></p>
         <a href="https://agentsignal.app/account" target="_blank" rel="noopener noreferrer" style="color:#A8F1F7;font-size:0.82rem">Upgrade at agentsignal.app →</a>
       </div>`, "premium-fade");
@@ -4624,7 +4646,7 @@ async function premiumFadePage() {
       <td style="font-weight:600">${occ.underlying} <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">$${occ.strike % 1 === 0 ? occ.strike.toFixed(0) : occ.strike.toFixed(2)} ${occ.type.toUpperCase()}</span></td>
       <td style="font-size:0.75rem;color:rgba(255,255,255,0.5)">${occ.expiry}</td>
       <td style="text-align:right">${shortQty}</td>
-      <td style="text-align:right;color:#fbbf24">$${entry.toFixed(2)}</td>
+      <td style="text-align:right;color:#d9fbfd">$${entry.toFixed(2)}</td>
       <td style="text-align:right;color:rgba(255,255,255,0.6)">$${current.toFixed(2)}</td>
       <td style="text-align:right;color:${pnlColor};font-weight:600">${unrealPnl >= 0 ? "+" : ""}$${Math.abs(unrealPnl).toFixed(2)}</td>
       <td style="text-align:right;color:${dayPnl >= 0 ? "#4ade80" : "#f87171"}">${dayPnl >= 0 ? "+" : ""}$${Math.abs(dayPnl).toFixed(2)}</td>
@@ -4667,7 +4689,6 @@ async function premiumFadePage() {
     <div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1.5rem">
       <div>
         <div style="display:flex;align-items:center;gap:0.6rem">
-          <span style="color:#A8F1F7;font-size:1.4rem">📉</span>
           <h1 style="font-size:1.6rem;font-weight:700;color:#fafafa;letter-spacing:-0.03em">Premium Fade</h1>
         </div>
         <p style="font-size:0.8rem;color:rgba(255,255,255,0.5);margin-top:0.3rem">Scans options chains for overnight premium spikes. Score ≥ 6 = consider writing covered calls.</p>
@@ -4679,7 +4700,7 @@ async function premiumFadePage() {
       </div>
     </div>
 
-    ${fetchError ? `<div style="color:#f87171;margin-bottom:1rem;font-size:0.82rem">⚠ ${fetchError}</div>` : ""}
+    ${fetchError ? `<div style="color:#f87171;margin-bottom:1rem;font-size:0.82rem">${fetchError}</div>` : ""}
 
     <!-- Summary bar -->
     <div class="card" style="margin-bottom:1rem">
@@ -4690,9 +4711,9 @@ async function premiumFadePage() {
           <span style="font-weight:700">${allSignals.length}</span>
         </div>
         <div style="display:flex;align-items:center;gap:0.5rem">
-          <span style="height:8px;width:8px;border-radius:50%;background:#fbbf24"></span>
+          <span style="height:8px;width:8px;border-radius:50%;background:#d9fbfd"></span>
           <span style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.5)">Elevated (≥6)</span>
-          <span style="font-weight:700;color:#fbbf24">${highScore.length}</span>
+          <span style="font-weight:700;color:#d9fbfd">${highScore.length}</span>
         </div>
         <div style="display:flex;align-items:center;gap:0.5rem">
           <span style="height:8px;width:8px;border-radius:50%;background:#A8F1F7"></span>
@@ -4708,7 +4729,7 @@ async function premiumFadePage() {
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem 1.5rem;font-size:0.78rem">
         <span style="font-size:0.66rem;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.4)">Score key</span>
         <span style="display:flex;align-items:center;gap:0.4rem"><span style="border-radius:999px;padding:0.1rem 0.5rem;border:1px solid rgba(161,161,170,0.4);background:rgba(161,161,170,0.15);color:#a1a1aa">1–5</span><span style="color:rgba(255,255,255,0.5)">Normal — no action</span></span>
-        <span style="display:flex;align-items:center;gap:0.4rem"><span style="border-radius:999px;padding:0.1rem 0.5rem;border:1px solid rgba(251,191,36,0.4);background:rgba(251,191,36,0.15);color:#fbbf24">6–7</span><span style="color:rgba(255,255,255,0.5)">Elevated — consider writing calls</span></span>
+        <span style="display:flex;align-items:center;gap:0.4rem"><span style="border-radius:999px;padding:0.1rem 0.5rem;border:1px solid rgba(217,251,253,0.4);background:rgba(217,251,253,0.15);color:#d9fbfd">6–7</span><span style="color:rgba(255,255,255,0.5)">Elevated — consider writing calls</span></span>
         <span style="display:flex;align-items:center;gap:0.4rem"><span style="border-radius:999px;padding:0.1rem 0.5rem;border:1px solid rgba(168,241,247,0.4);background:rgba(168,241,247,0.15);color:#A8F1F7">8–10</span><span style="color:rgba(255,255,255,0.5)">Extreme spike — strong fade opportunity</span></span>
       </div>
     </div>
@@ -4758,7 +4779,6 @@ async function premiumFadePage() {
         <span id="fadeCount" style="font-size:0.62rem;padding:0.1rem 0.4rem;border-radius:4px;background:rgba(168,241,247,0.1);color:#A8F1F7;font-weight:600"></span>
       </div>
       <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
-        <span style="color:rgba(255,255,255,0.4);font-size:0.78rem">⚲</span>
         <select id="fadeTicker" onchange="_fTicker=this.value;renderFade()" style="border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:transparent;padding:0.25rem 0.6rem;font-size:0.75rem;color:rgba(255,255,255,0.7)">${tickerOpts}</select>
         <div style="display:flex;border-radius:8px;border:1px solid rgba(255,255,255,0.12);overflow:hidden;font-size:0.75rem">
           <button type="button" data-ft="all"  onclick="setFType('all',this)"  class="ftype-btn" style="padding:0.25rem 0.6rem;background:rgba(168,241,247,0.1);color:#A8F1F7;border:none;cursor:pointer">Calls + Puts</button>
@@ -4800,19 +4820,19 @@ async function premiumFadePage() {
     }
     function scoreBadge(score){
       if(score==null) return '<span style="color:rgba(255,255,255,0.3)">—</span>';
-      var c = score>=8?['rgba(168,241,247,0.15)','rgba(168,241,247,0.4)','#A8F1F7']:score>=6?['rgba(251,191,36,0.15)','rgba(251,191,36,0.4)','#fbbf24']:['rgba(161,161,170,0.15)','rgba(161,161,170,0.4)','#a1a1aa'];
+      var c = score>=8?['rgba(168,241,247,0.15)','rgba(168,241,247,0.4)','#A8F1F7']:score>=6?['rgba(217,251,253,0.15)','rgba(217,251,253,0.4)','#d9fbfd']:['rgba(161,161,170,0.15)','rgba(161,161,170,0.4)','#a1a1aa'];
       return '<span style="border-radius:999px;padding:0.1rem 0.5rem;font-size:0.7rem;font-weight:500;border:1px solid '+c[1]+';background:'+c[0]+';color:'+c[2]+';font-variant-numeric:tabular-nums">'+score+'</span>';
     }
     function velDisplay(pct){
       if(pct==null) return '<span style="color:rgba(255,255,255,0.3)">—</span>';
-      var abs=Math.abs(pct), col=abs>=100?'#A8F1F7':abs>=50?'#fbbf24':'rgba(255,255,255,0.5)';
+      var abs=Math.abs(pct), col=abs>=100?'#A8F1F7':abs>=50?'#d9fbfd':'rgba(255,255,255,0.5)';
       return '<span style="font-family:monospace;font-weight:600;color:'+col+';font-variant-numeric:tabular-nums">'+(pct>0?'+':'')+pct.toFixed(0)+'%</span>';
     }
     function writeBadge(score,type){
       if(!score||score<3) return '';
       var ext=score>=8, mod=score>=6, c, label;
-      if(type==='call'){ c=ext?['rgba(168,241,247,0.15)','rgba(168,241,247,0.4)','#A8F1F7']:mod?['rgba(251,191,36,0.1)','rgba(251,191,36,0.3)','#fde047']:['rgba(161,161,170,0.1)','rgba(161,161,170,0.3)','#a1a1aa']; label=ext?'Write Calls':mod?'Consider Writing':'Watch'; }
-      else { c=ext?['rgba(248,113,113,0.15)','rgba(248,113,113,0.4)','#f87171']:mod?['rgba(251,146,60,0.1)','rgba(251,146,60,0.3)','#fdba74']:['rgba(161,161,170,0.1)','rgba(161,161,170,0.3)','#a1a1aa']; label=ext?'Write Puts':mod?'Consider Writing':'Watch'; }
+      if(type==='call'){ c=ext?['rgba(168,241,247,0.15)','rgba(168,241,247,0.4)','#A8F1F7']:mod?['rgba(217,251,253,0.1)','rgba(217,251,253,0.3)','#d9fbfd']:['rgba(161,161,170,0.1)','rgba(161,161,170,0.3)','#a1a1aa']; label=ext?'Write Calls':mod?'Consider Writing':'Watch'; }
+      else { c=ext?['rgba(248,113,113,0.15)','rgba(248,113,113,0.4)','#f87171']:mod?['rgba(248,113,113,0.1)','rgba(248,113,113,0.3)','#d9fbfd']:['rgba(161,161,170,0.1)','rgba(161,161,170,0.3)','#a1a1aa']; label=ext?'Write Puts':mod?'Consider Writing':'Watch'; }
       return '<span style="display:inline-flex;align-items:center;gap:0.25rem;border-radius:999px;padding:0.1rem 0.5rem;font-size:0.6rem;font-weight:600;white-space:nowrap;border:1px solid '+c[1]+';background:'+c[0]+';color:'+c[2]+'">✎ '+label+'</span>';
     }
     function fmtDateMD(iso){ try { return new Date(iso).toLocaleDateString('en-US',{month:'short',day:'numeric'}); } catch(e){ return iso; } }
@@ -4870,7 +4890,7 @@ async function premiumFadePage() {
         var sc   = STATUS_COLOR[s.status] || 'rgba(255,255,255,0.5)';
         var sl   = STATUS_LABEL[s.status] || s.status;
         var writeBtn = (s.status==='open' && SCHWAB_READY && s.ticker && s.option_type && s.strike && s.expiration)
-          ? '<button onclick="openFadeModal(\\''+s.ticker+'\\',\\''+s.option_type+'\\','+Number(s.strike)+',\\''+s.expiration+'\\',\\'SELL_TO_OPEN\\',this)" style="font-size:0.66rem;padding:0.2rem 0.55rem;border-radius:5px;border:1px solid rgba(251,191,36,0.35);background:rgba(251,191,36,0.07);color:#fbbf24;cursor:pointer;white-space:nowrap">Write</button>'
+          ? '<button onclick="openFadeModal(\\''+s.ticker+'\\',\\''+s.option_type+'\\','+Number(s.strike)+',\\''+s.expiration+'\\',\\'SELL_TO_OPEN\\',this)" style="font-size:0.66rem;padding:0.2rem 0.55rem;border-radius:5px;border:1px solid rgba(217,251,253,0.35);background:rgba(217,251,253,0.07);color:#d9fbfd;cursor:pointer;white-space:nowrap">Write</button>'
           : '';
         return '<tr>'+
           '<td style="font-size:0.74rem;color:rgba(255,255,255,0.5)">'+fmtDateMD(s.signal_date)+'</td>'+
@@ -4881,7 +4901,7 @@ async function premiumFadePage() {
           '<td style="text-align:right">'+velDisplay(s.velocity_pct)+'</td>'+
           '<td>'+scoreBadge(s.velocity_score)+'</td>'+
           '<td style="text-align:right;font-family:monospace;color:rgba(255,255,255,0.6)">'+iv+'</td>'+
-          '<td style="text-align:right;font-family:monospace;color:#fbbf24">'+prem+'</td>'+
+          '<td style="text-align:right;font-family:monospace;color:#d9fbfd">'+prem+'</td>'+
           '<td><span style="color:'+sc+';font-size:0.7rem;font-weight:600">'+sl+'</span></td>'+
           '<td><div style="display:flex;align-items:center;gap:0.4rem">'+writeBadge(s.velocity_score,s.option_type)+writeBtn+'</div></td>'+
         '</tr>';
@@ -4956,7 +4976,7 @@ async function premiumFadePage() {
 
         var isSTO = instruction === 'SELL_TO_OPEN';
         var typeLabel = type[0].toUpperCase() + type.slice(1).toLowerCase();
-        var accentColor = isSTO ? '#fbbf24' : '#f87171';
+        var accentColor = isSTO ? '#d9fbfd' : '#f87171';
 
         document.getElementById('fadeWriteTitle').textContent = isSTO ? 'Sell to Open' : 'Buy to Close';
         document.getElementById('fadeWriteDetails').innerHTML =
@@ -5054,9 +5074,16 @@ function renderUniswapPage() {
 .uni-table tbody tr:hover td { background: rgba(255,255,255,0.04); }
 .uni-badge-inrange { background: rgba(74,222,128,0.1); color: #4ade80; border: 1px solid rgba(74,222,128,0.25); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
 .uni-badge-outrange { background: rgba(248,113,113,0.1); color: #f87171; border: 1px solid rgba(248,113,113,0.25); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
+.rg { display: inline-flex; flex-direction: column; gap: 0.3rem; width: 7.5rem; vertical-align: middle; }
+.rg-bar { position: relative; height: 6px; border-radius: 999px; background: linear-gradient(90deg, #12434b, #1f9fb0 25%, #d9fbfd 50%, #1f9fb0 75%, #12434b); }
+.rg-bar i { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #0a0a0a; }
+.rg span { font-size: 0.66rem; color: rgba(255,255,255,0.55); white-space: nowrap; }
+.rg.out .rg-bar { background: rgba(248,113,113,0.25); }
+.rg.out .rg-bar i { background: #f87171; }
+.rg.out span { color: #f87171; }
 .uni-badge-closed { background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.35); border: 1px solid rgba(255,255,255,0.1); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; white-space: nowrap; }
-.uni-badge-v4 { background: rgba(167,139,250,0.12); color: #a78bfa; border: 1px solid rgba(167,139,250,0.25); padding: 0.12rem 0.4rem; border-radius: 4px; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 0.35rem; }
-.uni-badge-v3 { background: rgba(99,179,237,0.1); color: #63b3ed; border: 1px solid rgba(99,179,237,0.25); padding: 0.12rem 0.4rem; border-radius: 4px; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 0.35rem; }
+.uni-badge-v4 { background: rgba(111,219,230,0.12); color: #6fdbe6; border: 1px solid rgba(111,219,230,0.25); padding: 0.12rem 0.4rem; border-radius: 4px; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 0.35rem; }
+.uni-badge-v3 { background: rgba(56,192,207,0.1); color: #38c0cf; border: 1px solid rgba(56,192,207,0.25); padding: 0.12rem 0.4rem; border-radius: 4px; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 0.35rem; }
 .uni-expand-row td { background: rgba(0,0,0,0.25); border-bottom: 1px solid rgba(255,255,255,0.08); }
 .uni-detail-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; font-size: 0.78rem; }
 @media (max-width: 640px) { .uni-detail-grid { grid-template-columns: 1fr; } }
@@ -5133,14 +5160,14 @@ ${COSMOS_ACTIONS_CSS}
 <div id="uniSummary" class="uni-summary" style="display:none">
   <div class="uni-stat"><div class="label">Positions</div><div class="value" id="sumCount" style="color:#fafafa">—</div></div>
   <div class="uni-stat"><div class="label">In Range</div><div class="value" id="sumInRange" style="color:#4ade80">—</div></div>
-  <div class="uni-stat"><div class="label">Total Liquidity</div><div class="value" id="sumLiquidity" style="color:#a78bfa">—</div></div>
+  <div class="uni-stat"><div class="label">Total Liquidity</div><div class="value" id="sumLiquidity" style="color:#6fdbe6">—</div></div>
   <div class="uni-stat"><div class="label">Uncollected Fees</div><div class="value" id="sumFees" style="color:#A8F1F7">—</div></div>
   <div class="uni-stat" id="sumStakedWrap" style="display:none"><div class="label">Total Staked</div><div class="value" id="sumStaked" style="color:#4ade80">—</div></div>
   <div class="uni-stat" id="sumClaimableWrap" style="display:none"><div class="label">Claimable Rewards</div><div class="value" id="sumClaimable" style="color:#A8F1F7">—</div></div>
 </div>
 
 <div id="uniError" style="display:none;align-items:center;gap:0.75rem;padding:0.85rem 1rem;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);border-radius:8px;color:#f87171;font-size:0.82rem;margin-bottom:1rem">
-  ⚠ <span id="uniErrorMsg"></span>
+  <span id="uniErrorMsg"></span>
 </div>
 
 <details class="yl-chain" id="ychain-base" open>
@@ -5185,9 +5212,21 @@ function uColorClass(n) { return n === null ? '' : n >= 0 ? 'color:#4ade80' : 'c
 function uStatusBadge(pos) {
   if (!pos.hasLiquidity) return '<span class="uni-badge-closed">Closed</span>';
   if (pos.inRange === null) return '<span class="uni-badge-closed">Unknown</span>';
-  return pos.inRange
-    ? '<span class="uni-badge-inrange">In Range</span>'
-    : '<span class="uni-badge-outrange">Out of Range</span>';
+  const lo = Number(pos.tickLower), hi = Number(pos.tickUpper), now = pos.currentTick == null ? NaN : Number(pos.currentTick);
+  if (!isFinite(now) || !(hi > lo)) return pos.inRange ? '<span class="uni-badge-inrange">In Range</span>' : '<span class="uni-badge-outrange">Out of Range</span>';
+  return uRangeGauge((now - lo) / (hi - lo), pos.inRange, now < lo ? lo - now : now - hi);
+}
+// Where the price sits in the range: bright in the middle, cooling to the edges. Min is left, max is right.
+function uRangeGauge(at, inRange, ticksOut) {
+  const x = Math.max(0, Math.min(1, at)) * 100;
+  let words, tone = '';
+  if (!inRange) {
+    const away = (Math.pow(1.0001, Math.max(0, ticksOut)) - 1) * 100;
+    words = (at < 0.5 ? 'Below' : 'Above') + ' range ' + (away < 0.1 ? '' : 'by ' + away.toFixed(1) + '%');
+    tone = ' out';
+  } else words = at < 0.15 ? 'Near min' : at > 0.85 ? 'Near max' : 'In range';
+  const tip = inRange ? Math.round(at * 100) + '% of the way from min to max' : 'Out of range: earning no fees';
+  return '<div class="rg' + tone + '" title="' + tip + '" role="img" aria-label="' + words + '. ' + tip + '"><div class="rg-bar"><i style="left:' + x.toFixed(1) + '%"></i></div><span>' + words + '</span></div>';
 }
 function uVersionBadge(v) {
   return v === 'v4' ? '<span class="uni-badge-v4">v4</span>' : '<span class="uni-badge-v3">v3</span>';
@@ -5316,8 +5355,8 @@ function renderUniTable(positions, tbodyId) {
     return;
   }
   tbody.innerHTML = positions.map((p, idx) => {
-    const avatarBg0 = ['#4f46e5','#7c3aed','#0891b2','#059669','#d97706'][idx % 5];
-    const avatarBg1 = ['#7c3aed','#0891b2','#059669','#d97706','#4f46e5'][(idx + 2) % 5];
+    const avatarBg0 = ['#17808f','#17808f','#1f9fb0','#17808f','#1f9fb0'][idx % 5];
+    const avatarBg1 = ['#17808f','#1f9fb0','#17808f','#1f9fb0','#17808f'][(idx + 2) % 5];
     const liqVal = p.totalLiquidityUsd !== null ? uFmt(p.totalLiquidityUsd) : '—';
     const liqSub = p.totalLiquidityUsd !== null && (p.amount0 > 0 || p.amount1 > 0)
       ? '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.1rem">' +
@@ -5636,7 +5675,7 @@ loadPositions();
       const contracts = listStakingContracts();
       if (!contracts.length) return `<p class="hint">No staking contracts. Add one above.</p>`;
       const CHAIN_LABELS = { base: 'Base', arbitrum: 'Arbitrum', ethereum: 'Ethereum', robinhood: 'Robinhood Chain' };
-      const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#64a0fa', ethereum: '#967cfa', robinhood: '#c3f53c' };
+      const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#38c0cf', ethereum: '#6fdbe6', robinhood: '#d9fbfd' };
       return contracts.map(c => `
         <div id="staking-row-${c.id}" style="display:flex;align-items:center;gap:0.75rem;padding:0.75rem 1rem;border-radius:10px;margin-bottom:0.5rem;background:rgba(255,255,255,0.045)">
           <span style="font-size:0.7rem;background:rgba(255,255,255,0.06);color:${CHAIN_COLORS[c.chain]||'#A8F1F7'};border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:0.1rem 0.45rem;flex-shrink:0">${CHAIN_LABELS[c.chain]||c.chain}</span>
@@ -5862,7 +5901,8 @@ const server = createServer(async (req, res) => {
 
     if (url === "/" || url === "") return redirect("/portfolio");
 
-    if (url === "/portfolio") return send(await portfolioPage());
+    if (url === "/portfolio") return send((await import("./loading-page.mjs")).loadingPage("/portfolio?ready=1"));
+    if (url === "/portfolio?ready=1") return send(await portfolioPage());
     if (url === "/positions") return redirect("/strategies?tab=positions");          // positions are a tab of Strategies
     if (url === "/strategies") return send(await strategiesPage());
     if (url === "/strategies?tab=positions") return send(await positionsPage());
@@ -6905,6 +6945,19 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
 
+    if (url.startsWith("/api/schwab/info") && method === "GET" || (url === "/api/schwab/order-preview" || url === "/api/schwab/order") && method === "POST") {
+      try {
+        const client = getSchwabClient();
+        if (!client?.isAuthorized()) return json({ ok: false, error: "Schwab not authorized" });
+        const so = await import("./schwab-orders.mjs");
+        if (method === "GET") return json({ ok: true, ...await so.symbolInfo(new URL("http://x" + url).searchParams.get("symbol"), { client }) });
+        const input = JSON.parse(await readBody());
+        if (url === "/api/schwab/order") return json({ ok: true, ...await so.placeOrder(input, { client }) });
+        const { summary, warnings } = await so.previewOrder(input, { client });
+        return json({ ok: true, summary, warnings });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
     if (url.startsWith("/schwab/option-mid") && method === "GET") {
       try {
         const sc = getSchwabClient();
@@ -6969,7 +7022,7 @@ const server = createServer(async (req, res) => {
           if (contracts.length) byExpiry[expDate] = contracts.sort((a, b) => a.strike - b.strike);
         }
         const expirations = Object.keys(byExpiry).sort();
-        return json({ expirations, byExpiry });
+        return json({ expirations, byExpiry, underlying: raw.underlyingPrice ?? null });
       } catch (e) { return json({ error: e.message }, 500); }
     }
 
@@ -7239,7 +7292,7 @@ export function startServer({ port = PORT, token = null } = {}) {
   return new Promise((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
     server.listen(port, HOST, () => {
-      console.log(`\n🤖 AgentSignal Trader Dashboard`);
+      console.log(`\nAgentSignal Trader Dashboard`);
       // The link with the token is printed only when no app handed one in.
       console.log(token ? `   http://127.0.0.1:${port} (opened by the app)\n` : `   http://127.0.0.1:${port}/?t=${ACCESS_TOKEN}\n   Open it with that link: the dashboard does not answer without it.\n`);
       resolveListen({ port, host: HOST, token: ACCESS_TOKEN });

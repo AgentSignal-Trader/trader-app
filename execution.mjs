@@ -47,7 +47,7 @@ function assetOf(strategy) {
 // Open an alert for a human (dashboard banner / desktop notification).
 // Dry runs only log it.
 function alert(strategy, code, message, level = "critical") {
-  console.warn(`[trader] 🚨 ${message}`);
+  console.warn(`[trader] ${message}`);
   if (isDryRun()) return;
   raiseAlert({ strategy_id: strategy?.id ?? "", code, message, level });
 }
@@ -82,7 +82,7 @@ async function getVaultSigner() {
   if (!vultFilePath) throw new Error("VAULT_ACTIVE=true but VULT_FILE_PATH is not set — create/import a vault from the dashboard");
   const { loadVultisigAccount } = await import("./vultisig-account.mjs");
   _vaultSigner = await loadVultisigAccount({ vultPath: vultFilePath, password: (await import("./key-migration.mjs")).vaultPassword() });
-  console.log(`[trader] 🔐 Vultisig MPC vault active — signing as ${_vaultSigner.address}`);
+  console.log(`[trader] Vultisig MPC vault active — signing as ${_vaultSigner.address}`);
   return _vaultSigner;
 }
 
@@ -361,7 +361,7 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
     // with one open, the exit rules are checked here and the gates do not matter.
     const gate = hasPosition ? null : serverOnlyGate(risk);
     if (gate) {
-      console.log(`[trader] 📡 ${gate} gate configured — deferring entry signal to server`);
+      console.log(`[trader] ${gate} gate configured — deferring entry signal to server`);
       return null;
     }
 
@@ -496,7 +496,7 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
         return `${fld.toUpperCase()}(${period},${iv})=${v?.toFixed(2)}`;
       })
       .join(" ");
-    console.log(`[trader] 📊 Local eval: ${asset} @ $${price.toLocaleString()}${indLog ? " | " + indLog : ""} | pos: ${hasPosition ? "open" : "flat"} → ${signal}`);
+    console.log(`[trader] Local eval: ${asset} @ $${price.toLocaleString()}${indLog ? " | " + indLog : ""} | pos: ${hasPosition ? "open" : "flat"} → ${signal}`);
     return { signal, price };
   } catch (err) {
     console.warn(`[trader] Local eval failed: ${err.message}`);
@@ -563,7 +563,7 @@ export async function subscribeStrategy(strategyId, intervalMinutes, period) {
 
   const calls = Math.round((60 / intervalMinutes) * 24 * days);
   const priceUsd = (Math.round(calls * 0.01 * 100) / 100).toFixed(2);
-  console.log(`[trader] 🔄 Auto-renewing ${period} subscription for strategy ${strategyId} — $${priceUsd}`);
+  console.log(`[trader] Auto-renewing ${period} subscription for strategy ${strategyId} — $${priceUsd}`);
 
   const paymentPayload = await client.createPaymentPayload(paymentRequired);
   const paymentHeader = encodePaymentSignatureHeader(paymentPayload);
@@ -612,7 +612,7 @@ export async function confirmEntry(strategy, signal, exchange) {
 
     // ── Layer 3: ATR volatility regime ───────────────────────────────────
     if (atr14 != null && atr50 != null && atr14 > atr50 * 1.5) {
-      console.log(`[trader] 🚫 Gate L3 blocked ${signal} — elevated volatility (ATR14 ${atr14.toFixed(4)} > 1.5×ATR50 ${atr50.toFixed(4)})`);
+      console.log(`[trader] Gate L3 blocked ${signal} — elevated volatility (ATR14 ${atr14.toFixed(4)} > 1.5×ATR50 ${atr50.toFixed(4)})`);
       return null;
     }
 
@@ -628,7 +628,7 @@ export async function confirmEntry(strategy, signal, exchange) {
         const cur  = parseFloat(btcRaw[btcRaw.length - 1].c);
         const chg  = (cur - prev) / prev;
         if (chg < -0.025) {
-          console.log(`[trader] 🚫 Gate L4 blocked ${signal} — BTC down ${(chg * 100).toFixed(1)}% in last 4h (macro risk)`);
+          console.log(`[trader] Gate L4 blocked ${signal} — BTC down ${(chg * 100).toFixed(1)}% in last 4h (macro risk)`);
           return null;
         }
       }
@@ -642,10 +642,10 @@ export async function confirmEntry(strategy, signal, exchange) {
       slPct = Math.max(3, Math.min(15, parseFloat((1.5 * atr14 / price * 100).toFixed(2))));
     }
 
-    console.log(`[trader] ✅ Entry gate passed — ATR14/50 ${atr14?.toFixed(4)}/${atr50?.toFixed(4)} | ${fixed ? "fixed" : "adaptive"} SL ${slPct.toFixed(2)}%`);
+    console.log(`[trader] Entry gate passed — ATR14/50 ${atr14?.toFixed(4)}/${atr50?.toFixed(4)} | ${fixed ? "fixed" : "adaptive"} SL ${slPct.toFixed(2)}%`);
     return { slPct: fixed ? null : slPct };
   } catch (err) {
-    console.warn(`[trader] ⚠️  Entry gate error: ${err.message} — allowing entry`);
+    console.warn(`[trader] Entry gate error: ${err.message} — allowing entry`);
     return { slPct: strategy.sl_pct }; // fail open
   }
 }
@@ -678,7 +678,7 @@ export async function fetchSignal(strategy) {
     if (probe.ok) {
       const data = await probe.json();
       const network = AGENT_API_KEY ? "api_key" : "bypass";
-      console.log(`[trader] ✅ Signal fetched for ${strategyId} (${network}): ${data.signal}`);
+      console.log(`[trader] Signal fetched for ${strategyId} (${network}): ${data.signal}`);
       logFetch({ strategy_id: strategyId, network, cost_usd: 0 });
       clearAlert({ id: strategyId }, "signal_fetch_failed");
       return data;
@@ -699,7 +699,7 @@ export async function fetchSignal(strategy) {
         const retried = await fetch(url, { headers: { "X-Wallet-Address": account.address } });
         if (retried.ok) {
           const data = await retried.json();
-          console.log(`[trader] ✅ Signal fetched for ${strategyId} (auto-renewed ${subPeriod}): ${data.signal}`);
+          console.log(`[trader] Signal fetched for ${strategyId} (auto-renewed ${subPeriod}): ${data.signal}`);
           logFetch({ strategy_id: strategyId, network: "subscription", cost_usd: 0 });
           clearAlert({ id: strategyId }, "signal_fetch_failed");
           return data;
@@ -708,15 +708,15 @@ export async function fetchSignal(strategy) {
         console.warn(`[trader] Auto-renew failed: ${e.message} — falling back to per-call`);
       }
     } else if (subStillValid) {
-      console.log(`[trader] 📋 Subscription valid until ${subExpiresAt} — skipping auto-renew`);
+      console.log(`[trader] Subscription valid until ${subExpiresAt} — skipping auto-renew`);
     }
 
     // Warn if falling back to per-call — subscription missing or expired
     const subExpired = subExpiresAt && new Date(subExpiresAt) <= new Date();
     if (subExpired) {
-      console.warn(`[trader] ⚠️  Subscription expired ${subExpiresAt} — paying per-call. Renew from the dashboard.`);
+      console.warn(`[trader] Subscription expired ${subExpiresAt} — paying per-call. Renew from the dashboard.`);
     } else if (!subPeriod) {
-      console.warn(`[trader] ⚠️  No subscription set for ${strategyId} — paying per-call. Set one from the dashboard.`);
+      console.warn(`[trader] No subscription set for ${strategyId} — paying per-call. Set one from the dashboard.`);
     }
 
     // Step 2: decode payment requirement — network comes FROM the server's 402 response
@@ -735,7 +735,7 @@ export async function fetchSignal(strategy) {
     const evmScheme = new ExactEvmScheme(signer);
     client.register(serverNetwork, evmScheme);
 
-    console.warn(`[trader] 💳 Per-call payment on ${networkCfg.label ?? serverNetwork} ($0.01)`);
+    console.warn(`[trader] Per-call payment on ${networkCfg.label ?? serverNetwork} ($0.01)`);
 
     // Step 4: create and sign payment payload
     const paymentPayload = await client.createPaymentPayload(paymentRequired);
@@ -755,7 +755,7 @@ export async function fetchSignal(strategy) {
       throw new Error(`Signal API ${res.status} after payment`);
     }
     const data = await res.json();
-    console.log(`[trader] ✅ Signal fetched for ${strategyId}: ${data.signal}`);
+    console.log(`[trader] Signal fetched for ${strategyId}: ${data.signal}`);
     logFetch({ strategy_id: strategyId, network: serverNetwork, cost_usd: 0.01 });
     clearAlert({ id: strategyId }, "signal_fetch_failed");
     return data;
@@ -811,7 +811,7 @@ export async function checkTpTrail(strategy, exchangeIn) {
       };
       if (dry) state = { ...init, trail_mode: 0, high_water: null };
       else { setTpState(init); state = getTpState(strategy.id); }
-      console.log(`[trader] 📊 Auto-initialized TP for ${strategy.name}: entry $${entryPrice.toLocaleString()} → TP $${init.tp_price.toLocaleString()}`);
+      console.log(`[trader] Auto-initialized TP for ${strategy.name}: entry $${entryPrice.toLocaleString()} → TP $${init.tp_price.toLocaleString()}`);
     }
   }
   if (!state) return false;
@@ -823,7 +823,7 @@ export async function checkTpTrail(strategy, exchangeIn) {
     // Waiting for TP to be hit
     const hit = isLong ? price >= state.tp_price : price <= state.tp_price;
     if (hit) {
-      console.log(`[trader] 🎯 TP hit @ $${price.toLocaleString()} (target $${state.tp_price.toLocaleString()}) — switching to trail`);
+      console.log(`[trader] TP hit @ $${price.toLocaleString()} (target $${state.tp_price.toLocaleString()}) — switching to trail`);
       if (!dry) updateTpTrailMode(strategy.id, price);
     }
     return false;
@@ -835,12 +835,12 @@ export async function checkTpTrail(strategy, exchangeIn) {
   if (best !== state.high_water && !dry) updateTpHighWater(strategy.id, best);
 
   const stopPrice = best * (1 - dir * state.trail_pct / 100);
-  console.log(`[trader] 📈 Trail (${isLong ? "long" : "short"}): price $${price.toLocaleString()} | best $${best.toLocaleString()} | stop $${stopPrice.toLocaleString()}`);
+  console.log(`[trader] Trail (${isLong ? "long" : "short"}): price $${price.toLocaleString()} | best $${best.toLocaleString()} | stop $${stopPrice.toLocaleString()}`);
 
   const triggered = isLong ? price <= stopPrice : price >= stopPrice;
   if (!triggered) return false;
 
-  console.log(`[trader] 🛑 Trail stop triggered @ $${price.toLocaleString()} — closing position`);
+  console.log(`[trader] Trail stop triggered @ $${price.toLocaleString()} — closing position`);
   if (dry) {
     console.log(`[trader] [DRY RUN] Would close via trail stop`);
     return false;
@@ -876,7 +876,7 @@ export async function cancelNativeStop(strategy, exchange, asset) {
   if (!oid) return;
   try {
     await exchange.cancelOrder(oid, asset);
-    console.log(`[trader] 🗑 Native stop cancelled (order ${oid})`);
+    console.log(`[trader] Native stop cancelled (order ${oid})`);
   } catch (e) {
     console.warn(`[trader] Could not cancel stop order ${oid}: ${e.message}`);
   }
@@ -923,7 +923,7 @@ export async function placeProtectiveStop(strategy, exchange, asset, isLong, siz
         setStrategyStopOrderId(strategy.id, oid);
         clearAlert(strategy, "stop_missing");
         clearAlert(strategy, "stop_breached");
-        console.log(`[trader] 🛑 Native SL set: $${slPrice.toLocaleString()} (${strategy.sl_pct}% · order ${oid})`);
+        console.log(`[trader] Native SL set: $${slPrice.toLocaleString()} (${strategy.sl_pct}% · order ${oid})`);
         return oid;
       }
       lastErr = new Error("exchange returned no order id");
@@ -996,7 +996,7 @@ export async function ensureNativeStop(strategy, exchangeIn) {
     console.log(`[trader] [DRY RUN] Would place missing stop for ${asset} @ $${slPrice.toLocaleString()}`);
     return;
   }
-  console.log(`[trader] 🛡 ${asset} position has no stop on the exchange — placing one`);
+  console.log(`[trader] ${asset} position has no stop on the exchange — placing one`);
   await placeProtectiveStop(strategy, exchange, asset, isLong, Math.abs(szi), entryPx);
 }
 
@@ -1038,7 +1038,7 @@ async function closeOpenPosition({ strategy, exchange, asset, position, midPrice
 
   const action = `CLOSED ${size} ${asset} @ ~$${price.toLocaleString()}${flip ? " (flip)" : ""}`;
   insertTrade({ strategy_id: strategy.id, action, asset, size, price, leverage, pnl, result });
-  console.log(`[trader] ✅ ${action}`);
+  console.log(`[trader] ${action}`);
   return action;
 }
 
@@ -1055,18 +1055,18 @@ async function openPosition({ strategy, exchange, asset, side, positionSize, mid
   const size  = fill?.size  ?? positionSize;
   const price = fill?.price ?? midPrice;
   if (fill && size < positionSize * 0.99) {
-    console.warn(`[trader] ⚠️  Partial fill: ${size} of ${positionSize} ${asset}`);
+    console.warn(`[trader] Partial fill: ${size} of ${positionSize} ${asset}`);
   }
 
   // Record the trade first — nothing after this point may lose it.
   const action = `ENTERED ${side} ${size} ${asset} @ ~$${price.toLocaleString()} (${leverage}x)`;
   insertTrade({ strategy_id: strategy.id, action, asset, size, price, leverage, pnl: null, result });
-  console.log(`[trader] ✅ ${action}`);
+  console.log(`[trader] ${action}`);
 
   if (strategy.tp_pct && strategy.trail_pct) {
     const tpPrice = price * (1 + (isLong ? 1 : -1) * strategy.tp_pct / 100);
     setTpState({ strategy_id: strategy.id, entry_price: price, tp_price: tpPrice, trail_pct: strategy.trail_pct });
-    console.log(`[trader] 🎯 TP set: ${isLong ? "+" : "−"}${strategy.tp_pct}% = $${tpPrice.toLocaleString()} | trail ${strategy.trail_pct}%`);
+    console.log(`[trader] TP set: ${isLong ? "+" : "−"}${strategy.tp_pct}% = $${tpPrice.toLocaleString()} | trail ${strategy.trail_pct}%`);
   }
 
   await placeProtectiveStop(strategy, exchange, asset, isLong, size, price);
@@ -1111,14 +1111,14 @@ async function executeTradeDetailed(strategy, signal, priorSignal, deps = {}) {
   const needOpen   = (wantsLong || (wantsShort && exchange.spotOnly !== true)) && (isFlat || needClose);
 
   if (!needClose && !needOpen) {
-    console.log(`[trader] ⚪ HOLD — no action needed`);
+    console.log(`[trader] HOLD — no action needed`);
     return { action: "HOLD — no action needed", traded: false };
   }
 
   // Guards cover the entry only. Checked before any close so the cooldown is
   // measured from the last trade before this run.
   const guardBlock = needOpen ? runGuards(strategy, sizeUsd) : null;
-  if (guardBlock) console.warn(`[trader] 🛡 Guard blocked entry: ${guardBlock}`);
+  if (guardBlock) console.warn(`[trader] Guard blocked entry: ${guardBlock}`);
   if (guardBlock && !needClose) return { action: `Blocked: ${guardBlock}`, traded: false };
 
   if (isDryRun()) {
@@ -1244,7 +1244,7 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
       type: signalChanged ? "flip" : "check",
     });
   }
-  if (signalChanged) console.log(`[trader] 🔄 Signal flip: ${priorSignal?.signal ?? "N/A"} → ${signal}`);
+  if (signalChanged) console.log(`[trader] Signal flip: ${priorSignal?.signal ?? "N/A"} → ${signal}`);
 
   try {
     const exchange = deps.exchange ?? await getExchange(effectiveStrategy);
@@ -1266,7 +1266,7 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
         effectiveStrategy.sl_pct = gateResult.slPct ?? baseSlPct;
         if (gateResult.slPct != null) {
           if (!dry) setStrategyAdaptiveSl(strategy.id, gateResult.slPct);
-          console.log(`[trader] 🛡 Stop for this entry: ${Number(gateResult.slPct).toFixed(2)}%`);
+          console.log(`[trader] Stop for this entry: ${Number(gateResult.slPct).toFixed(2)}%`);
         }
       }
     }
@@ -1282,7 +1282,7 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
     }
     return { ok: true, signal, action };
   } catch (err) {
-    console.error(`[trader] ❌ Execution error for ${strategy.name}: ${err.message}`);
+    console.error(`[trader] Execution error for ${strategy.name}: ${err.message}`);
     alert(strategy, "execution_error", `${strategy.name}: execution failed on signal ${signal} — ${err.message}`, "warning");
     // The signal change was not acted on. Put the stored signal back so the next
     // run sees the change again and retries (otherwise a failed exit is never
@@ -1388,7 +1388,7 @@ export async function syncPositions({ strategies = getActiveStrategies(), exchan
         if (!seen.has(key)) seen.set(key, await withRetry(() => ex.getPosition(assetOf(s))));
         readings.set(s.id, seen.get(key));
       } catch (e) {
-        console.warn(`[trader] ⚠️  Position of ${s.name} not read: ${e.message}`);
+        console.warn(`[trader] Position of ${s.name} not read: ${e.message}`);
       }
     }
     // With no Hyperliquid strategy active, the trading wallet may still hold positions.
@@ -1403,7 +1403,7 @@ export async function syncPositions({ strategies = getActiveStrategies(), exchan
       try {
         for (const pos of await withRetry(() => ex.getOpenPositions())) others.push({ exchange: name, pos });
       } catch (e) {
-        console.warn(`[trader] ⚠️  Open positions on ${name} not read: ${e.message}`);
+        console.warn(`[trader] Open positions on ${name} not read: ${e.message}`);
       }
     }
     const stored = new Map(strategies.map(s => {
@@ -1420,10 +1420,10 @@ export async function syncPositions({ strategies = getActiveStrategies(), exchan
     });
     if (!res.ok) return null;
     const { synced } = await res.json();
-    console.log(`[trader] 📡 Synced ${synced} position(s) to AgentSignal`);
+    console.log(`[trader] Synced ${synced} position(s) to AgentSignal`);
     return synced;
   } catch (e) {
-    console.warn(`[trader] ⚠️  Position sync failed: ${e.message}`);
+    console.warn(`[trader] Position sync failed: ${e.message}`);
     return null;
   }
 }

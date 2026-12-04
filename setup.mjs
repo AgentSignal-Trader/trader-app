@@ -65,7 +65,7 @@ const privateKey = await askHidden(
 
 if (!privateKey || (!privateKey.startsWith("0x") && privateKey !== "")) {
   if (privateKey && !privateKey.startsWith("0x")) {
-    console.error("\n❌ Private key must start with 0x");
+    console.error("\nPrivate key must start with 0x");
     process.exit(1);
   }
 }
@@ -90,11 +90,11 @@ const envContent = [
 ].join("\n") + "\n";
 
 writeFileSync(envPath, envContent, "utf8");
-console.log("\n✅ .env saved");
+console.log("\n.env saved");
 if (keyInKeychain && privateKey) {
   const had = listWallets().length;
   maybeCreateDefaultWallet(privateKey);
-  console.log(had ? "ℹ️  Wallets already exist, so the key was not added. Add or change wallets in the dashboard: Settings → Wallets." : "✅ Wallet key stored in the macOS Keychain");
+  console.log(had ? "Wallets already exist, so the key was not added. Add or change wallets in the dashboard: Settings → Wallets." : "Wallet key stored in the macOS Keychain");
 }
 
 // ── Test connections ──────────────────────────────────────────────────────────
@@ -105,9 +105,9 @@ console.log("\nTesting connections...");
 try {
   const res = await fetch(`${signalUrl}/api/health`).catch(() => null);
   if (res?.ok) {
-    console.log(`✅ agentsignal.app reachable`);
+    console.log(`agentsignal.app reachable`);
   } else {
-    console.log(`⚠️  agentsignal.app returned ${res?.status ?? "no response"} — check the URL`);
+    console.log(`agentsignal.app returned ${res?.status ?? "no response"} — check the URL`);
   }
 } catch {}
 
@@ -116,9 +116,9 @@ try {
   process.env.AGENT_PRIVATE_KEY = privateKey;
   const { getMidPrice } = await import("./hyperliquid.mjs");
   const price = await getMidPrice("BTC");
-  if (price) console.log(`✅ Hyperliquid reachable — BTC mid: $${price.toLocaleString()}`);
+  if (price) console.log(`Hyperliquid reachable — BTC mid: $${price.toLocaleString()}`);
 } catch (err) {
-  console.log(`⚠️  Hyperliquid connection issue: ${err.message}`);
+  console.log(`Hyperliquid connection issue: ${err.message}`);
 }
 
 // ── Add a strategy ────────────────────────────────────────────────────────────
@@ -146,7 +146,7 @@ if (!addStrategy || addStrategy.toLowerCase() === "y") {
       leverage: stratLeverage,
       position_size_usd: stratSize ? parseFloat(stratSize) : null,
     });
-    console.log(`\n✅ Strategy "${stratName}" added (inactive by default)`);
+    console.log(`\nStrategy "${stratName}" added (inactive by default)`);
     console.log("   Activate it from the dashboard: npm run dashboard");
   }
 }

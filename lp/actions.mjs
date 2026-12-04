@@ -30,7 +30,7 @@
  *     out of a position are then in the wallet, and the result says so.
  */
 
-import { parseUnits } from "viem";
+import { parseUnits, formatUnits } from "viem";
 import { lpChain, lpClient, managerFor, txLink } from "./chains.mjs";
 import { readPosition, readBalances, toNumber, ERC20_ABI } from "./positions.mjs";
 import { amountsForLiquidity, liquidityForAmounts, lessBps, shareOf, priceFromSqrt, priceAtTick, rangeAround, rangeBetween, swapForRange, swapOut, sqrtRatioAtTick as sqrtAt, MIN_TICK, MAX_TICK } from "./math.mjs";
@@ -170,6 +170,10 @@ const sqrtBounds = p => ({ lo: sqrtAt(p.tickLower), hi: sqrtAt(p.tickUpper) });
 function deposit(p, tickLower, tickUpper, d0, d1, lim, bal) {
   const L = liquidityForAmounts(p.sqrtPriceX96, tickLower, tickUpper, d0, d1);
   if (L === 0n) {
+    // An empty box counts as nothing: say so when the wallet does hold that token
+    const blank = bal && [[p.token0, d0, bal.balance0], [p.token1, d1, bal.balance1]].find(([, put, have]) => put === 0n && have > 0n);
+    const inside = p.sqrtPriceX96 > sqrtAt(tickLower) && p.sqrtPriceX96 < sqrtAt(tickUpper);
+    if (inside && blank && d0 + d1 > 0n) throw new Error(`No ${blank[0].symbol} amount was entered, and this range needs it too. The wallet holds ${num(toNumber(blank[2], blank[0].decimals))} ${blank[0].symbol}: enter an amount or press "All held".${p.version === "v4" ? " Swapping in a Uniswap V4 pool is not built." : ' Or choose "Swap to fit".'}`);
     const only = p.sqrtPriceX96 >= sqrtAt(tickUpper) ? p.token1.symbol : p.sqrtPriceX96 <= sqrtAt(tickLower) ? p.token0.symbol : null;
     throw new Error(only ? `Nothing would go in: at this price the range takes only ${only}, and there is none of it to add.`
       : `Nothing would go in: a range round the price needs both ${p.token0.symbol} and ${p.token1.symbol}, and only one of them is there. ${p.version === "v4" ? "Enter an amount of each: swapping in a Uniswap V4 pool is not built." : 'Choose "Swap to fit" to swap part of it.'}`);
@@ -403,6 +407,12 @@ async function planOpen(ref, options, deps) {
   const bal = await (deps.readBalances ?? readBalances)(p, p.owner, deps);
   const all = { h0: p.token0.native ? (bal.balance0 > ETH_RESERVE ? bal.balance0 - ETH_RESERVE : 0n) : bal.balance0, h1: bal.balance1 };
   const held = options.fixed ? { h0: big(options.fixed.amount0), h1: big(options.fixed.amount1) } : options.amounts ? typed(p, options.amounts, bal, all) : all;
+  // "Fit to range": one box filled, the other worked out from what the wallet holds
+  const fitting = !options.fixed && options.amounts && (options.swap === false || options.swap === 0 || (options.custom && !options.swap))
+    && p.sqrtPriceX96 > sqrtAt(tickLower) && p.sqrtPriceX96 < sqrtAt(tickUpper);
+  const empty = side => String(options.amounts?.[`amount${side}`] ?? "").trim() === "";
+  const worked = fitting && empty(0) !== empty(1) ? (empty(0) ? 0 : 1) : null;       // the side the app fills in
+  if (worked != null) held[`h${worked}`] = all[`h${worked}`];
   const h0 = held.h0 < bal.balance0 ? held.h0 : bal.balance0, h1 = held.h1 < bal.balance1 ? held.h1 : bal.balance1;      // never more than is there
   const prices = await pricesOf(p, deps), now = deps.now?.() ?? Date.now();
   const range = rangeWords(p, tickLower, tickUpper), pinned = { tickLower, tickUpper, slippagePct: lim.slippagePct };
@@ -428,7 +438,10 @@ async function planOpen(ref, options, deps) {
     const steps = [...(allowance < swap.amountIn ? [approveTx(p.chain, tin, router, swap.amountIn, p.owner)] : []), swapTx(p, { zeroForOne: swap.zeroForOne, amountIn: swap.amountIn, amountOutMinimum: minOut })];
     const sells = `${num(toNumber(swap.amountIn, tin.decimals))} ${tin.symbol}`, gets = `${num(toNumber(swap.expectedOut, tout.decimals))} ${tout.symbol}`;
     return {
-      p, lim, steps, prices, warnings: typedRange.warnings, title: "Swap to fit the new range", button: "Swap",
+      p, lim, steps, prices, title: "Swap to fit the new range",
+      // An empty box counts as nothing, so what the wallet holds of that token is not used: say so before the swap
+      warnings: [...typedRange.warnings, ...[0, 1].filter(i => options.amounts && String(options.amounts[`amount${i}`] ?? "").trim() === "" && bal[`balance${i}`] > 0n && !p[`token${i}`].native)
+        .map(i => `The ${num(toNumber(bal[`balance${i}`], p[`token${i}`].decimals))} ${p[`token${i}`].symbol} in the wallet is NOT used: its box is empty, so part of the other token is sold for ${p[`token${i}`].symbol}. Choose "Fit to range" to use what you hold.`)], button: "Swap",
       lines: [["New range", range], ...typedRange.lines, ["Held", words(p, h0, h1, prices).text], ["Swap", `${sells} for about ${gets}, in this ${p.fee / 10000}% pool`], ["At least", `${num(toNumber(minOut, tout.decimals))} ${tout.symbol}, or the chain refuses the swap`]],
       summary: `Swap ${sells} for about ${gets} on ${p.chainName}, to fit a new ${p.pair} range`,
       note: "A range round the price needs both tokens in a set mix. This swap gets there; the new position is opened next.",
@@ -448,8 +461,17 @@ async function planOpen(ref, options, deps) {
   const dep = deposit(p, tickLower, tickUpper, h0, h1, lim, bal);
   const approvals = await allowancesFor(p, dep.amount0, dep.amount1, deps);
   const goes = words(p, dep.use.amount0, dep.use.amount1, prices), left = words(p, h0 - dep.use.amount0, h1 - dep.use.amount1, prices);
+  // The amount asked for does not all fit: the other token ran out
+  if (fitting) {
+    const given = worked != null ? 1 - worked : null;
+    for (const side of given == null ? [] : [given]) {
+      const t = [p.token0, p.token1][side], other = [p.token0, p.token1][1 - side], want = [h0, h1][side], goesIn = [dep.use.amount0, dep.use.amount1][side];
+      if (goesIn * 1000n < want * 999n) typedRange.warnings.push(`Only ${num(toNumber(goesIn, t.decimals))} of ${num(toNumber(want, t.decimals))} ${t.symbol} fits: there is not enough ${other.symbol} for the rest. ${p.version === "v3" ? 'To put it all in, a swap is needed: choose "Swap to fit".' : "A swap is needed, and swapping in a Uniswap V4 pool is not built."}`);
+    }
+  }
+  const fill = worked == null ? null : { [`amount${worked}`]: formatUnits(worked ? dep.use.amount1 : dep.use.amount0, [p.token0, p.token1][worked].decimals) };
   return {
-    p, lim, steps: [...approvals, mintTx(p, { tickLower, tickUpper, ...dep, now })], prices, warnings: typedRange.warnings, title: "Open the new position", button: "Open the position",
+    fill, p, lim, steps: [...approvals, mintTx(p, { tickLower, tickUpper, ...dep, now })], prices, warnings: typedRange.warnings, title: "Open the new position", button: "Open the position",
     lines: [["New range", range], ...typedRange.lines, ["Goes in", goes.text], ...(left.text !== "nothing" ? [["Stays in the wallet", left.text]] : [])],
     summary: `Open a new ${p.pair} position on ${p.chainName}, ${range}, with about ${goes.text}`,
     note: approvals.length ? `${approvals.length} allowance${approvals.length > 1 ? "s" : ""} first, each for exactly the amount going in.` : null,
@@ -527,7 +549,7 @@ export async function preview(action, ref, options = {}, deps = {}) {
   if (p.hooks && BigInt(p.hooks) !== 0n) warnings.push(`This pool runs a hook contract (${short(p.hooks)}). A hook can change what a change to the position pays or costs; the limits still hold.`);
   return {
     action, title: plan.title, button: plan.button, position: describe(p), signer: publicSigner(signer),
-    lines: plan.lines, note: plan.note ?? null, warnings, summary: `${plan.summary}${signer.name ? `, with ${signer.name}` : ""}`,
+    lines: plan.lines, fill: plan.fill ?? null, note: plan.note ?? null, warnings, summary: `${plan.summary}${signer.name ? `, with ${signer.name}` : ""}`,
     steps: plan.steps.map(s => s.label), transactions: plan.steps.length, more: !!plan.follow,
     network_fee: feeWei == null ? null : `about ${num(toNumber(feeWei, 18))} ETH${ethUsd ? ` (${money(toNumber(feeWei, 18) * ethUsd)})` : ""}${plan.steps.length > 1 || plan.follow ? " for the first transaction" : ""}`,
     first: { label: first.label, to: first.to, value_eth: num(toNumber(first.value ?? 0n, 18)) },

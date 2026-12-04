@@ -18,7 +18,7 @@ export const VAULT_DIALOG_CSS = `
 .vd-qr svg { width: 100%; height: 100%; display: block; }
 .vd-steps { margin: 0 0 0.8rem 1.1rem; padding: 0; }
 .vd-status { text-align: center; font-size: 0.82rem; margin: 0.2rem 0 0.4rem; }
-.vd-warn { color: #fbbf24; } .vd-bad { color: #f87171; } .vd-good { color: #4ade80; }
+.vd-warn { color: #d9fbfd; } .vd-bad { color: #f87171; } .vd-good { color: #4ade80; }
 `;
 
 export const vaultDialogScript = () => `(${vaultDialogClient.toString()})();`;

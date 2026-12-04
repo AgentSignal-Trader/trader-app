@@ -126,7 +126,8 @@ export class SchwabClient {
     });
     if (!res.ok) {
       const body = await res.text();
-      if (res.status === 401) throw new Error("Schwab refresh token expired — re-authorize in Settings");
+      // Schwab answers an expired or revoked sign-in with 400 "invalid_grant" as often as with 401
+      if (res.status === 401 || /invalid_grant|expired or revoked/i.test(body)) throw new Error("The Schwab sign-in has expired (it lasts seven days). Sign in again in Settings → Schwab");
       throw new Error("Schwab token refresh failed: " + body);
     }
     const tokens = await res.json();
@@ -409,6 +410,8 @@ export class SchwabExchange {
   }
 
   async editOrder(orderId, asset, side, size, limitPrice, duration = "GOOD_TILL_CANCEL") {
+    // Only share orders can be rebuilt here. Refuse BEFORE cancelling anything else.
+    if (/\d{6}[CP]\d{8}$/.test(asset)) throw new Error("An option order cannot be edited here. Cancel it and place a new one. Nothing was changed.");
     const hash = await this._hash();
     await this.client.cancelOrder(hash, orderId);
     const instruction = side === "buy" ? "BUY" : "SELL";

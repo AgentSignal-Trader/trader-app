@@ -156,7 +156,7 @@ function refreshTray() {
   const critical = openAlerts.filter(a => a.level === "critical").length;
 
   const state = st.paused ? "Paused" : st.busy ? "Running a cycle…" : "On";
-  tray.setTitle(critical ? " ⚠" : st.paused ? " ⏸" : "");
+  tray.setTitle(critical ? " !" : st.paused ? " paused" : "");
   tray.setToolTip(`AgentSignal Trader — trading ${state.toLowerCase()}`);
 
   const lastLines = (st.lastResults ?? []).slice(0, 5).map(r => ({

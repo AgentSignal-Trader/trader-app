@@ -7,7 +7,7 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<":
 
 const LEVEL = {
   problem: { color: "#f87171", label: "Problem" },
-  caution: { color: "#fbbf24", label: "Check" },
+  caution: { color: "#d9fbfd", label: "Check" },
   note:    { color: "rgba(255,255,255,0.55)", label: "Note" },
   good:    { color: "#4ade80", label: "OK" },
 };
@@ -118,7 +118,7 @@ function uptimeHtml(up) {
   </div>`;
 }
 
-const VERDICT_COLOR = { failed_check: "#fbbf24", one_held_up: "#A8F1F7", all_lost: "#f87171", nothing_better: "#4ade80", no_clear: "rgba(255,255,255,0.35)", no_variations: "rgba(255,255,255,0.35)" };
+const VERDICT_COLOR = { failed_check: "#d9fbfd", one_held_up: "#A8F1F7", all_lost: "#f87171", nothing_better: "#4ade80", no_clear: "rgba(255,255,255,0.35)", no_variations: "rgba(255,255,255,0.35)" };
 
 function variationsHtml(site, builderUrl, { reviewId = null, canApply = false, canWatch = false, waitNote = "" } = {}) {
   const v = site?.variations;
@@ -153,7 +153,7 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false, c
       !current && neutral && x.leverage != null && x.leverage !== v.current.leverage ? `leverage ${esc(x.leverage)}x (was ${esc(v.current.leverage)}x)` : null,
     ].filter(Boolean);
     return `<tr style="${current ? "background:rgba(255,255,255,0.03);" : isBest ? "background:rgba(168,241,247,0.06);" : ""}${dim ? "opacity:0.5;" : ""}">
-      <td style="min-width:14rem">${isBest ? (failed ? `<span style="color:#fbbf24;font-weight:600">Chosen, then failed the check</span><br>` : `<span style="color:#A8F1F7;font-weight:600">Held up best</span><br>`) : ""}${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${notes.length ? `<br><span style="${muted}">${notes.join(" · ")}</span>` : ""}</td>
+      <td style="min-width:14rem">${isBest ? (failed ? `<span style="color:#d9fbfd;font-weight:600">Chosen, then failed the check</span><br>` : `<span style="color:#A8F1F7;font-weight:600">Held up best</span><br>`) : ""}${current ? "<b>Current rules</b>" : x.changes.map(esc).join("<br>")}${notes.length ? `<br><span style="${muted}">${notes.join(" · ")}</span>` : ""}</td>
       <td>${esc(x.trades)}</td><td>${esc(x.win_rate)}%</td>
       <td style="${tone(total(x))}">${signed(total(x))}</td>
       <td style="${muted}">−${esc(fall(x))}%</td>
@@ -181,7 +181,7 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false, c
       <tbody>${row(v.current, { current: true })}${ordered.map(r => row(r.x, { i: r.i, isBest: r === best })).join("")}</tbody>
     </table></div>
     <ul style="margin:0.8rem 0 0 1.1rem;padding:0;font-size:0.74rem;line-height:1.5;${muted}">${(v.caveats ?? []).map(c => `<li>${esc(c)}</li>`).join("")}</ul>
-    ${waitNote ? `<div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5;color:#fbbf24">${esc(waitNote)}</div>` : ""}
+    ${waitNote ? `<div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5;color:#d9fbfd">${esc(waitNote)}</div>` : ""}
     ${canWatch ? `<div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5"><b>Watch</b> changes nothing. From now on each review simulates that change next to your current rules on prices that did not exist when it was chosen, which is a fairer test than any backtest. After ${10} simulated trades or ${30} days the review says which did better.</div>` : ""}
     <div style="margin-top:0.8rem;font-size:0.82rem;line-height:1.5">${canApply
       ? `<b>Apply…</b> shows exactly what would change and asks you to confirm. It updates the strategy on agentsignal.app and the matching settings in this app, and it can be undone from this page. It never places or closes a trade by itself, but a changed sell rule is checked against an open position at the next run.`
@@ -250,7 +250,7 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
         const d = await r.json();
         if (!d.ok) { body.innerHTML = '<span style="color:#f87171">' + escT(d.error) + '</span>'; return; }
         const p = d.preview;
-        const colors = { problem: '#f87171', caution: '#fbbf24', note: 'rgba(255,255,255,0.6)' };
+        const colors = { problem: '#f87171', caution: '#d9fbfd', note: 'rgba(255,255,255,0.6)' };
         const list = (title, rows) => rows.length
           ? '<div style="margin-top:0.8rem"><b>' + title + '</b><ul style="margin:0.3rem 0 0 1.1rem;padding:0">' + rows.map(x =>
               '<li>' + escT(x.what) + ('to' in x ? ': ' + escT(shown(x.from)) + ' → ' + escT(shown(x.to)) : ' (replaced)') + '</li>').join('') + '</ul></div>'
@@ -327,7 +327,7 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
   const ownerLine = owner
     ? `<div style="font-size:0.8rem;margin-bottom:1rem;color:rgba(255,255,255,0.7)">On agentsignal.app this strategy belongs to <b>${esc(owner.label)}</b>${owner.kind === "none" ? "" : owner.yours
         ? ` <span style="color:#4ade80">— the account this app is connected to</span>`
-        : ` <span style="color:#fbbf24">— not the account this app is connected to. Sign in to that account on agentsignal.app to edit its rules.</span>`}</div>`
+        : ` <span style="color:#d9fbfd">— not the account this app is connected to. Sign in to that account on agentsignal.app to edit its rules.</span>`}</div>`
     : "";
   const applied = review.applied ?? null;
   const active = applied && !applied.undone_at;
@@ -355,7 +355,7 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
        </div>`
     : "";
   const outdatedHtml = outdated
-    ? `<div style="font-size:0.82rem;line-height:1.5;color:#fbbf24;margin-bottom:1rem">This review was made by an earlier version of the app and is missing parts the current one shows. Press <b>${isLatest ? "Review again" : "Review again"}</b> for an up-to-date one.</div>`
+    ? `<div style="font-size:0.82rem;line-height:1.5;color:#d9fbfd;margin-bottom:1rem">This review was made by an earlier version of the app and is missing parts the current one shows. Press <b>${isLatest ? "Review again" : "Review again"}</b> for an up-to-date one.</div>`
     : "";
   // One change at a time: while an applied change is on trial nothing else is offered.
   // (If it has been undone since this review was made, the trial is over.)

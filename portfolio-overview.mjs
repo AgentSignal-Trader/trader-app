@@ -11,7 +11,8 @@
 // Eight colours told apart on the dark card, also with red-green colour
 // blindness (checked against the card surface #151517). A ninth venue never
 // gets a made-up colour: the smallest are folded into "Other".
-export const VENUE_COLOURS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+// Shades of the brand turquoise, light and dark by turns so neighbours differ; names and figures are in the legend
+export const VENUE_COLOURS = ["#a8f1f7", "#1f9fb0", "#d9fbfd", "#38c0cf", "#17808f", "#6fdbe6", "#4d8f99", "#9cc9cf"];
 const OTHER_COLOUR = "#6f6f76";
 const MAX_PARTS = VENUE_COLOURS.length;
 
@@ -406,10 +407,10 @@ export const OVERVIEW_CSS = `
 .po-plot svg { display: block; width: 100%; height: auto; max-height: 230px; }
 .po-gl { stroke: rgba(255,255,255,0.07); stroke-width: 1; }
 .po-tick { font-size: 11px; fill: #9c9ca3; font-variant-numeric: tabular-nums; }
-.po-line { fill: none; stroke: #338ced; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.po-line { fill: none; stroke: #38c0cf; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .po-area { fill: rgba(51,140,237,0.09); }
-.po-lone { fill: #338ced; }
-.po-dot { fill: #338ced; stroke: #151517; stroke-width: 2; }
+.po-lone { fill: #38c0cf; }
+.po-dot { fill: #38c0cf; stroke: #151517; stroke-width: 2; }
 .po-cross { stroke: rgba(255,255,255,0.25); stroke-width: 1; }
 .po-tip { position: absolute; transform: translateX(-50%); pointer-events: none; background: #1f1f23; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 0.35rem 0.6rem; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
 .po-tip[hidden] { display: none; }
@@ -417,6 +418,6 @@ export const OVERVIEW_CSS = `
 .po-tip-t { font-size: 0.68rem; color: #9c9ca3; }
 .po-empty { font-size: 0.8rem; color: rgba(255,255,255,0.5); line-height: 1.5; }
 .po-foot { font-size: 0.68rem; color: rgba(255,255,255,0.35); margin-top: 0.75rem; line-height: 1.4; }
-.po-warn { font-size: 0.74rem; color: #fbbf24; margin-top: 0.85rem; line-height: 1.4; }
-.po-warn-in { color: #fbbf24; }
+.po-warn { font-size: 0.74rem; color: #d9fbfd; margin-top: 0.85rem; line-height: 1.4; }
+.po-warn-in { color: #d9fbfd; }
 `;

@@ -37,7 +37,7 @@ export const SWAP_CSS = `
 .sw-facts { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; margin-top: 0.35rem; font-size: 0.72rem; color: rgba(255,255,255,0.45); }
 .sw-badge { font-size: 0.66rem; border: 1px solid rgba(74,222,128,0.4); color: #4ade80; border-radius: 999px; padding: 0 0.4rem; margin-left: 0.4rem; }
 .sw-note { font-size: 0.75rem; line-height: 1.5; border-radius: 8px; padding: 0.55rem 0.7rem; margin-top: 0.6rem; }
-.sw-note.warn { color: #fbbf24; background: rgba(251,191,36,0.05); border: 1px solid rgba(251,191,36,0.2); }
+.sw-note.warn { color: #d9fbfd; background: rgba(217,251,253,0.05); border: 1px solid rgba(217,251,253,0.2); }
 .sw-note.bad { color: #f87171; background: rgba(248,113,113,0.05); border: 1px solid rgba(248,113,113,0.2); }
 .sw-note.info { color: rgba(255,255,255,0.6); background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); }
 .sw-go { width: 100%; margin-top: 0.9rem; background: #A8F1F7; color: #000; border: none; border-radius: 10px; padding: 0.7rem; font-size: 0.92rem; font-weight: 600; cursor: pointer; }
@@ -67,7 +67,7 @@ button.sw-sel { cursor: pointer; text-align: left; }
 .sw-qr { background: #fff; border-radius: 10px; padding: 0.6rem; width: 240px; height: 240px; margin: 0.5rem auto 0.8rem; }
 .sw-qr svg { width: 100%; height: 100%; display: block; }
 .sw-status { text-align: center; margin: 0.3rem 0 0.5rem; color: #fff; }
-.sw-good { color: #4ade80; } .sw-bad { color: #f87171; } .sw-warn { color: #fbbf24; }
+.sw-good { color: #4ade80; } .sw-bad { color: #f87171; } .sw-warn { color: #d9fbfd; }
 .sw-copy { font-family: ui-monospace, monospace; font-size: 0.78rem; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.14); border-radius: 7px; padding: 0.45rem 0.55rem; word-break: break-all; color: #fff; }
 `;
 
@@ -275,7 +275,7 @@ function swapPageClient() {
     const show = (tokens, note) => {
       const other = s[side === "from" ? "to" : "from"].id;
       b.querySelector("#swList").innerHTML = (note ? '<div class="sw-note info" style="margin:0 0 0.5rem">' + esc(note) + "</div>" : "")
-        + (tokens.length ? tokens.filter(t => t.id !== other).map((t, i) => '<button type="button" class="sw-tok" data-i="' + i + '">' + img(t.logoURI) + "<span>" + esc(t.symbol) + (t.stock ? ' <span style="font-size:0.66rem;color:#fbbf24">stock token</span>' : "") + "<small>" + esc(t.name) + "</small></span></button>").join("") : '<p style="color:rgba(255,255,255,0.4);font-size:0.8rem">Nothing found.</p>');
+        + (tokens.length ? tokens.filter(t => t.id !== other).map((t, i) => '<button type="button" class="sw-tok" data-i="' + i + '">' + img(t.logoURI) + "<span>" + esc(t.symbol) + (t.stock ? ' <span style="font-size:0.66rem;color:#d9fbfd">stock token</span>' : "") + "<small>" + esc(t.name) + "</small></span></button>").join("") : '<p style="color:rgba(255,255,255,0.4);font-size:0.8rem">Nothing found.</p>');
       const shown = tokens.filter(t => t.id !== other);
       b.querySelectorAll("[data-i]").forEach(x => x.addEventListener("click", () => {
         s[side] = shown[Number(x.getAttribute("data-i"))];

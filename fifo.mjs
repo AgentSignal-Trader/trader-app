@@ -11,8 +11,7 @@ const poolOf = venue => (venue === "schwab" ? "schwab" : "crypto");
 const TINY = 1e-9;
 
 /** → the fills, oldest first, each sale or cover with { pnl, matched_qty, unknown_qty } added. */
-export function fifo(fills, { method = "fifo" } = {}) {
-  const books = new Map();
+export function fifo(fills, { method = "fifo", books = new Map() } = {}) {
   const sorted = [...fills].sort((a, b) => a.ms - b.ms || (a.side === "buy" ? -1 : 1));
   return sorted.map(f => {
     if (f.kind === "margin" || f.kind === "fee") return { ...f, pnl: f.usd, matched_qty: 0, unknown_qty: 0 };     // the exchange's own figure
@@ -47,6 +46,13 @@ export function fifo(fills, { method = "fifo" } = {}) {
     }
     return { ...f, pnl: matched > TINY ? pnl : null, matched_qty: matched, unknown_qty: unknown };
   });
+}
+
+/** What is still held after all the fills: "pool:asset" → lots, oldest first. */
+export function openLots(fills, options = {}) {
+  const books = new Map();
+  fifo(fills, { ...options, books });
+  return books;
 }
 
 /** Per venue and year: { pnl (fees included), closes, unknown (closes with any part unmatched), fees (financing, in pnl) }. */

@@ -5453,9 +5453,11 @@ function renderPnl(pos, pnl) {
   if (!container) return;
 
   const current = pos.totalLiquidityUsd;
-  const uncollected = pos.totalFeesUsd ?? 0;
+  // Liquidity removed but not collected sits with the uncollected fees. It is principal, not fees.
+  const waiting = pnl.waitingUsd;
+  const uncollected = Math.max(0, (pos.totalFeesUsd ?? 0) - (waiting ?? 0));
   // What the position is worth now, plus what was taken out, less what was put in.
-  const unrealized = current !== null && pnl.entryTotalUsd != null && pnl.withdrawnUsd != null ? current + pnl.withdrawnUsd - pnl.entryTotalUsd : null;
+  const unrealized = current !== null && pnl.entryTotalUsd != null && pnl.withdrawnUsd != null && waiting != null ? current + waiting + pnl.withdrawnUsd - pnl.entryTotalUsd : null;
   const collected = pnl.feesCollectedUsd ?? 0;
   const totalReturn = unrealized !== null ? unrealized + collected + uncollected : null;
   const pctReturn = totalReturn !== null && pnl.entryTotalUsd ? (totalReturn / pnl.entryTotalUsd) * 100 : null;
@@ -5518,7 +5520,8 @@ function renderPnl(pos, pnl) {
 
   container.innerHTML =
     '<div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.75rem">P&L Summary</div>' +
-    openCols + feesHtml;
+    openCols + feesHtml +
+    (pnl.waiting0 > 0 || pnl.waiting1 > 0 ? '<div class="psub" style="margin-top:0.5rem">Removed but not collected yet: ' + [[pnl.waiting0, pos.token0.symbol], [pnl.waiting1, pos.token1.symbol]].filter(x => x[0] > 0).map(x => x[0].toFixed(4) + ' ' + x[1]).join(' + ') + (waiting != null ? ' (' + uFmt(waiting) + ')' : '') + '. It is shown with the uncollected fees above, and counted here as principal.</div>' : '');
 }
 
 async function doCollect(e, tokenId) {

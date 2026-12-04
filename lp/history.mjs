@@ -30,6 +30,7 @@ import { USD_TOKEN } from "./tousd.mjs";
 const COLLECT = parseAbiItem("event Collect(uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1)");
 const DECREASE = parseAbiItem("event DecreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)");
 const LLAMA = { base: "base", ethereum: "ethereum", arbitrum: "arbitrum", robinhood: "robinhood" };
+const MINT = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 indexed id)");
 const INCREASE = parseAbiItem("event IncreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)");
 const V4_VIEW = parseAbi(["function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)", "function getPositionInfo(bytes32 poolId, address owner, int24 tickLower, int24 tickUpper, bytes32 salt) view returns (uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128)"]);
 const num = n => String(+Number(n).toPrecision(5));
@@ -38,6 +39,14 @@ const short = a => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
 
 /** Every fee collection of a V3 position: [{ hash, block, fees0, fees1 }] in the tokens' smallest units, oldest first. */
 export async function pastCollections(p, deps = {}) {
+  return (await v3Payments(p, deps)).payments.filter(t => t.fees0 > 0n || t.fees1 > 0n);
+}
+
+/**
+ * Every payment out of a V3 position split into fees and returned principal (`back0`/`back1`), and the principal
+ * removed but not paid out yet (`waiting0`/`waiting1`): the position still shows that as owed, next to its fees.
+ */
+async function v3Payments(p, deps = {}) {
   const client = deps.client ?? lpClient(p.chain), tokenId = BigInt(p.tokenId);
   const logs = event => client.getLogs({ address: p.manager, event, args: { tokenId }, fromBlock: 0n });
   const [collects, decreases] = await Promise.all([logs(COLLECT), logs(DECREASE)]);
@@ -51,11 +60,12 @@ export async function pastCollections(p, deps = {}) {
     if (l.kind === "out") { owed0 += l.args.amount0; owed1 += l.args.amount1; continue; }
     const back0 = less(l.args.amount0, owed0), back1 = less(l.args.amount1, owed1);
     owed0 -= back0; owed1 -= back1;
-    const t = by.get(l.transactionHash) ?? { hash: l.transactionHash, block: l.blockNumber, fees0: 0n, fees1: 0n, with_removal: false };
+    const t = by.get(l.transactionHash) ?? { hash: l.transactionHash, block: l.blockNumber, fees0: 0n, fees1: 0n, back0: 0n, back1: 0n, with_removal: false };
+    t.back0 += back0; t.back1 += back1;
     t.fees0 += l.args.amount0 - back0; t.fees1 += l.args.amount1 - back1; t.with_removal ||= back0 > 0n || back1 > 0n;
     by.set(l.transactionHash, t);
   }
-  return [...by.values()].filter(t => t.fees0 > 0n || t.fees1 > 0n);
+  return { payments: [...by.values()], waiting0: owed0, waiting1: owed1 };
 }
 
 /** Logs of a whole range; a node that refuses a range as too large is asked for halves of it. */
@@ -83,7 +93,9 @@ async function v4Changes(p, deps = {}) {
   if (!chain.v4) throw new Error(`Uniswap V4 positions on ${chain.name} are not handled by the app.`);
   const salt = v4Salt(p.tokenId).toLowerCase();
   const query = { address: chain.v4.poolManager, event: POOL_MANAGER_EVENTS[0], args: { id: p.poolId, sender: chain.v4.pm } };
-  return (await logsBetween(client, query, 0n, await client.getBlockNumber())).filter(l => l.args.salt.toLowerCase() === salt);
+  // From the block the position was made: a busy pool's whole history is far more than a node answers at once.
+  const [minted] = await client.getLogs({ address: chain.v4.pm, event: MINT, args: { from: "0x0000000000000000000000000000000000000000", id: BigInt(p.tokenId) }, fromBlock: 0n });
+  return (await logsBetween(client, query, minted?.blockNumber ?? 0n, await client.getBlockNumber())).filter(l => l.args.salt.toLowerCase() === salt);
 }
 
 async function v4FeesOf(p, mine, deps = {}) {
@@ -106,6 +118,48 @@ async function v4FeesOf(p, mine, deps = {}) {
   return out;
 }
 
+/** A position with many deposits asks for many prices, and the price service turns some away: ask again. */
+async function retried(url, tries = 4) {
+  for (let i = 1; ; i++) {
+    const res = await fetch(url).catch(() => null);
+    if (res && res.status !== 429 && res.status < 500) return res;
+    if (i >= tries) return res ?? { ok: false };
+    await new Promise(r => setTimeout(r, 1000 * 2 ** (i - 1)));
+  }
+}
+
+/**
+ * The same for many moments in one request per 150, since a position can have hundreds of deposits.
+ * → Map(timestamp → { [lowercase address]: usd }). Fails soft.
+ */
+async function pricesFor(chainKey, addresses, times, deps = {}) {
+  const out = new Map();
+  if (deps.pricesAt) { for (const t of times) out.set(t, await deps.pricesAt(chainKey, addresses, t)); return out; }
+  const chain = lpChain(chainKey), usd = USD_TOKEN[chain.key]?.address.toLowerCase(), prefix = LLAMA[chain.key];
+  const real = a => (BigInt(a) === 0n ? chain.weth.toLowerCase() : a.toLowerCase());
+  for (const t of times) out.set(t, Object.fromEntries(addresses.filter(a => real(a) === usd).map(a => [a.toLowerCase(), 1])));
+  const asked = addresses.filter(a => real(a) !== usd);
+  if (!prefix || !asked.length) return out;
+  for (let i = 0; i < times.length; i += 150) {
+    const group = times.slice(i, i + 150);
+    const coins = Object.fromEntries(asked.map(a => [`${prefix}:${real(a)}`, group]));
+    const res = await retried(`https://coins.llama.fi/batchHistorical?coins=${encodeURIComponent(JSON.stringify(coins))}&searchWidth=6h`);
+    if (!res.ok) continue;
+    const got = (await res.json().catch(() => ({}))).coins ?? {};
+    const series = new Map(Object.entries(got).map(([k, v]) => [k.toLowerCase(), v.prices ?? []]));
+    for (const a of asked) {
+      const points = series.get(`${prefix}:${real(a)}`) ?? [];
+      for (const t of group) {
+        // The point nearest the moment, and none further than six hours from it.
+        let best = null;
+        for (const x of points) if (!best || Math.abs(x.timestamp - t) < Math.abs(best.timestamp - t)) best = x;
+        if (best && Math.abs(best.timestamp - t) <= 6 * 3600 && best.price > 0) out.get(t)[a.toLowerCase()] = best.price;
+      }
+    }
+  }
+  return out;
+}
+
 /** Dollar prices of tokens at a moment → { [lowercase address]: usd }. The chain's dollar token is $1. Fails soft. */
 async function pricesAt(chainKey, addresses, timestamp, deps = {}) {
   if (deps.pricesAt) return deps.pricesAt(chainKey, addresses, timestamp);
@@ -115,7 +169,7 @@ async function pricesAt(chainKey, addresses, timestamp, deps = {}) {
   const prefix = LLAMA[chain.key];
   if (!prefix) return out;
   try {
-    const res = await fetch(`https://coins.llama.fi/prices/historical/${timestamp}/${[...new Set(addresses.map(real))].map(a => `${prefix}:${a}`).join(",")}`);
+    const res = await retried(`https://coins.llama.fi/prices/historical/${timestamp}/${[...new Set(addresses.map(real))].map(a => `${prefix}:${a}`).join(",")}`);
     if (!res.ok) return out;
     const coins = (await res.json()).coins ?? {};
     for (const a of addresses) { const price = coins[`${prefix}:${real(a)}`]?.price; if (price > 0) out[a.toLowerCase()] = price; }
@@ -148,30 +202,32 @@ async function v4Flows(p, changes, deps) {
  * p = { chain, version, tokenId, token0: { address, decimals }, token1, manager (V3), poolId, tickLower, tickUpper (V4) }
  * → { openedAt, deposits, in: side, out: side, fees: side, collections, averageUsd }
  *   side = { amount0, amount1, usd0, usd1 }; a usd is null when any part of it has no price.
+ *   out: principal paid out to the owner. waiting: removed and still in the position, at today's prices.
  *   averageUsd: money in the position (put in less taken out) averaged over the time it has been open.
  */
 export async function positionFlows(p, deps = {}) {
   const client = deps.client ?? lpClient(p.chain);
-  let flows, fees;
+  let flows, fees, paid = null, waiting0 = 0n, waiting1 = 0n;
   if (p.version === "v4") {
     const changes = await v4Changes(p, deps);
     [flows, fees] = [await v4Flows(p, changes, deps), await v4FeesOf(p, changes, deps)];
   } else {
     flows = await v3Flows(p, deps);
-    fees = await pastCollections(p, deps);
+    const got = await v3Payments(p, deps);
+    fees = got.payments.filter(t => t.fees0 > 0n || t.fees1 > 0n);
+    paid = got.payments.filter(t => t.back0 > 0n || t.back1 > 0n);
+    ({ waiting0, waiting1 } = got);
   }
   if (!flows.some(f => f.kind === "in")) throw new Error("No deposit into this position was found");
-  const days = new Map();
-  const dayOf = async block => {
-    if (!days.has(block)) {
-      const time = Number((await client.getBlock({ blockNumber: block })).timestamp);
-      days.set(block, { time, prices: await pricesAt(p.chain, [p.token0.address, p.token1.address], time, deps) });
-    }
-    return days.get(block);
-  };
+  // Every date first, then every price at once.
+  const blocks = [...new Set([...flows, ...fees, ...(paid ?? [])].map(m => m.block))], times = new Map();
+  for (let i = 0; i < blocks.length; i += 10)
+    await Promise.all(blocks.slice(i, i + 10).map(async block => times.set(block, Number((await client.getBlock({ blockNumber: block })).timestamp))));
+  const priced = await pricesFor(p.chain, [p.token0.address, p.token1.address], [...new Set(times.values())], deps);
+  const dayOf = block => ({ time: times.get(block), prices: priced.get(times.get(block)) });
   const side = () => ({ amount0: 0, amount1: 0, usd0: 0, usd1: 0 });
   const put = async (to, block, raw0, raw1) => {
-    const { time, prices } = await dayOf(block);
+    const { time, prices } = dayOf(block);
     let usd = 0;
     for (const [i, token, raw] of [[0, p.token0, raw0], [1, p.token1, raw1]]) {
       const amount = toNumber(raw, token.decimals), price = prices[token.address.toLowerCase()];
@@ -185,18 +241,30 @@ export async function positionFlows(p, deps = {}) {
   };
   const sums = { in: side(), out: side(), fees: side() }, moves = [];
   for (const f of flows) {
-    const { time, usd } = await put(sums[f.kind], f.block, f.amount0, f.amount1);
+    // V3 principal counts as taken out when it is paid (below); until then it is `waiting`.
+    const { time, usd } = await put(f.kind === "out" && paid ? side() : sums[f.kind], f.block, f.amount0, f.amount1);
     moves.push({ time, usd: usd === null ? null : f.kind === "in" ? usd : -usd });
   }
   for (const f of fees) await put(sums.fees, f.block, f.fees0, f.fees1);
-  const openedAt = moves[0].time, now = deps.now ?? Math.floor(Date.now() / 1000);
+  for (const f of paid ?? []) await put(sums.out, f.block, f.back0, f.back1);
+  const now = deps.now ?? Math.floor(Date.now() / 1000);
+  const waiting = side();
+  if (waiting0 > 0n || waiting1 > 0n) {
+    const prices = await pricesAt(p.chain, [p.token0.address, p.token1.address], now, deps);
+    for (const [i, token, raw] of [[0, p.token0, waiting0], [1, p.token1, waiting1]]) {
+      const amount = toNumber(raw, token.decimals), price = prices[token.address.toLowerCase()];
+      waiting["amount" + i] = amount;
+      waiting["usd" + i] = amount === 0 ? 0 : price > 0 ? amount * price : null;
+    }
+  }
+  const openedAt = moves[0].time;
   let averageUsd = null;
   if (moves.every(m => m.usd !== null)) {
     let held = 0, area = 0;
     moves.forEach((m, i) => { held = Math.max(0, held + m.usd); area += held * ((moves[i + 1]?.time ?? now) - m.time); });
     averageUsd = now > openedAt ? area / (now - openedAt) : held;
   }
-  return { openedAt, deposits: flows.filter(f => f.kind === "in").length, ...sums, collections: fees.length, averageUsd };
+  return { openedAt, deposits: flows.filter(f => f.kind === "in").length, ...sums, waiting, collections: fees.length, averageUsd };
 }
 
 /** Transactions the history already has for Uniswap, whoever wrote the row. */

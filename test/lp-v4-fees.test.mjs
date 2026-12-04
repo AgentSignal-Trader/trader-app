@@ -7,7 +7,8 @@ const Q = 1n << 128n, M = 1n << 256n;
 const log = (block, delta, tokenId = "7") => ({ blockNumber: block, transactionHash: "0x" + block, args: { salt: v4Salt(tokenId), liquidityDelta: delta } });
 const world = (logs, states, { limit = null } = {}) => ({
   getBlockNumber: async () => 1000n,
-  getLogs: async ({ fromBlock, toBlock }) => {
+  getLogs: async ({ event, fromBlock, toBlock }) => {
+    if (event.name === "Transfer") return logs.slice(0, 1);
     if (limit && toBlock - fromBlock > limit) throw new Error("too many results");
     return logs.filter(l => l.blockNumber >= fromBlock && l.blockNumber <= toBlock);
   },
@@ -43,4 +44,9 @@ test("P&L counts every deposit and withdrawal at its own day's price", async () 
   assert.equal(got.fees.usd0, 3);                  // the 6 collected, less the 5 that were principal
   assert.equal(got.averageUsd, (10 + 30 + 15) / 3);
   assert.equal(got.deposits, 2);
+  assert.equal(got.waiting.amount0, 0);
+  // Removed and not collected: not yet taken out, not fees, still there at today's price.
+  logs.Collect = [];
+  const held = await positionFlows(p, { client, now: 3 * DAY, pricesAt: (c, a, t) => ({ "0xa": 1 + t / DAY }) });
+  assert.deepEqual([held.out.usd0, held.fees.usd0, held.waiting.amount0, held.waiting.usd0], [0, 0, 5, 20]);
 });

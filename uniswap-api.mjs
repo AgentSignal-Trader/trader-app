@@ -644,6 +644,7 @@ export async function getPnl(params) {
     entryTotalUsd: both(f.in), averageInvestedUsd: f.averageUsd,
     principal0: f.out.amount0, principal1: f.out.amount1, principal0Usd: f.out.usd0, principal1Usd: f.out.usd1,
     withdrawnUsd: both(f.out),
+    waiting0: f.waiting.amount0, waiting1: f.waiting.amount1, waitingUsd: both(f.waiting),
     fees0: f.fees.amount0, fees1: f.fees.amount1, fees0Usd: f.fees.usd0, fees1Usd: f.fees.usd1,
     feesCollectedUsd: priced(f.fees), collectionsCount: f.collections,
   };

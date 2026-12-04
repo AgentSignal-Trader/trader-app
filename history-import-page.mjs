@@ -5,11 +5,11 @@ const qty = n => String(+Number(n).toPrecision(6));
 
 export function renderImported(venue, { settings, results, years, venuesWithData }) {
   if (!settings.show) return "";
-  const mine = results.filter(r => r.venue === venue);
+  const all = results.filter(r => r.venue === venue), mine = all.filter(r => r.kind !== "fee");     // fees are one total, not rows
   const method = settings.method === "average" ? "average cost" : "first in first out";
-  if (!mine.length) return `<p class="section-label">Imported from the exchange</p><div class="card"><p class="hint">${venuesWithData.includes(venue) ? `Nothing from ${esc(settings.from)} on.` : "Nothing imported yet."}</p></div>`;
+  if (!all.length) return `<p class="section-label">Imported from the exchange</p><div class="card"><p class="hint">${venuesWithData.includes(venue) ? `Nothing from ${esc(settings.from)} on.` : "Nothing imported yet."}</p></div>`;
   const yearRows = Object.entries(years[venue] ?? {}).sort((a, b) => b[0] - a[0])
-    .map(([y, v]) => `<tr><td>${y}</td><td>${money(v.pnl)}</td><td>${v.closes}</td><td>${v.unknown || "—"}</td></tr>`).join("");
+    .map(([y, v]) => `<tr><td>${y}</td><td>${money(v.pnl)}</td><td>${v.closes}</td><td>${v.unknown || "—"}</td><td>${v.fees ? money(v.fees) : "—"}</td></tr>`).join("");
   // The latest, and every one that needs or has a correction however old
   const recent = new Set(mine.slice(-200));
   const listed = mine.filter(r => recent.has(r) || r.unknown_qty > 1e-9 || r.corrected).reverse();
@@ -22,7 +22,7 @@ export function renderImported(venue, { settings, results, years, venuesWithData
       <td><button type="button" class="imp-edit" data-venue="${esc(r.venue)}" data-id="${esc(r.id)}" data-what="${esc(`${r.side === "buy" ? "Buy" : "Sell"} ${qty(r.qty)} ${r.asset}`)}" data-side="${esc(r.side)}" data-usd="${r.set_usd ?? ""}" data-cost="${r.unit_cost ?? ""}" data-excluded="${r.excluded ? "1" : ""}">Edit</button></td>
     </tr>`).join("");
   return `<p class="section-label">Imported from the exchange: realised P&amp;L, ${method}</p>
-    <div class="card"><table><thead><tr><th>Year</th><th>Realised P&amp;L</th><th>Sales</th><th>With cost unknown</th></tr></thead><tbody>${yearRows || `<tr><td colspan="4">No sales</td></tr>`}</tbody></table>
+    <div class="card"><table><thead><tr><th>Year</th><th>Realised P&amp;L</th><th>Sales</th><th>With cost unknown</th><th title="Rollover and other margin fees. Already counted in the P&amp;L.">Financing fees (included)</th></tr></thead><tbody>${yearRows || `<tr><td colspan="5">No sales</td></tr>`}</tbody></table>
       <p class="hint">Shown from ${esc(settings.from)}; older trades are used for what things cost. P&amp;L covers only what has a known cost. Not a tax report, and not part of the Portfolio's YTD figure.</p></div>
     <div class="card"><table><thead><tr><th>Time (UTC)</th><th>Type</th><th>Amount</th><th>Value</th><th>P&amp;L</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       ${mine.length > listed.length ? `<p class="hint">Showing ${listed.length} of ${mine.length}: the latest 200, and any with cost unknown or corrected.</p>` : ""}</div>`;

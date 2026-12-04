@@ -15,7 +15,7 @@ export function fifo(fills, { method = "fifo" } = {}) {
   const books = new Map();
   const sorted = [...fills].sort((a, b) => a.ms - b.ms || (a.side === "buy" ? -1 : 1));
   return sorted.map(f => {
-    if (f.kind === "margin") return { ...f, pnl: f.usd, matched_qty: 0, unknown_qty: 0 };     // the exchange's own figure
+    if (f.kind === "margin" || f.kind === "fee") return { ...f, pnl: f.usd, matched_qty: 0, unknown_qty: 0 };     // the exchange's own figure
     const key = `${poolOf(f.venue)}:${f.asset}`;
     const lots = books.get(key) ?? books.set(key, []).get(key);
     // A split or rename: forget what was held, so later sales say "cost unknown" and not a wrong figure
@@ -48,13 +48,14 @@ export function fifo(fills, { method = "fifo" } = {}) {
   });
 }
 
-/** Per venue and year: { pnl, closes, unknown (closes with any part unmatched) }. */
+/** Per venue and year: { pnl (fees included), closes, unknown (closes with any part unmatched), fees (financing, in pnl) }. */
 export function byVenueYear(results) {
   const out = {};
   for (const r of results) {
     if (r.pnl == null && !(r.unknown_qty > TINY)) continue;
     const years = out[r.venue] ??= {};
-    const y = years[new Date(r.ms).getUTCFullYear()] ??= { pnl: 0, closes: 0, unknown: 0 };
+    const y = years[new Date(r.ms).getUTCFullYear()] ??= { pnl: 0, closes: 0, unknown: 0, fees: 0 };
+    if (r.kind === "fee") { y.pnl += r.pnl; y.fees += r.pnl; continue; }       // a cost, not a sale
     y.closes++;
     y.pnl += r.pnl ?? 0;
     if (r.unknown_qty > TINY) y.unknown++;

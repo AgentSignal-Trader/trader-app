@@ -12,7 +12,7 @@ test("first in first out, across Kraken and Coinbase, and what has no cost is sa
   const r = fifo([f("buy", 10, 10, 1), f("buy", 10, 30, 2, { venue: "coinbase" }), f("sell", 15, 60, 3), f("sell", 10, 40, 4)]);
   assert.equal(r[2].pnl, 60 - 10 - 15);
   assert.deepEqual([r[3].pnl, r[3].matched_qty, r[3].unknown_qty], [5, 5, 5]);
-  assert.deepEqual(byVenueYear(r).kraken[1970], { pnl: 40, closes: 2, unknown: 1 });
+  assert.deepEqual(byVenueYear(r).kraken[1970], { pnl: 40, closes: 2, unknown: 1, fees: 0 });
   const reward = fifo([f("buy", 1, null, 1, { kind: "reward" }), f("sell", 1, 5, 2)]);
   assert.deepEqual([reward[1].pnl, reward[1].unknown_qty], [null, 1]);
 });
@@ -82,4 +82,14 @@ test("average cost, a hand-set cost, and corrections that survive deleting the i
   is.saveImportSettings({ from: "2027-01-01", venues: ["kraken", "nope"], show: false });
   assert.deepEqual([is.importedHistory().results.length, is.importSettings().venues, is.importSettings().show], [0, ["kraken"], false]);
   assert.throws(() => is.saveImportSettings({ method: "lifo" }), /method/);
+});
+
+test("a Kraken rollover is a financing cost, not a sale", () => {
+  const rows = ti.krakenFills([
+    { id: "m", refid: "1", type: "margin", asset: "ZUSD", amount: "5", fee: "1", time: 1 },
+    { id: "r", refid: "2", type: "rollover", asset: "ZUSD", amount: "0", fee: "0.5", time: 2 },
+    { id: "o", refid: "3", type: "margin", asset: "ZUSD", amount: "0", fee: "0.25", time: 3 },
+  ]);
+  assert.deepEqual(rows.map(r => r.kind), ["margin", "fee", "fee"]);
+  assert.deepEqual(byVenueYear(fifo(rows)).kraken[1970], { pnl: 3.25, closes: 1, unknown: 0, fees: -0.75 });
 });

@@ -25,7 +25,8 @@ export function krakenFills(entries) {
     } else if ((e.type === "staking" || (e.type === "earn" && e.subtype === "reward")) && amount > 0 && !CASH.has(asset)) {
       out.push({ venue: "kraken", id: e.id, ms, asset, side: "buy", qty: amount - fee, usd: null, fee_usd: 0, kind: "reward" });
     } else if ((e.type === "margin" || e.type === "rollover") && CASH.has(asset) && (amount || fee)) {
-      out.push({ venue: "kraken", id: e.id, ms, asset: "margin", side: "sell", qty: 1, usd: amount - fee, fee_usd: 0, kind: "margin" });
+      // A result only when money was made or lost; a rollover, or a fee on its own, is a financing cost
+      out.push({ venue: "kraken", id: e.id, ms, asset: "margin", side: "sell", qty: 1, usd: amount - fee, fee_usd: 0, kind: e.type === "margin" && amount ? "margin" : "fee" });
     }
   }
   for (const [refid, legs] of groups) {

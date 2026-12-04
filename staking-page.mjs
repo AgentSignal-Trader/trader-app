@@ -40,7 +40,7 @@ function stakingClient() {
       + "<td>" + (w.staked > 0 ? amt(w.staked) + " " + esc(c.symbol) + sub(c.price > 0 ? w.staked * c.price : null) : '<span class="st-why">Nothing staked</span>') + "</td>"
       + '<td style="color:' + (w.rewards > 0 ? "#A8F1F7" : "rgba(255,255,255,0.3)") + '">' + (w.rewards > 0 ? amt(w.rewards) + " " + esc(c.symbol) + sub(w.rewards_usd) : "—") + "</td>"
       + "<td>" + (w.unbonding > 0 ? amt(w.unbonding) + " " + esc(c.symbol) : "—") + "</td>"
-      + "<td>" + claim + "</td></tr>";
+      + "<td>" + (w.can_manage ? '<button type="button" class="ca-stake" data-wallet="' + esc(w.id) + '" data-chain="' + esc(c.key) + '">Manage stake</button> ' : "") + claim + "</td></tr>";
   }
   function moreButtons(c) {
     const out = [];
@@ -51,6 +51,7 @@ function stakingClient() {
     return out.length ? '<div class="ca-row">' + out.join("") + "</div>" : "";
   }
   function chainHtml(c, open) {
+    const rows = c.wallets.filter(w => w.staked > 0 || w.rewards > 0 || w.unbonding > 0 || w.can_manage);
     const staking = c.wallets.filter(w => w.staked > 0 || w.rewards > 0 || w.unbonding > 0).length;
     const meta = [staking ? staking + " wallet" + (staking > 1 ? "s" : "") : "Nothing staked", c.validators ? c.validators + " validator" + (c.validators > 1 ? "s" : "") : "", c.unbonding_days ? c.unbonding_days + " days to unstake" : ""].filter(Boolean).join(" · ");
     const zero = !(c.value_usd > 0);
@@ -59,8 +60,8 @@ function stakingClient() {
       + '<span class="yl-fees">' + (c.rewards > 0 ? "+" + (c.rewards_usd != null && c.rewards_usd >= 0.01 ? usd(c.rewards_usd) : amt(c.rewards) + " " + esc(c.symbol)) + " rewards" : "") + "</span>"
       + '<span class="yl-total' + (zero ? " zero" : "") + '">' + (c.value_usd != null ? usd(c.value_usd) : amt(c.staked) + " " + esc(c.symbol)) + "</span></summary>"
       // A wallet with nothing staked here has no line; what it can move or swap is in the buttons underneath.
-      + '<div class="yl-body">' + (staking ? '<table class="uni-table"><thead><tr><th style="text-align:left">Wallet</th><th>Staked</th><th>Rewards</th><th>Unbonding</th><th style="width:11rem"></th></tr></thead><tbody>'
-      + c.wallets.filter(w => w.staked > 0 || w.rewards > 0 || w.unbonding > 0).map(w => walletRow(c, w)).join("") + "</tbody></table>" : "") + moreButtons(c) + "</div></details>";
+      + '<div class="yl-body">' + (rows.length ? '<table class="uni-table"><thead><tr><th style="text-align:left">Wallet</th><th>Staked</th><th>Rewards</th><th>Unbonding</th><th style="width:18rem"></th></tr></thead><tbody>'
+      + rows.map(w => walletRow(c, w)).join("") + "</tbody></table>" : "") + moreButtons(c) + "</div></details>";
   }
 
   window.loadStaking = async function (fresh) {

@@ -387,15 +387,23 @@ export function getRecentSignals(hours = 48) {
 
 // ── Trades ────────────────────────────────────────────────────────────────────
 
-export function insertTrade({ strategy_id, action, asset, size, price, leverage, pnl, result }) {
+export function insertTrade({ strategy_id, action, asset, size, price, leverage, pnl, result, exchange }) {
+  // The venue is kept on the row: a removed strategy can no longer say where it traded.
+  const venue = exchange ?? result?.exchange ?? result?.venue
+    ?? db.prepare("SELECT exchange FROM strategies WHERE id = ?").get(strategy_id)?.exchange ?? null;
   db.prepare(`
-    INSERT INTO trades (strategy_id, action, asset, size, price, leverage, pnl, result_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(strategy_id, action, asset, size ?? null, price ?? null, leverage ?? null, pnl ?? null, result ? JSON.stringify(result) : null);
+    INSERT INTO trades (strategy_id, action, asset, size, price, leverage, pnl, result_json, exchange)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(strategy_id, action, asset, size ?? null, price ?? null, leverage ?? null, pnl ?? null, result ? JSON.stringify(result) : null, venue);
 }
 
 // Migrate existing DB: add pnl column if it doesn't exist yet
 try { db.exec("ALTER TABLE trades ADD COLUMN pnl REAL"); } catch {}
+// Migrate: the exchange a trade was on. Rows of strategies that still exist are filled in.
+try {
+  db.exec("ALTER TABLE trades ADD COLUMN exchange TEXT");
+  db.exec("UPDATE trades SET exchange = (SELECT exchange FROM strategies WHERE strategies.id = trades.strategy_id)");
+} catch {}
 // Migrate: add fill_hash for dedup of exchange-sourced events (liquidations)
 try { db.exec("ALTER TABLE trades ADD COLUMN fill_hash TEXT"); } catch {}
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS trades_fill_hash ON trades(fill_hash) WHERE fill_hash IS NOT NULL"); } catch {}
@@ -424,6 +432,12 @@ export function insertLiquidationTrade(fill, strategyId) {
   );
 }
 
+
+/** Whose position was this? The last row for the coin before `time` (epoch ms) that belongs to a strategy. */
+export function lastStrategyForAsset(asset, time) {
+  const at = new Date(time).toISOString().replace("T", " ").slice(0, 19);
+  return db.prepare("SELECT strategy_id FROM trades WHERE asset = ? AND created_at <= ? AND strategy_id != 'manual' AND (exchange IS NULL OR exchange = 'hyperliquid') ORDER BY created_at DESC, id DESC LIMIT 1").get(asset, at)?.strategy_id ?? null;
+}
 
 /** A trade that happened before the app saw it (lp/history.mjs): dated when it happened, written once per `fill_hash`. → true when added. */
 export function insertPastTrade({ strategy_id, action, asset, size, date, created_at, fill_hash, result, pnl }) {
@@ -984,6 +998,21 @@ export function setLpRangeState(key, inRange) {
 export function deleteLpRangeState(key) {
   db.prepare("DELETE FROM lp_range_state WHERE key = ?").run(key);
 }
+
+// ── Positions watched as limit orders (lp/autoclose.mjs) ─────────────────────
+db.exec(`CREATE TABLE IF NOT EXISTS lp_limits (
+  key TEXT PRIMARY KEY, chain TEXT NOT NULL, version TEXT NOT NULL, token_id TEXT NOT NULL,
+  direction TEXT NOT NULL, pending_json TEXT, failures INTEGER NOT NULL DEFAULT 0, armed_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+const lpLimitRow = r => r && { key: r.key, chain: r.chain, version: r.version, token_id: r.token_id, direction: r.direction, failures: r.failures, pending: r.pending_json ? JSON.parse(r.pending_json) : null };
+export function listLpLimits() { return db.prepare("SELECT * FROM lp_limits ORDER BY armed_at").all().map(lpLimitRow); }
+export function getLpLimit(key) { return lpLimitRow(db.prepare("SELECT * FROM lp_limits WHERE key = ?").get(key)) ?? null; }
+export function saveLpLimit(r) {
+  db.prepare(`INSERT INTO lp_limits (key, chain, version, token_id, direction, pending_json, failures) VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(key) DO UPDATE SET direction = excluded.direction, pending_json = excluded.pending_json, failures = excluded.failures`)
+    .run(r.key, r.chain, r.version, r.token_id, r.direction, r.pending ? JSON.stringify(r.pending) : null, r.failures ?? 0);
+}
+export function deleteLpLimit(key) { db.prepare("DELETE FROM lp_limits WHERE key = ?").run(key); }
 
 // ── Liquidity pools the owner added to the Yield page (lp/pools.mjs) ─────────
 // A pool is listed so a position can be opened in it. Nothing here is a position or holds funds.

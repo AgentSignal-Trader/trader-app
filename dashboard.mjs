@@ -84,6 +84,7 @@ const SCHEDULES = parseSchedules();
 import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
 import { VAULT_DIALOG_CSS, vaultDialogScript } from "./vault-dialog.mjs";
 import { LP_PAGE_CSS, lpPageScript } from "./lp-page.mjs";
+import { SWAP_CSS, renderSwapPage } from "./swap-page.mjs";
 import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
@@ -92,7 +93,7 @@ import {
   deleteStrategy, getSignalHistory, getAllRecentTrades, getLatestSignal,
   countSignals, countFetchesToday, countFetchesTotal, getRecentSignalEvents, getYtdPnl,
   getSnapshots, insertSnapshot, hasSnapshots, backfillSnapshotsFromTrades, insertTrade,
-  insertLiquidationTrade, getTradeHistory,
+  insertLiquidationTrade, getTradeHistory, insertPastTrade, lastStrategyForAsset,
   maybeCreateDefaultWallet, listWallets, insertWallet, deleteWallet, updateWalletFlags, setTradingWallet,
   getTradingWallet, clearTradingWallet, keysGoToKeychain,
   listStakingContracts, insertStakingContract, deleteStakingContract,
@@ -114,6 +115,7 @@ try {
   console.error("[dashboard] could not read the trading wallet's key at start:", e.message);
 }
 
+import { tradeVenue, triggerCloses } from "./trade-history.mjs";
 import { getV3Positions, getV4Positions, getPnl, collectAndSwap, getV3PositionsForChain } from "./uniswap-api.mjs";
 import { SchwabClient } from "./exchanges/schwab.mjs";
 import { walletBook } from "./wallet-book.mjs";
@@ -422,6 +424,13 @@ strong { color: #fafafa; }
 .modal-confirm-green:hover { background:rgba(74,222,128,0.2); }
 .modal-confirm-red { background:rgba(248,113,113,0.12); border:1px solid rgba(248,113,113,0.35); color:#f87171; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
 .modal-confirm-red:hover { background:rgba(248,113,113,0.2); }
+.modal-confirm-amber { background:rgba(251,191,36,0.12); border:1px solid rgba(251,191,36,0.35); color:#fbbf24; border-radius:7px; padding:0.45rem 1rem; font-size:0.82rem; font-weight:600; cursor:pointer; }
+.modal-confirm-amber:hover { background:rgba(251,191,36,0.2); }
+.modal-cancel:disabled, .modal-confirm-green:disabled, .modal-confirm-red:disabled, .modal-confirm-amber:disabled { opacity:0.5; cursor:default; }
+/* The same modal for a dialog with free-form content (a heading, text, a form, a QR code): wider, and it scrolls. Every dialog in the app is .modal; see CLAUDE.md "Dialogs". */
+.modal.modal-flow { max-width:560px; max-height:90vh; overflow:auto; font-size:0.82rem; color:rgba(255,255,255,0.6); line-height:1.6; text-align:left; }
+.modal.modal-flow h3 { font-size:1rem; font-weight:700; color:#fafafa; letter-spacing:-0.02em; margin:0 0 0.5rem; }
+.modal.modal-flow strong { color:#fafafa; }
 .network-card { display:flex; align-items:center; justify-content:space-between; padding:0.65rem 0.9rem; border:1px solid rgba(255,255,255,0.08); border-radius:8px; cursor:pointer; font-size:0.82rem; color:rgba(255,255,255,0.6); transition:border-color 0.15s,background 0.15s; }
 .network-card:hover { border-color:rgba(255,255,255,0.18); background:rgba(255,255,255,0.03); }
 .network-card.selected { border-color:rgba(168,241,247,0.5); background:rgba(168,241,247,0.06); color:#fafafa; }
@@ -555,6 +564,7 @@ function shell(title, body, active = "") {
       <a class="nav-link ${active === "strategies" ? "active" : ""}" href="/strategies">Strategies</a>
       ${process.env.AGENT_API_KEY ? `<a class="nav-link ${active === "premium-fade" ? "active" : ""}" href="/premium-fade">Premium Fade</a>` : ""}
       <a class="nav-link ${active === "uniswap" ? "active" : ""}" href="/uniswap">Yield</a>
+      <a class="nav-link ${active === "swap" ? "active" : ""}" href="/swap">Swap</a>
       <span id="traderStatus" style="font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:999px;border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);margin-left:0.5rem">checking…</span>
       <button id="traderStartBtn" onclick="startTrader()" style="display:none;font-size:0.75rem;padding:0.25rem 0.75rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);background:rgba(168,241,247,0.08);color:#A8F1F7;cursor:pointer">▶ Start Trader</button>
       <div class="nav-menu">
@@ -1355,13 +1365,12 @@ async function portfolioPage() {
   // addresses (no key in the app) are read the same way.
   let walletCards = [], walletsUsd = 0, walletsError = null;
   try {
-    const { walletBook, readEntries, countedUsd } = await import("./wallet-book.mjs");
+    const { walletBook, portfolioEntries, readEntries, countedUsd } = await import("./wallet-book.mjs");
+    await (await import("./vaults.mjs")).fillCosmosAddresses();   // shares added before the app read their Cosmos account
     const book = walletBook();
-    const shown = book.filter(e => e.source === "wallets" && e.address && e.show_on_portfolio && e.kind !== "hl_agent");
     // The Vultisig vault is a wallet like the others (until 2026-11-28 it had a tab of its own that
-    // listed only tokens typed in by hand). It leads the list, unless its address is already a row.
-    const vaultEntry = book.find(e => e.source === "vault" && e.address);
-    if (vaultEntry && !shown.some(e => e.address === vaultEntry.address)) shown.unshift(vaultEntry);
+    // listed only tokens typed in by hand). It leads the list.
+    const shown = portfolioEntries(book);
     if (shown.length) {
       // EVM addresses, Cosmos addresses, and for the vault both plus the networks neither reader
       // covers (Arbitrum, BNB Chain), in one portfolio per entry
@@ -1515,14 +1524,36 @@ async function portfolioPage() {
       ...walletCards.filter(c => !c.h?.data || (c.h.data.chains ?? []).some(x => x.error)).map(c => c.e.name),
     ].filter(Boolean);
     if (!failed.length) insertPortfolioValue({ total: totalValue, venues: venues.filter(v => v.usd >= 0.01) });
-    overviewHtml = po.renderOverview({ venues, failed, points: getPortfolioValues() });
+
+    // The same money, asset by asset (the By asset tab).
+    const held = [];
+    const add = (symbol, usd, venue) => held.push({ symbol, usd, venue });
+    add("USDC", hlTotalValue, "Hyperliquid");        // the account's value is its USDC, margin included
+    const cash = new Set(["USD", "USDC", "USDT"]);
+    for (const [key, usd] of Object.entries(coinbaseUsdValues)) add(cash.has(key) ? key : coinbaseAccounts.find(a => a.uuid === key)?.currency ?? "Other Coinbase", usd, "Coinbase");
+    for (const [key, usd] of Object.entries(krakenUsdValues)) add(key === "XXBT" ? "BTC" : key === "XETH" ? "ETH" : key === "ZUSD" ? "USD" : key.replace(/^[XZ](?=[A-Z]{3})/, ""), usd, "Kraken");
+    for (const b of cryptocomBalances) add(b.currency, b.usd, "Crypto.com");
+    for (const account of schwabAccounts) {
+      const sa = account.securitiesAccount ?? {};
+      let rest = parseFloat(sa.currentBalances?.liquidationValue ?? sa.currentBalances?.totalCash ?? 0);
+      for (const p of sa.positions ?? []) {
+        const usd = parseFloat(p.marketValue ?? 0);
+        if (usd > 0) { add(p.instrument?.symbol ?? "Other Schwab", usd, "Schwab"); rest -= usd; }
+      }
+      add("USD", rest, "Schwab");
+    }
+    for (const p of uniOpen) {
+      for (const [token, usd] of [[p.token0, p.amount0Usd], [p.token1, p.amount1Usd]]) add(token.symbol, usd, "Pools");
+    }
+    for (const c of walletCards) held.push(...po.walletAssetRows(c.h?.data, c.e.name));
+    overviewHtml = po.renderOverview({ venues, assets: po.assetTotals(held), failed, points: getPortfolioValues() });
   } catch (e) {
     console.error("[dashboard] all tab:", e.message);
     overviewHtml = `<p class="hint" style="color:#f87171">The overview could not be drawn: ${escHtml(e.message)}</p>`;
   }
 
   return shell("Portfolio", `
-    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
+    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="stat-row stat-line" style="margin-bottom:2rem">
       <div class="stat">
         <div class="label">Total Value</div>
@@ -1605,6 +1636,7 @@ async function portfolioPage() {
           <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${cbTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
         </div>
       </div>
+      <div style="display:flex;justify-content:flex-end;margin:-0.6rem 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('coinbase','')">New limit order</button></div>
       ${coinbaseAccounts.length > 0 ? `<div class="card"><table>
         <thead><tr><th>Currency</th><th>Available</th><th>Hold / Staked</th><th>Value (USD)</th><th></th></tr></thead>
         <tbody>${coinbaseAccounts.map(a => {
@@ -1613,7 +1645,8 @@ async function portfolioPage() {
           const isUsd = !a.staked && (a.currency === "USD" || a.currency === "USDC" || a.currency === "USDT");
           const usdVal = isUsd ? coinbaseUsdValues[a.currency] : coinbaseUsdValues[a.uuid];
           const stakedTag = a.staked ? ` <span title="Staked on Coinbase — cannot be traded until unstaked" style="font-size:0.65rem;font-weight:600;padding:0.1rem 0.4rem;border-radius:4px;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.6)">Staked</span>` : "";
-          const sellBtn = !isUsd && avail > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('coinbase','${a.currency}',${avail},this)">→ USDC</button>` : "";
+          const sellBtn = (!isUsd && avail > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('coinbase','${a.currency}',${avail},this)">→ USDC</button> ` : "")
+            + (!isUsd && !a.staked ? `<button class="btn" style="border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.75)" title="Buy or sell ${a.currency} at a price you name" onclick="limitOrder('coinbase','${a.currency}')">Limit</button>` : "");
           return `<tr>
             <td style="font-weight:600">${a.currency}${stakedTag}</td>
             <td>${a.staked ? "—" : avail.toFixed(3)}</td>
@@ -1632,6 +1665,7 @@ async function portfolioPage() {
           <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${krTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
         </div>
       </div>
+      <div style="display:flex;justify-content:flex-end;margin:-0.6rem 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('kraken','')">New limit order</button></div>
       ${Object.keys(krakenBalances).length > 0 ? `<div class="card"><table>
         <thead><tr><th>Asset</th><th>Balance</th><th>Value (USD)</th><th></th></tr></thead>
         <tbody>${Object.entries(krakenBalances).map(([key, val]) => {
@@ -1639,7 +1673,8 @@ async function portfolioPage() {
           const isUsd = ["ZUSD","USDC","USDT"].includes(key);
           const usdVal = krakenUsdValues[key];
           const amount = parseFloat(val);
-          const sellBtn = !isUsd && amount > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('kraken','${display}',${amount},this)">→ USDC</button>` : "";
+          const sellBtn = (!isUsd && amount > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('kraken','${display}',${amount},this)">→ USDC</button> ` : "")
+            + (!isUsd && /^[A-Z0-9]{2,12}$/.test(display) ? `<button class="btn" style="border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.75)" title="Buy or sell ${display} at a price you name" onclick="limitOrder('kraken','${display}')">Limit</button>` : "");
           return `<tr>
             <td style="font-weight:600">${display}</td>
             <td>${amount.toFixed(3)}</td>
@@ -1866,6 +1901,96 @@ async function portfolioPage() {
         btn.disabled = false; btn.textContent = dir === 'deposit' ? 'Deposit' : 'Withdraw';
       }
       loadFundingInfo();
+      // ── A limit order by hand on Kraken or Coinbase (exchange-orders.mjs). It then shows on the Orders tab. ──
+      function limitOrder(exchange, asset) {
+        const exchLabel = exchange === 'kraken' ? 'Kraken' : 'Coinbase';
+        const lbl = 'font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.05em';
+        const inp = 'flex:1;min-width:0;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:0.5rem 0.75rem;color:#fafafa;font-size:0.9rem;outline:none';
+        const mini = 'background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:rgba(255,255,255,0.6);padding:0.45rem 0.7rem;font-size:0.72rem;cursor:pointer;white-space:nowrap';
+        const tab = 'flex:1;padding:0.4rem;border-radius:6px;border:1px solid;cursor:pointer;font-size:0.78rem';
+        const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const usd = n => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 6 : 2 });
+        const num = n => String(+Number(n).toFixed(8));
+        let side = 'sell', info = null, seq = 0;
+        const el = id => document.getElementById(id);
+        const confirmBtn = el('openModalConfirm');
+        el('openModalTitle').textContent = 'Limit order on ' + exchLabel;
+        el('openModalBody').innerHTML =
+          '<div style="display:flex;gap:0.5rem;margin-bottom:1rem"><button type="button" id="loSell" style="' + tab + '">Sell</button><button type="button" id="loBuy" style="' + tab + '">Buy</button></div>'
+          + '<div style="margin-bottom:0.9rem"><label style="' + lbl + '">Asset</label><div style="display:flex;gap:0.5rem"><input id="loAsset" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. BTC" value="' + esc(asset) + '" style="' + inp + ';text-transform:uppercase"' + (asset ? ' readonly' : '') + '></div></div>'
+          + '<div style="margin-bottom:0.9rem"><label style="' + lbl + '">Amount <span id="loAmtUnit"></span></label><div style="display:flex;gap:0.5rem"><input id="loAmount" type="number" step="any" min="0" placeholder="0" style="' + inp + '"><button type="button" id="loMax" style="' + mini + '">Max</button></div><div id="loFree" style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.3rem">&nbsp;</div></div>'
+          + '<div style="margin-bottom:0.9rem"><label style="' + lbl + '">Limit price (USD)</label><div style="display:flex;gap:0.5rem"><input id="loPrice" type="number" step="any" min="0" placeholder="0.00" style="' + inp + '"><button type="button" id="loMid" style="' + mini + '">Market</button></div><div id="loMarket" style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.3rem">&nbsp;</div></div>'
+          + '<div id="loSum" style="font-size:0.82rem;color:rgba(255,255,255,0.6);min-height:2.6em"></div>'
+          + '<p style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin:0.6rem 0 0">The order rests on ' + exchLabel + ' until it fills or you cancel it. Edit or cancel it on the Orders tab. Nothing is borrowed.</p>';
+        const paint = () => {
+          const on = side === 'sell' ? 'loSell' : 'loBuy', off = side === 'sell' ? 'loBuy' : 'loSell', col = side === 'sell' ? '248,113,113' : '74,222,128';
+          el(on).style.cssText = tab + ';background:rgba(' + col + ',0.12);color:rgb(' + col + ');border-color:rgba(' + col + ',0.35)';
+          el(off).style.cssText = tab + ';background:none;color:rgba(255,255,255,0.4);border-color:rgba(255,255,255,0.1)';
+          confirmBtn.className = side === 'sell' ? 'modal-confirm-red' : 'modal-confirm-green';
+          const a = el('loAsset').value.trim().toUpperCase(), amt = parseFloat(el('loAmount').value), px = parseFloat(el('loPrice').value);
+          el('loAmtUnit').textContent = a ? '(' + a + ')' : '';
+          confirmBtn.textContent = 'Place ' + side + ' order';
+          let why = '', sum = '', warn = '';
+          if (!info) why = a ? 'Reading ' + exchLabel + '…' : 'Name the asset';
+          else {
+            el('loFree').textContent = side === 'sell' ? 'Free to sell: ' + num(info.base_free) + ' ' + info.asset : 'Free to spend: ' + usd(info.quote_free) + ' (' + info.quote_words + ')';
+            el('loMarket').textContent = 'Market now: ' + usd(info.mid);
+            if (!(amt > 0)) why = 'Enter an amount';
+            else if (!(px > 0)) why = 'Enter a price';
+            else {
+              const total = amt * px, through = (side === 'buy' ? px / info.mid - 1 : 1 - px / info.mid) * 100;
+              sum = (side === 'sell' ? 'You receive about ' : 'You pay about ') + '<strong>' + usd(total) + '</strong> before ' + exchLabel + "'s fee, if all of it fills.";
+              if (side === 'sell' && amt > info.base_free * 1.000000001) why = 'More than is free';
+              else if (side === 'buy' && total > info.quote_free * 1.000000001) why = 'More than the free dollars';
+              else if (through > info.max_through_pct) { why = 'Price too far through the market'; warn = usd(px) + ' is ' + through.toFixed(1) + '% ' + (side === 'buy' ? 'above' : 'below') + ' the market. Refused: that fills at once at a bad price.'; }
+              else if (through >= 0) warn = 'This price is at or through the market: the order fills at once, like a market order.';
+              else sum += ' <span style="color:rgba(255,255,255,0.4)">' + (-through).toFixed(1) + '% ' + (side === 'buy' ? 'below' : 'above') + ' the market.</span>';
+            }
+            if (info.dry_run) why = 'Dry-run mode: nothing is placed';
+          }
+          el('loSum').innerHTML = sum + (warn ? '<div style="color:#fbbf24;margin-top:0.3rem">' + warn + '</div>' : '');
+          confirmBtn.disabled = !!why;
+          if (why) confirmBtn.textContent = why;
+        };
+        const load = async () => {
+          const a = el('loAsset').value.trim().toUpperCase(), mine = ++seq;
+          info = null; el('loFree').innerHTML = '&nbsp;'; el('loMarket').innerHTML = '&nbsp;'; paint();
+          if (!/^[A-Z0-9]{2,12}$/.test(a)) return;
+          const d = await fetch('/api/limit-order/info?exchange=' + exchange + '&asset=' + encodeURIComponent(a)).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+          if (mine !== seq || !el('loAsset')) return;
+          if (!d.ok) { el('loSum').innerHTML = '<span style="color:#f87171">' + esc(d.error || 'Could not read ' + exchLabel) + '</span>'; confirmBtn.disabled = true; confirmBtn.textContent = 'Not available'; return; }
+          info = d; paint();
+        };
+        el('loSell').onclick = () => { side = 'sell'; paint(); };
+        el('loBuy').onclick = () => { side = 'buy'; paint(); };
+        el('loAmount').oninput = paint; el('loPrice').oninput = paint;
+        let t = null;
+        el('loAsset').oninput = () => { clearTimeout(t); t = setTimeout(load, 400); };
+        el('loMid').onclick = () => { if (info) { el('loPrice').value = info.mid; paint(); } };
+        el('loMax').onclick = () => {
+          if (!info) return;
+          const px = parseFloat(el('loPrice').value);
+          // A purchase leaves a little for the exchange's fee, which is taken from the dollars.
+          el('loAmount').value = side === 'sell' ? num(info.base_free) : px > 0 ? num(Math.floor(info.quote_free * 0.99 / px * 1e8) / 1e8) : '';
+          paint();
+        };
+        confirmBtn.onclick = async () => {
+          const body = { exchange, asset: info.asset, side, amount: parseFloat(el('loAmount').value), price: parseFloat(el('loPrice').value), confirm: 'PLACE' };
+          confirmBtn.disabled = true; confirmBtn.textContent = 'Placing…';
+          const d = await fetch('/api/limit-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+          if (!d.ok) { el('loSum').innerHTML = '<span style="color:#f87171">' + esc(d.error || 'Failed') + '</span>'; confirmBtn.disabled = false; confirmBtn.textContent = 'Place ' + side + ' order'; return; }
+          el('openModal').classList.remove('open');
+          showToast(d.immediate ? 'Order placed. It was at the market, so it should fill at once.' : 'Order placed. It is on the Orders tab.', 'ok');
+          try { sessionStorage.setItem('ptab', 'orders'); } catch (e) {}
+          setTimeout(() => location.reload(), 1200);
+        };
+        paint();
+        el('openModal').classList.add('open');
+        if (asset) load(); else el('loAsset').focus();
+      }
+      // After placing an order the page reloads on the Orders tab, once.
+      try { if (sessionStorage.getItem('ptab')) { const t = sessionStorage.getItem('ptab'); sessionStorage.removeItem('ptab'); setTimeout(() => switchPTab(t), 0); } } catch (e) {}
+
       function sellForUsdc(exchange, asset, maxAmount, btn) {
         const exchLabel = exchange === 'kraken' ? 'Kraken' : 'Coinbase';
         document.getElementById('openModalTitle').textContent = 'Sell ' + asset + ' → USDC';
@@ -2111,7 +2236,7 @@ async function positionsPage() {
     : `<tr><td colspan="9" style="color:rgba(255,255,255,0.25);font-style:italic;text-align:center;padding:1.5rem">No open positions</td></tr>`;
 
   return shell("Positions", `
-    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
+    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="card">
       <table>
         <thead><tr><th>Exchange</th><th>Asset</th><th>Side</th><th>Size</th><th>Entry</th><th>Unrealized P&L</th><th>Value</th><th>Liq. Price</th><th></th></tr></thead>
@@ -2752,7 +2877,7 @@ async function historyPage() {
   if (PRIVATE_KEY) {
     try {
       const { privateKeyToAccount } = await import("viem/accounts");
-      const { getLiquidationFills } = await import("./hyperliquid.mjs");
+      const { getLiquidationFills, getHistoricalOrders, getUserFills } = await import("./hyperliquid.mjs");
       const address = await tradingHlAddress();
       const sinceMs = Date.now() - 90 * 24 * 60 * 60 * 1000; // 90 days
       const fills = await getLiquidationFills(address, sinceMs);
@@ -2763,14 +2888,25 @@ async function historyPage() {
         const matched = strategies.find(s =>
           s.symbol.replace(/-USD$|\/USD$/i, "").toUpperCase() === coin
         );
-        insertLiquidationTrade(fill, matched?.id ?? null);
+        insertLiquidationTrade(fill, matched?.id ?? "manual");
+      }
+
+      // Stop-loss orders fill on the exchange, between runs: nothing else writes them down.
+      for (const c of triggerCloses(await getHistoricalOrders(address), await getUserFills(address, sinceMs))) {
+        const when = new Date(c.time).toISOString().replace("T", " ").slice(0, 19);
+        insertPastTrade({
+          strategy_id: lastStrategyForAsset(c.coin, c.time) ?? "manual",
+          action: `${c.word} @ ~$${c.price.toLocaleString()} (order on the exchange)`,
+          asset: c.coin, size: c.size, pnl: c.pnl, date: when.slice(0, 10), created_at: when,
+          fill_hash: `hl-order:${c.oid}`, result: { exchange: "hyperliquid", oid: c.oid },
+        });
       }
     } catch (e) {
-      console.warn("[dashboard] Liquidation sync failed:", e.message);
+      console.warn("[dashboard] Liquidation and stop sync failed:", e.message);
     }
   }
 
-  const trades = getAllRecentTrades(100);
+  const trades = getAllRecentTrades(2000);
   const strategies = getStrategies();
 
   // Build exchange map: strategyId → exchange
@@ -2780,10 +2916,8 @@ async function historyPage() {
   const isPaper = process.env.ALPACA_PAPER === "true";
 
   function tradeExchange(t) {
-    if (t.strategy_id === 'uniswap') return 'uniswap';
-    const ex = stratMap[t.strategy_id] ?? "hyperliquid";
-    if (ex === 'alpaca' && isPaper) return 'paper';
-    return ex;
+    const ex = tradeVenue(t, stratMap);
+    return ex === 'alpaca' && isPaper ? 'paper' : ex;
   }
 
   const allTrades     = trades.filter(t => tradeExchange(t) !== 'paper');
@@ -2822,7 +2956,7 @@ async function historyPage() {
     const rows = tList.length
       ? tList.map(t => {
           // A buy is green, whatever opened it: an Accumulate plan's buys are entries too (they were red until 2026-12-03).
-          const isEntry = t.action.startsWith("ENTERED") || t.action.startsWith("SHORTED") || /^ACCUMULATE (DIP )?BUY\b/.test(t.action);
+          const isEntry = t.action.startsWith("ENTERED") || t.action.startsWith("SHORTED") || /^ACCUMULATE (DIP )?BUY\b/.test(t.action) || t.action === "LIMIT BOUGHT";
           const isCollect = t.action === 'COLLECT FEES';
           const isLiquidated = t.action === 'LIQUIDATED';
           const pnl = t.pnl != null ? parseFloat(t.pnl) : null;
@@ -2854,7 +2988,7 @@ async function historyPage() {
   const uniswapStats  = calcStats(uniswapTrades);
   const paperStats    = calcStats(paperTrades);
 
-  const sigSections = strategies.map(s => {
+  const sigSection = s => {
     const sigs = getSignalHistory(s.id, 20);
     const sigRows = sigs.map(sig => {
       const c = sig.signal === "LONG" ? "green" : sig.signal === "SHORT" ? "red" : "";
@@ -2873,7 +3007,11 @@ async function historyPage() {
         <tbody>${sigRows}</tbody>
       </table>
     </div>`;
-  }).join("");
+  };
+  // A strategy's signals sit under its own exchange's tab (and under All).
+  const sigSectionsFor = key => strategies
+    .filter(s => key === 'all' || tradeExchange({ strategy_id: s.id }) === (key === 'hl' ? 'hyperliquid' : key))
+    .map(sigSection).join("");
 
   const EXCHANGE_TABS = [
     { key: 'all',      label: 'All',      stats: allStats,      list: allTrades,       empty: 'No trades yet' },
@@ -2896,7 +3034,8 @@ async function historyPage() {
   const tabPanes = EXCHANGE_TABS.map((t, i) =>
     `<div id="pane-${t.key}"${i !== 0 ? ' style="display:none"' : ''}>
       ${renderStatBar(t.stats, `stats-${t.key}`)}
-      <div class="card">${renderTradeTable(t.list, t.empty)}</div>
+      <div class="card">${renderTradeTable(t.list.slice(0, 100), t.empty)}</div>
+      ${sigSectionsFor(t.key)}
     </div>`
   ).join("");
 
@@ -2921,8 +3060,6 @@ async function historyPage() {
         });
       }
     </script>
-
-    ${sigSections}
   `, "history");
 }
 
@@ -2981,10 +3118,12 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     ? `<div style="font-size:0.72rem;color:rgba(255,255,255,0.3);margin-top:0.25rem">Enter API Key + App Secret above and save first.</div>`
     : status?.authorized
       ? `<div style="font-size:0.72rem;padding:0.5rem 0.75rem;background:rgba(74,222,128,0.06);border:1px solid rgba(74,222,128,0.2);border-radius:6px;color:#4ade80;margin-top:0.25rem">
-          ✓ Authorized · refresh token expires in ${status.refreshDaysLeft} days
-          ${parseFloat(status.refreshDaysLeft) < 2 ? ' · <strong style="color:#f87171">Re-authorize soon</strong>' : ''}
+          ✓ Authorized · ${status.refreshDaysLeft === null
+            ? 'sign-in date not known: sign in again to start the countdown'
+            : status.needsReauth ? '<strong style="color:#f87171">the 7-day sign-in has run out</strong>'
+            : `sign in again within ${status.refreshDaysLeft} days`}
         </div>`
-      : `<div style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:0.25rem">Not yet authorized — click Authorize below.</div>`;
+      : `<div style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:0.25rem">Not yet authorized.</div>`;
 
   const current = getPaymentNetwork();
   const currentLabel = X402_NETWORKS[current]?.label ?? current;
@@ -3386,12 +3525,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         "Register this exact URL in your Schwab Developer app settings. Must match exactly.")}
       ${schwabStatusHtml}
       <div style="margin-top:0.6rem;padding:0.75rem;background:rgba(251,191,36,0.04);border:1px solid rgba(251,191,36,0.15);border-radius:8px;font-size:0.75rem;color:rgba(255,255,255,0.5);line-height:1.6">
-        <strong style="color:rgba(255,255,255,0.7)">To authorize:</strong><br>
-        1. Register <code style="color:#fbbf24">https://127.0.0.1:4101/schwab/callback</code> as your Redirect URI in the Schwab developer portal<br>
-        2. Save your API Key + App Secret above<br>
-        3. In your terminal run: <code style="color:#fbbf24">node schwab-auth.mjs</code><br>
-        4. Approve in the browser that opens — tokens auto-saved
+        <strong style="color:rgba(255,255,255,0.7)">To connect:</strong><br>
+        1. At <a href="https://developer.schwab.com" target="_blank" rel="noopener noreferrer" style="color:#A8F1F7">developer.schwab.com</a>, register and create your own personal (individual) app<br>
+        2. Give it this Redirect URI, exactly: <code style="color:#fbbf24">https://127.0.0.1:4101/schwab/callback</code><br>
+        3. Copy the app's key and secret into the fields above and save<br>
+        4. Press Sign in to Schwab and approve in the browser that opens<br>
+        5. Schwab sends you back to this computer. The browser warns about the certificate (this app made it itself): choose to continue<br>
+        Schwab ends the sign-in after 7 days, so repeat step 4 each week. The app warns you a day before.
       </div>
+      <button type="button" class="modal-confirm-green" style="margin-top:0.6rem" onclick="schwabSignIn()">Sign in to Schwab</button>
+      <div id="schwabSignInStatus" style="margin-top:0.5rem;font-size:0.75rem;color:rgba(255,255,255,0.6)"></div>
     `,
     alchemy: `
       ${field("API Key", "ALCHEMY_API_KEY", val("ALCHEMY_API_KEY"), "password", "Required for Uniswap V4 positions and P&L history on the Uniswap tab.")}
@@ -3464,7 +3607,8 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         }
       });
     }
-    switchSTab('general');
+    // A link such as /settings#swaps opens on that tab.
+    switchSTab(S_TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'general');
     function toggleSecret(id) {
       const el = document.getElementById(id);
       const btn = el.nextElementSibling;
@@ -3476,6 +3620,27 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       f.style.display = f.style.display === 'none' ? 'flex' : 'none';
       f.style.flexDirection = 'column';
     }
+    let schwabPoll = null;
+    async function schwabSignIn() {
+      const out = document.getElementById('schwabSignInStatus');
+      out.textContent = 'Starting…';
+      const r = await fetch('/api/schwab/signin', { method: 'POST' }).then(x => x.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!r.ok) { out.textContent = r.error; return; }
+      window.open(r.url, '_blank', 'noopener');
+      out.textContent = 'Waiting for Schwab. ';
+      const link = document.createElement('a');
+      link.href = r.url; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Open the sign-in page again';
+      link.style.color = '#A8F1F7';
+      out.appendChild(link);
+      clearInterval(schwabPoll);
+      schwabPoll = setInterval(async () => {
+        const s = await fetch('/api/schwab/signin').then(x => x.json()).catch(() => null);
+        if (!s || s.state === 'waiting') return;
+        clearInterval(schwabPoll);
+        out.textContent = s.state === 'done' ? '✓ Schwab connected.' : 'Sign-in failed: ' + (s.error || 'not started');
+      }, 2000);
+    }
+
     async function addWallet() {
       const name = document.getElementById('newWalletName').value.trim();
       const key  = document.getElementById('newWalletKey').value.trim();
@@ -3557,16 +3722,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       if (!m) {
         m = document.createElement('div');
         m.id = 'hlAgentModal';
-        m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:60;display:flex;align-items:center;justify-content:center;padding:1.5rem';
+        m.className = 'modal-overlay';
         document.body.appendChild(m);
       }
-      m.innerHTML = '<div style="background:#141414;border:1px solid rgba(255,255,255,0.15);border-radius:12px;max-width:600px;width:100%;max-height:85vh;overflow:auto;padding:1.5rem;font-size:0.86rem;line-height:1.55;color:rgba(255,255,255,0.88)">' + html + '</div>';
+      m.innerHTML = '<div class="modal modal-flow">' + html + '</div>';
       m.style.display = 'flex';
     }
     function hlModalClose() { const m = document.getElementById('hlAgentModal'); if (m) m.style.display = 'none'; }
     const hlEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const hlShort = a => a.slice(0, 6) + '…' + a.slice(-4);
-    const hlBtns = (primary) => '<div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:1.2rem"><button class="btn" style="border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.75)" onclick="hlModalClose()">Cancel</button>' + (primary || '') + '</div>';
+    const hlBtns = (primary) => '<div class="modal-actions"><button class="modal-cancel" onclick="hlModalClose()">Cancel</button>' + (primary || '') + '</div>';
 
     async function hlAgentPreview(walletId) {
       hlModal('Checking your Hyperliquid account…');
@@ -3586,7 +3751,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         '<p style="margin-top:0.7rem"><b>What does not change yet</b></p>' +
         '<ul style="margin:0.3rem 0 0 1.1rem;padding:0"><li>Your wallet key stays in this app until you remove it. Check that a trade works first, then remove it from this page.</li><li>Open positions and their stop orders are untouched.</li></ul>' +
         '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Good to know: a stolen trading-only key still cannot take funds out, but it could place bad trades. Keep only what you are trading with in the Hyperliquid account. Hyperliquid may drop the key if the account is emptied; the app will tell you.</p>' +
-        hlBtns('<button class="btn btn-cyan" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentCreate(this, this.dataset.wallet)">Approve and switch</button>'));
+        hlBtns('<button class="modal-confirm-green" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentCreate(this, this.dataset.wallet)">Approve and switch</button>'));
     }
     async function hlAgentCreate(btn, walletId) {
       btn.disabled = true; btn.textContent = 'Approving…';
@@ -3607,7 +3772,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         '<ul style="margin:0.3rem 0 0 1.1rem;padding:0">' + d.without_main_key.map(x => '<li>' + hlEsc(x) + '</li>').join('') + '</ul>' +
         '<p style="margin-top:0.7rem;color:rgba(255,255,255,0.6)">Copies of this key that already exist in old backups of the files this app keeps are not removed by this. If that matters, move the funds to a new wallet.</p>' +
         '<p style="margin-top:0.9rem">Type <b>REMOVE</b> to confirm: <input id="hlRemoveConfirm" style="margin-left:0.4rem;width:8rem" autocomplete="off" /></p>' +
-        hlBtns('<button class="btn btn-red" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentDoRemove(this, this.dataset.wallet)">Remove key</button>'));
+        hlBtns('<button class="modal-confirm-red" data-wallet="' + hlEsc(walletId) + '" onclick="hlAgentDoRemove(this, this.dataset.wallet)">Remove key</button>'));
     }
     async function hlAgentDoRemove(btn, walletId) {
       const confirmText = document.getElementById('hlRemoveConfirm').value.trim();
@@ -3678,7 +3843,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         + '<p style="color:#fbbf24"><strong>Before you continue:</strong> after this, the Keychain on this Mac is the only place this app keeps these keys. Make sure each wallet is also saved somewhere of your own (your wallet app, or its recovery phrase).</p>'
         + '<p style="color:rgba(255,255,255,0.55)">This protects against copies of the app&#39;s files. It does not stop a program running under your Mac login from asking the Keychain.</p>'
         + '<p style="margin-top:0.9rem">Type <strong>MOVE</strong> to confirm: <input id="keysMoveConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
-        + hlBtns('<button class="btn btn-cyan" onclick="keysMoveRun(this)">Move keys</button>'));
+        + hlBtns('<button class="modal-confirm-green" onclick="keysMoveRun(this)">Move keys</button>'));
     }
     async function keysMoveRun(btn) {
       const confirmText = document.getElementById('keysMoveConfirm').value.trim();
@@ -4302,7 +4467,7 @@ async function handleAddToPosition(body) {
   await exch.placeMarketOrder(asset, side, size);
   const action = `ADD ${side === "buy" ? "LONG" : "SHORT"} +${size} ${asset} @ ~$${midPrice.toLocaleString()} ($${sizeUsd})`;
   const { insertTrade } = await import("./db.mjs");
-  insertTrade({ strategy_id: "manual", action, asset, size, price: midPrice, leverage: 1 });
+  insertTrade({ strategy_id: "manual", action, asset, size, price: midPrice, leverage: 1, exchange: exchange ?? "hyperliquid" });
   return { ok: true, action };
 }
 
@@ -4730,9 +4895,9 @@ async function premiumFadePage() {
 
     ${schwabReady ? `
     <!-- Fade order modal (write + close) -->
-    <div id="fadeWriteModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:100;align-items:center;justify-content:center">
-      <div style="background:#111113;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:1.75rem;max-width:380px;width:90%">
-        <div id="fadeWriteTitle" style="font-size:1rem;font-weight:700;color:#fafafa;margin-bottom:1.25rem"></div>
+    <div id="fadeWriteModal" class="modal-overlay">
+      <div class="modal">
+        <div id="fadeWriteTitle" class="modal-title" style="margin-bottom:1.25rem"></div>
         <div id="fadeWriteDetails" style="padding:0.85rem 1rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-size:0.85rem;color:rgba(255,255,255,0.75);line-height:1.8;margin-bottom:1rem"></div>
         <div style="margin-bottom:1rem">
           <label style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem">Contracts</label>
@@ -4748,9 +4913,9 @@ async function premiumFadePage() {
           <div id="fadeWriteCredit" style="margin-top:0.4rem;font-size:0.78rem;color:rgba(255,255,255,0.4)"></div>
         </div>
         <div id="fadeWriteError" style="color:#f87171;font-size:0.75rem;margin-bottom:0.75rem;display:none"></div>
-        <div style="display:flex;gap:0.5rem">
-          <button onclick="closeFadeWrite()" style="flex:1;padding:0.55rem;border-radius:8px;background:transparent;border:1px solid rgba(255,255,255,0.12);color:rgba(255,255,255,0.5);font-size:0.82rem;cursor:pointer">Cancel</button>
-          <button id="fadeWriteSubmit" onclick="submitFadeWrite()" style="flex:1;padding:0.55rem;border-radius:8px;font-size:0.82rem;font-weight:600;cursor:pointer"></button>
+        <div class="modal-actions">
+          <button class="modal-cancel" onclick="closeFadeWrite()">Cancel</button>
+          <button id="fadeWriteSubmit" class="modal-confirm-amber" onclick="submitFadeWrite()"></button>
         </div>
       </div>
     </div>
@@ -4786,9 +4951,7 @@ async function premiumFadePage() {
 
         var submitBtn = document.getElementById('fadeWriteSubmit');
         submitBtn.textContent = isSTO ? 'Sell to Open' : 'Buy to Close';
-        submitBtn.style.cssText = isSTO
-          ? 'flex:1;padding:0.55rem;border-radius:8px;font-size:0.82rem;font-weight:600;cursor:pointer;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.35);color:#fbbf24'
-          : 'flex:1;padding:0.55rem;border-radius:8px;font-size:0.82rem;font-weight:600;cursor:pointer;background:rgba(248,113,113,0.12);border:1px solid rgba(248,113,113,0.35);color:#f87171';
+        submitBtn.className = isSTO ? 'modal-confirm-amber' : 'modal-confirm-red';
         submitBtn.disabled = false;
 
         document.getElementById('fadeWriteError').style.display = 'none';
@@ -5075,8 +5238,7 @@ async function loadPositions() {
     // Hide empty positions: no liquidity left and no fees to collect
     const allPositions = [...v3Positions, ...v4Positions].filter(uniHasValue);
 
-    _uniPositions.length = 0;
-    allPositions.forEach(p => _uniPositions.push(p));
+    yKeep('base', allPositions);
 
     // Get wallet addresses for display
     try {
@@ -5113,8 +5275,21 @@ async function loadPositions() {
   }
 }
 
-function renderUniTable(positions) {
-  const tbody = document.getElementById('uniTableBody');
+// Every position drawn, on any chain. A position number repeats across chains and versions, so rows are
+// named by all three.
+function yKeep(chain, positions) {
+  for (let i = _uniPositions.length - 1; i >= 0; i--) if (_uniPositions[i].chain === chain) _uniPositions.splice(i, 1);
+  positions.forEach(p => {
+    p.chain = chain;
+    p.version = p.version || 'v3';
+    p.uid = chain + '-' + p.version + '-' + p.tokenId;
+    delete _pnlCache[p.uid];
+    _uniPositions.push(p);
+  });
+}
+
+function renderUniTable(positions, tbodyId) {
+  const tbody = document.getElementById(tbodyId || 'uniTableBody');
   if (!positions.length) {
     tbody.innerHTML = '<tr class="uni-loading-row"><td colspan="6">No positions found</td></tr>';
     return;
@@ -5133,7 +5308,7 @@ function renderUniTable(positions) {
         parseFloat(p.fees0).toFixed(3) + ' ' + p.token0.symbol + ' + ' + parseFloat(p.fees1).toFixed(3) + ' ' + p.token1.symbol + '</div>'
       : '';
 
-    return '<tr id="urow-' + p.tokenId + '" data-id="' + p.tokenId + '" onclick="toggleUniRow(this.dataset.id)">' +
+    return '<tr id="urow-' + p.uid + '" data-id="' + p.uid + '" onclick="toggleUniRow(this.dataset.id)">' +
       '<td><div style="display:flex;align-items:center;gap:0.6rem">' +
       '<div style="display:flex;margin-right:2px">' +
       '<div class="pos-avatar" style="background:' + avatarBg0 + ';margin-right:-4px;z-index:1">' + p.token0.symbol.slice(0,2).toUpperCase() + '</div>' +
@@ -5145,30 +5320,28 @@ function renderUniTable(positions) {
       '<td>' + uStatusBadge(p) + '</td>' +
       '<td style="text-align:right"><div style="color:#fafafa;font-weight:500">' + liqVal + '</div>' + liqSub + '</td>' +
       '<td style="text-align:right"><div style="color:' + feesColor + ';font-weight:500">' + uFmt(p.totalFeesUsd) + '</div>' + feesSub + '</td>' +
-      '<td style="text-align:right"><span id="upct-' + p.tokenId + '" style="color:rgba(255,255,255,0.3);font-size:0.8rem">—</span></td>' +
-      '<td style="text-align:center"><span class="uni-chevron" id="uchev-' + p.tokenId + '">▾</span></td>' +
+      '<td style="text-align:right"><span id="upct-' + p.uid + '" style="color:rgba(255,255,255,0.3);font-size:0.8rem">—</span></td>' +
+      '<td style="text-align:center"><span class="uni-chevron" id="uchev-' + p.uid + '">▾</span></td>' +
       '</tr>' +
-      '<tr id="uexp-' + p.tokenId + '" style="display:none"><td colspan="6" style="padding:0">' +
-      '<div style="padding:1.25rem 1.25rem 1.5rem" id="uexpbody-' + p.tokenId + '">Loading…</div>' +
+      '<tr id="uexp-' + p.uid + '" style="display:none"><td colspan="6" style="padding:0">' +
+      '<div style="padding:1.25rem 1.25rem 1.5rem" id="uexpbody-' + p.uid + '">Loading…</div>' +
       '</td></tr>';
   }).join('');
 }
 
-const _expandedRows = new Set();
 const _pnlCache = {};
 
-function toggleUniRow(tokenId) {
-  const row = document.getElementById('uexp-' + tokenId);
-  const chev = document.getElementById('uchev-' + tokenId);
-  if (_expandedRows.has(tokenId)) {
+function toggleUniRow(uid) {
+  const row = document.getElementById('uexp-' + uid);
+  const chev = document.getElementById('uchev-' + uid);
+  // The row itself says whether it is open: a refresh redraws every row closed.
+  if (row.style.display !== 'none') {
     row.style.display = 'none';
     chev.classList.remove('open');
-    _expandedRows.delete(tokenId);
   } else {
     row.style.display = '';
     chev.classList.add('open');
-    _expandedRows.add(tokenId);
-    const pos = _uniPositions.find(p => p.tokenId === tokenId);
+    const pos = _uniPositions.find(p => p.uid === uid);
     if (pos) renderExpandedRow(pos);
   }
 }
@@ -5192,7 +5365,7 @@ function yWhyNoCollect(pos) {
   if (!w || w.canKey || !pos.hasFees) return '';
   // A vault share added in Settings (it has an id of its own) can collect a V3 position with its other device
   if (w.isShare && pos.version === 'v3') {
-    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)">Collect fees</button></div>';
+    return '<div style="margin:0.2rem 0 0.5rem"><button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)">Collect fees</button></div>';
   }
   const why = w.isShare ? 'Collecting a V4 position with a vault is not built yet.' : w.signsWith === 'password' ? 'This is the older vault from Settings; collecting with it is not built.' : 'This wallet is watched: the app holds no key for it.';
   return '<div style="font-size:0.7rem;color:rgba(255,255,255,0.4);margin:0.2rem 0 0.4rem">' + why + '</div>';
@@ -5231,8 +5404,14 @@ async function yVaultCollect(e, tokenId) {
   });
 }
 
+// The position's page on Uniswap's own site, where it has one.
+function yUniswapLink(pos) {
+  if (pos.chain !== 'arbitrum' && pos.chain !== 'ethereum') return '';
+  return ' <a href="https://app.uniswap.org/positions/' + pos.version + '/' + pos.chain + '/' + pos.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none;margin-left:0.6rem">Uniswap ↗</a>';
+}
+
 function renderExpandedRow(pos) {
-  const container = document.getElementById('uexpbody-' + pos.tokenId);
+  const container = document.getElementById('uexpbody-' + pos.uid);
   container.innerHTML =
     '<div class="uni-detail-grid">' +
     // Price Range
@@ -5251,28 +5430,28 @@ function renderExpandedRow(pos) {
     '<div class="uni-detail-section">' +
     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.5rem">' +
     '<div class="dlabel">Uncollected Fees</div>' +
-    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.tokenId + '" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
-    (pos.hasFees && pos.version === 'v4' ? '<button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: &quot;v4&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v3' && yCanCollect(pos) ? '<button class="uni-collect-btn" id="ucollect-' + pos.uid + '" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: &quot;v3&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
+    (pos.hasFees && pos.version === 'v4' ? '<button class="uni-collect-btn" data-tid="' + pos.tokenId + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: &quot;v4&quot;, tokenId: this.dataset.tid }, &quot;collect&quot;)" title="Collect the fees of this position with the wallet that owns it">Collect fees</button>' : '') +
     '</div>' + yWhyNoCollect(pos) +
     '<div class="uni-detail-row"><span>' + pos.token0.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees0).toFixed(4) + (pos.fees0Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees0Usd) + ')</span>' : '') + '</span></div>' +
     '<div class="uni-detail-row"><span>' + pos.token1.symbol + '</span><span class="dval" style="color:#A8F1F7">' + parseFloat(pos.fees1).toFixed(4) + (pos.fees1Usd !== null ? ' <span style="color:rgba(255,255,255,0.35);font-size:0.72rem">(' + uFmt(pos.fees1Usd) + ')</span>' : '') + '</span></div>' +
     '</div>' +
     '</div>' +
-    '<div style="margin-top:0.9rem"><button class="lp-manage-btn" data-tid="' + pos.tokenId + '" data-ver="' + (pos.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: &quot;base&quot;, version: this.dataset.ver, tokenId: this.dataset.tid })" title="Remove, add, put fees back in or move the range. Each shows a preview first">Manage position</button></div>' +
-    '<div class="uni-pnl-section"><div id="upnl-' + pos.tokenId + '" style="color:rgba(255,255,255,0.35);font-size:0.8rem">Loading P&L…</div></div>';
+    '<div style="margin-top:0.9rem"><button class="lp-manage-btn" data-tid="' + pos.tokenId + '" data-ver="' + (pos.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: &quot;' + pos.chain + '&quot;, version: this.dataset.ver, tokenId: this.dataset.tid })" title="Remove, add, put fees back in or move the range. Each shows a preview first">Manage position</button>' + yUniswapLink(pos) + '</div>' +
+    '<div class="uni-pnl-section"><div id="upnl-' + pos.uid + '" style="color:rgba(255,255,255,0.35);font-size:0.8rem">Loading P&L…</div></div>';
 
   loadPnl(pos);
 }
 
 async function loadPnl(pos) {
-  const container = document.getElementById('upnl-' + pos.tokenId);
-  if (_pnlCache[pos.tokenId]) {
-    renderPnl(pos, _pnlCache[pos.tokenId]);
+  const container = document.getElementById('upnl-' + pos.uid);
+  if (_pnlCache[pos.uid]) {
+    renderPnl(pos, _pnlCache[pos.uid]);
     return;
   }
   try {
     const params = new URLSearchParams({
-      version: pos.version, tokenId: pos.tokenId,
+      chain: pos.chain, version: pos.version, tokenId: pos.tokenId,
       token0: pos.token0.address, token1: pos.token1.address,
       decimals0: pos.token0.decimals, decimals1: pos.token1.decimals,
       walletAddress: pos.walletAddress || _uniAddress, fee: pos.fee,
@@ -5285,31 +5464,36 @@ async function loadPnl(pos) {
     const res = await fetch('/uniswap/pnl?' + params.toString());
     const data = await res.json();
     if (data.error) { container.textContent = 'P&L: ' + data.error; return; }
-    _pnlCache[pos.tokenId] = data;
+    _pnlCache[pos.uid] = data;
     renderPnl(pos, data);
   } catch (e) { container.textContent = 'P&L error: ' + e.message; }
 }
 
 function renderPnl(pos, pnl) {
-  const container = document.getElementById('upnl-' + pos.tokenId);
+  const container = document.getElementById('upnl-' + pos.uid);
   if (!container) return;
 
   const current = pos.totalLiquidityUsd;
-  const uncollected = pos.totalFeesUsd ?? 0;
-  const unrealized = current !== null && pnl.entryTotalUsd != null ? current - pnl.entryTotalUsd : null;
-  const collected = pnl.totalCollectedUsd ?? 0;
+  // Liquidity removed but not collected sits with the uncollected fees. It is principal, not fees.
+  const waiting = pnl.waitingUsd;
+  const uncollected = Math.max(0, (pos.totalFeesUsd ?? 0) - (waiting ?? 0));
+  // What the position is worth now, plus what was taken out, less what was put in.
+  const unrealized = current !== null && pnl.entryTotalUsd != null && pnl.withdrawnUsd != null && waiting != null ? current + waiting + pnl.withdrawnUsd - pnl.entryTotalUsd : null;
+  const collected = pnl.feesCollectedUsd ?? 0;
   const totalReturn = unrealized !== null ? unrealized + collected + uncollected : null;
   const pctReturn = totalReturn !== null && pnl.entryTotalUsd ? (totalReturn / pnl.entryTotalUsd) * 100 : null;
   const daysIn = pnl.mintTimestamp ? (Date.now() / 1000 - pnl.mintTimestamp) / 86400 : null;
-  const annualized = pctReturn !== null && daysIn ? (pctReturn / daysIn) * 365 : null;
-  const feeApr = pnl.entryTotalUsd && daysIn
-    ? (((pnl.totalCollectedUsd ?? 0) + uncollected) / pnl.entryTotalUsd) * (365 / daysIn) * 100 : null;
+  // Yearly rates are on the money that was in it over that time, not on everything ever put in.
+  const base = pnl.averageInvestedUsd;
+  const annualized = totalReturn !== null && base && daysIn ? (totalReturn / base) * (365 / daysIn) * 100 : null;
+  const feeApr = base && daysIn ? ((collected + uncollected) / base) * (365 / daysIn) * 100 : null;
+  const deposited = pnl.deposits > 1 ? pnl.deposits + ' deposits since ' : '';
 
   const entryDate = pnl.mintTimestamp ? new Date(pnl.mintTimestamp * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
 
   // Update return column in table
   if (pctReturn !== null) {
-    const pctEl = document.getElementById('upct-' + pos.tokenId);
+    const pctEl = document.getElementById('upct-' + pos.uid);
     if (pctEl) {
       pctEl.textContent = (pctReturn >= 0 ? '+' : '') + pctReturn.toFixed(2) + '%';
       pctEl.style.color = pctReturn >= 0 ? '#4ade80' : '#f87171';
@@ -5319,47 +5503,46 @@ function renderPnl(pos, pnl) {
 
   const openCols = pos.hasLiquidity
     ? '<div class="uni-pnl-grid">' +
-      '<div class="uni-pnl-item"><div class="plabel">Entry Value</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + entryDate + '</div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Deposited</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + deposited + entryDate + '</div>' +
       (pnl.entryAmount0 > 0 ? '<div class="psub">' + pnl.entryAmount0.toFixed(3) + ' ' + pos.token0.symbol + (pnl.entryPrice0 ? ' @$' + pnl.entryPrice0.toFixed(3) : '') + '</div>' : '') +
       (pnl.entryAmount1 > 0 ? '<div class="psub">' + pnl.entryAmount1.toFixed(3) + ' ' + pos.token1.symbol + (pnl.entryPrice1 ? ' @$' + pnl.entryPrice1.toFixed(3) : '') + '</div>' : '') +
       '</div>' +
       '<div class="uni-pnl-item"><div class="plabel">Current Value</div><div class="pval">' + uFmt(current) + '</div></div>' +
-      '<div class="uni-pnl-item"><div class="plabel">Unrealized P&L</div><div class="pval" style="' + uColorClass(unrealized) + '">' + uFmtPnl(unrealized) + '</div><div class="psub">(incl. IL)</div></div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Value Change</div><div class="pval" style="' + uColorClass(unrealized) + '">' + uFmtPnl(unrealized) + '</div><div class="psub">(incl. IL)</div></div>' +
       '<div class="uni-pnl-item"><div class="plabel">Total Return</div><div class="pval" style="' + uColorClass(totalReturn) + '">' + uFmtPnl(totalReturn) + '</div>' +
       (pctReturn !== null ? '<div class="psub" style="' + uColorClass(pctReturn) + '">' + (pctReturn >= 0 ? '+' : '') + pctReturn.toFixed(2) + '%</div>' : '') +
       (annualized !== null && daysIn ? '<div class="psub">' + (annualized >= 0 ? '+' : '') + annualized.toFixed(1) + '% APR (total)</div>' : '') +
       (feeApr !== null && daysIn ? '<div class="psub" style="color:#A8F1F7">' + (feeApr >= 0 ? '+' : '') + feeApr.toFixed(1) + '% APR (fees · ' + Math.round(daysIn) + 'd)</div>' : '') +
       '</div></div>'
     : '<div class="uni-pnl-grid" style="grid-template-columns:repeat(3,1fr)">' +
-      '<div class="uni-pnl-item"><div class="plabel">Entry Value</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + entryDate + '</div></div>' +
-      '<div class="uni-pnl-item"><div class="plabel">Total Collected</div><div class="pval">' + uFmt(collected > 0 ? collected : null) + '</div></div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Deposited</div><div class="pval">' + uFmt(pnl.entryTotalUsd) + '</div><div class="psub">' + deposited + entryDate + '</div></div>' +
+      '<div class="uni-pnl-item"><div class="plabel">Taken Out + Fees</div><div class="pval">' + uFmt((pnl.withdrawnUsd ?? 0) + collected) + '</div></div>' +
       '<div class="uni-pnl-item"><div class="plabel">Net P&L</div><div class="pval" style="' + uColorClass(totalReturn) + '">' + uFmtPnl(totalReturn) + '</div>' +
       (pctReturn !== null ? '<div class="psub" style="' + uColorClass(totalReturn) + '">' + (pctReturn >= 0 ? '+' : '') + pctReturn.toFixed(2) + '%</div>' : '') +
       (annualized !== null && daysIn ? '<div class="psub">' + (annualized >= 0 ? '+' : '') + annualized.toFixed(1) + '% APR · ' + Math.round(daysIn) + 'd</div>' : '') +
       '</div></div>';
 
   let feesHtml = '';
-  if (!pnl.v4CollectedUnavailable && (pnl.fees0 > 0 || pnl.fees1 > 0 || pnl.collectionsCount > 0)) {
+  if (pnl.collectionsCount > 0 || pnl.principal0 > 0 || pnl.principal1 > 0) {
     feesHtml = '<div class="uni-fees-box">' +
       '<div class="flabel">Fees earned (taxable income)</div>' +
       '<div class="uni-fees-row">' +
       '<span>' + pos.token0.symbol + ': <span style="color:#A8F1F7">' + pnl.fees0.toFixed(4) + (pnl.fees0Usd ? ' (' + uFmt(pnl.fees0Usd) + ')' : '') + '</span></span>' +
       '<span>' + pos.token1.symbol + ': <span style="color:#A8F1F7">' + pnl.fees1.toFixed(4) + (pnl.fees1Usd ? ' (' + uFmt(pnl.fees1Usd) + ')' : '') + '</span></span>' +
       '</div>' +
-      '<div class="flabel">Principal returned</div>' +
+      '<div class="flabel">Liquidity taken out</div>' +
       '<div class="uni-fees-row">' +
       '<span>' + pos.token0.symbol + ': <span style="color:rgba(255,255,255,0.75)">' + (pnl.principal0 ?? 0).toFixed(4) + (pnl.principal0Usd ? ' (' + uFmt(pnl.principal0Usd) + ')' : '') + '</span></span>' +
       '<span>' + pos.token1.symbol + ': <span style="color:rgba(255,255,255,0.75)">' + (pnl.principal1 ?? 0).toFixed(4) + (pnl.principal1Usd ? ' (' + uFmt(pnl.principal1Usd) + ')' : '') + '</span></span>' +
       '</div>' +
       (pos.hasLiquidity ? '<div class="uni-fees-row" style="margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid rgba(255,255,255,0.06)"><span>Uncollected: <span style="color:#A8F1F7">' + uFmt(uncollected > 0 ? uncollected : null) + '</span></span></div>' : '') +
       '</div>';
-  } else if (pnl.v4CollectedUnavailable) {
-    feesHtml = '<div style="font-size:0.72rem;color:rgba(255,255,255,0.3);margin-top:0.5rem">Collected fees not tracked (V4)</div>';
   }
 
   container.innerHTML =
     '<div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:0.08em;color:rgba(255,255,255,0.4);margin-bottom:0.75rem">P&L Summary</div>' +
-    openCols + feesHtml;
+    openCols + feesHtml +
+    (pnl.waiting0 > 0 || pnl.waiting1 > 0 ? '<div class="psub" style="margin-top:0.5rem">Removed but not collected yet: ' + [[pnl.waiting0, pos.token0.symbol], [pnl.waiting1, pos.token1.symbol]].filter(x => x[0] > 0).map(x => x[0].toFixed(4) + ' ' + x[1]).join(' + ') + (waiting != null ? ' (' + uFmt(waiting) + ')' : '') + '. It is shown with the uncollected fees above, and counted here as principal.</div>' : '');
 }
 
 async function doCollect(e, tokenId) {
@@ -5431,8 +5614,8 @@ loadPositions();
     ${(() => {
       const contracts = listStakingContracts();
       if (!contracts.length) return `<p class="hint">No staking contracts. Add one above.</p>`;
-      const CHAIN_LABELS = { base: 'Base', arbitrum: 'Arbitrum', ethereum: 'Ethereum' };
-      const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#64a0fa', ethereum: '#967cfa' };
+      const CHAIN_LABELS = { base: 'Base', arbitrum: 'Arbitrum', ethereum: 'Ethereum', robinhood: 'Robinhood Chain' };
+      const CHAIN_COLORS = { base: '#A8F1F7', arbitrum: '#64a0fa', ethereum: '#967cfa', robinhood: '#c3f53c' };
       return contracts.map(c => `
         <div id="staking-row-${c.id}" style="display:flex;align-items:center;gap:0.75rem;padding:0.75rem 1rem;border-radius:10px;margin-bottom:0.5rem;background:rgba(255,255,255,0.045)">
           <span style="font-size:0.7rem;background:rgba(255,255,255,0.06);color:${CHAIN_COLORS[c.chain]||'#A8F1F7'};border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:0.1rem 0.45rem;flex-shrink:0">${CHAIN_LABELS[c.chain]||c.chain}</span>
@@ -5451,39 +5634,28 @@ loadPositions();
 <script>
 // ── Arbitrum, Ethereum and Robinhood Chain: the same accordion as Base ───────
 const Y_OTHER = [
-  { key: 'arbitrum', name: 'Arbitrum', note: 'V3', app: 'arbitrum' },
-  { key: 'ethereum', name: 'Ethereum', note: 'V3 + V4', app: 'ethereum' },
-  { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4', app: null },
+  { key: 'arbitrum', name: 'Arbitrum', note: 'V3' },
+  { key: 'ethereum', name: 'Ethereum', note: 'V3 + V4' },
+  { key: 'robinhood', name: 'Robinhood Chain', note: 'V3 + V4' },
 ];
 document.getElementById('yOtherChains').innerHTML = Y_OTHER.map(c =>
   '<details class="yl-chain" id="ychain-' + c.key + '">' +
   '<summary><span class="yl-chev">▶</span><span class="yl-name">' + c.name + '</span><span class="yl-meta" id="ymeta-' + c.key + '">' + c.note + ' · loading…</span><span class="yl-fees" id="yfees-' + c.key + '"></span><span class="yl-total zero" id="ytotal-' + c.key + '">…</span></summary>' +
-  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th style="width:9rem"></th></tr></thead>' +
-  '<tbody id="' + c.key + '-tbody"><tr class="uni-loading-row"><td colspan="5">Loading…</td></tr></tbody></table></div></details>').join('');
+  '<div class="yl-body"><table class="uni-table"><thead><tr><th style="text-align:left">Pair</th><th style="text-align:left">Status</th><th>Liquidity</th><th>Fees</th><th>Return</th><th style="width:2rem"></th></tr></thead>' +
+  '<tbody id="' + c.key + '-tbody"><tr class="uni-loading-row"><td colspan="6">Loading…</td></tr></tbody></table></div></details>').join('');
 
 async function loadChainPositions(c) {
   const tbody = document.getElementById(c.key + '-tbody');
-  const cell = (html, style) => '<tr class="uni-loading-row"><td colspan="5"' + (style ? ' style="' + style + '"' : '') + '>' + html + '</td></tr>';
+  const cell = (html, style) => '<tr class="uni-loading-row"><td colspan="6"' + (style ? ' style="' + style + '"' : '') + '>' + html + '</td></tr>';
   try {
     await yLoadWalletNames();
     const data = await fetch('/uniswap/' + c.key + '/positions').then(r => r.json());
     if (data.error) { tbody.innerHTML = cell(data.error, 'color:#f87171'); ySetChain(c.key, [], 'Could not be read'); return; }
     const positions = (data.positions ?? []).filter(uniHasValue).sort((a, b) => (b.totalLiquidityUsd ?? 0) - (a.totalLiquidityUsd ?? 0));
+    yKeep(c.key, positions);
     ySetChain(c.key, positions);
     if (!positions.length) { tbody.innerHTML = cell('No positions on ' + c.name + '.'); return; }
-    tbody.innerHTML = positions.map(p => {
-      const liq = p.totalLiquidityUsd !== null ? uFmt(p.totalLiquidityUsd) : '—';
-      const liqSub = p.totalLiquidityUsd !== null && (p.amount0 > 0 || p.amount1 > 0)
-        ? '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.1rem">' + p.amount0.toFixed(3) + ' ' + p.token0.symbol + ' + ' + p.amount1.toFixed(3) + ' ' + p.token1.symbol + '</div>' : '';
-      const fees = p.totalFeesUsd !== null && p.totalFeesUsd !== undefined ? uFmt(p.totalFeesUsd) : '—';
-      const manage = c.app ? '<a href="https://app.uniswap.org/positions/' + (p.version === 'v4' ? 'v4' : 'v3') + '/' + c.app + '/' + p.tokenId + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#A8F1F7;font-size:0.72rem;text-decoration:none">Uniswap ↗</a>' : '';
-      return '<tr style="cursor:default"><td><div style="font-weight:600;color:#fafafa">' + p.token0.symbol + '/' + p.token1.symbol + uVersionBadge(p.version || 'v3') + '</div>' +
-        '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + uWallet(p.walletAddress) + '</div></td>' +
-        '<td style="text-align:left">' + uStatusBadge(p) + '</td>' +
-        '<td><div style="color:#fafafa;font-weight:500">' + liq + '</div>' + liqSub + '</td>' +
-        '<td style="color:' + (p.hasFees ? '#A8F1F7' : 'rgba(255,255,255,0.3)') + '">' + fees + '</td>' +
-        '<td style="white-space:nowrap"><button class="lp-manage-btn" data-chain="' + c.key + '" data-tid="' + p.tokenId + '" data-ver="' + (p.version === 'v4' ? 'v4' : 'v3') + '" onclick="event.stopPropagation();lpManage({ chain: this.dataset.chain, version: this.dataset.ver, tokenId: this.dataset.tid })">Manage</button>' + (manage ? ' ' + manage : '') + '</td></tr>';
-    }).join('');
+    renderUniTable(positions, c.key + '-tbody');
   } catch (e) {
     tbody.innerHTML = cell('Error: ' + e.message, 'color:#f87171');
     ySetChain(c.key, [], 'Could not be read');
@@ -5493,9 +5665,13 @@ Y_OTHER.forEach(c => loadChainPositions(c));
 
 // ── Staking balance loader ────────────────────────────────────────────────────
 async function loadStakingBalances() {
-  // Use ALL wallets, not just uniswap-enabled ones
-  const allWallets = await fetch('/api/wallets').then(r => r.json()).catch(() => []);
-  const walletAddresses = allWallets.map(w => w.address).filter(Boolean);
+  // Every EVM address on the wallet list: key wallets, vault shares, the Vultisig vault, smart wallets and watched
+  // addresses. (It used to ask /api/wallets, which lists key wallets only, so a stake held by a vault read as nothing.)
+  // A Hyperliquid trading-only key holds nothing on chain and is left out.
+  const book = await fetch('/api/wallet-book').then(r => r.json()).catch(() => null);
+  let walletAddresses = book && book.ok ? book.wallets.filter(w => w.kind !== 'hl_agent').map(w => w.address) : null;
+  if (!walletAddresses) walletAddresses = (await fetch('/api/wallets').then(r => r.json()).catch(() => [])).map(w => w.address);
+  walletAddresses = [...new Set(walletAddresses.filter(a => /^0x[0-9a-fA-F]{40}$/.test(a || '')).map(a => a.toLowerCase()))];
   if (!walletAddresses.length) return;
 
   for (const sc of (_stakingContracts || [])) {
@@ -5506,6 +5682,7 @@ async function loadStakingBalances() {
 
     // Try every wallet, sum non-zero results
     let totalStaked = 0, totalEarned = 0, totalStakedUsd = null, totalEarnedUsd = null, gotResult = false, lastError = null;
+    const rewardSum = {};                                   // rewards paid in several tokens, added up by symbol
     for (const wallet of walletAddresses) {
       try {
         const params = new URLSearchParams({ chain: sc.chain, address: sc.address, wallet });
@@ -5518,6 +5695,7 @@ async function loadStakingBalances() {
         totalEarned += parseFloat(d.earned) || 0;
         if (d.stakedUsd !== null && d.stakedUsd !== undefined) { totalStakedUsd = (totalStakedUsd || 0) + d.stakedUsd; }
         if (d.earnedUsd !== null && d.earnedUsd !== undefined) { totalEarnedUsd = (totalEarnedUsd || 0) + d.earnedUsd; }
+        (d.rewards || []).forEach(r => { if (r.amount > 0) rewardSum[r.symbol] = (rewardSum[r.symbol] || 0) + r.amount; });
         gotResult = true;
       } catch (e) { lastError = e.message; }
     }
@@ -5532,7 +5710,10 @@ async function loadStakingBalances() {
       balEl.innerHTML = totalStaked.toLocaleString('en-US', {maximumFractionDigits: 4}) + sym + usdSuffix(totalStakedUsd);
       if (earnEl) {
         earnEl.style.color = '';
-        earnEl.innerHTML = totalEarned > 0
+        const parts = Object.keys(rewardSum).map(k => '+' + rewardSum[k].toLocaleString('en-US', {maximumFractionDigits: 6}) + ' ' + k);
+        earnEl.innerHTML = parts.length
+          ? parts.join(' ') + usdSuffix(totalEarnedUsd) + ' claimable'
+          : totalEarned > 0
           ? '+' + totalEarned.toLocaleString('en-US', {maximumFractionDigits: 4}) + sym + usdSuffix(totalEarnedUsd) + ' claimable'
           : '';
       }
@@ -5576,6 +5757,7 @@ function openAddStakingModal() {
           <option value="ethereum">Ethereum Mainnet</option>
           <option value="arbitrum" selected>Arbitrum</option>
           <option value="base">Base</option>
+          <option value="robinhood">Robinhood Chain</option>
         </select></div>
       <div><label style="font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.25rem">Contract Address</label>
         <input id="sc_address" type="text" placeholder="0x…" style="width:100%;font-family:monospace" /></div>
@@ -5949,6 +6131,18 @@ const server = createServer(async (req, res) => {
       removeVaultToken(id);
       return json({ ok: true });
     }
+    // A limit order by hand on Kraken or Coinbase (exchange-orders.mjs). The owner's click only.
+    if (url.startsWith("/api/limit-order/info") && method === "GET") {
+      try {
+        const q = new URL(url, "http://x").searchParams;
+        return json({ ok: true, ...(await (await import("./exchange-orders.mjs")).limitOrderInfo({ exchange: q.get("exchange"), asset: q.get("asset") })) });
+      } catch (e) { return json({ ok: false, error: String(e.message).split("\n")[0] }); }
+    }
+    if (url === "/api/limit-order" && method === "POST") {
+      try { return json({ ok: true, ...(await (await import("./exchange-orders.mjs")).placeLimitOrder(JSON.parse((await readBody()) || "{}"))) }); }
+      catch (e) { return json({ ok: false, error: String(e.message).split("\n")[0] }); }
+    }
+
     if (url === "/api/sell-for-usdc" && method === "POST") {
       const body = await readBody();
       try {
@@ -6244,7 +6438,7 @@ const server = createServer(async (req, res) => {
     // Every one of these is started by the owner from a screen. None runs on a timer.
     if (url.startsWith("/api/cosmos/") && method === "POST") {
       // A claim, move or swap changes what is staked or waiting: the Yield page must read it again.
-      if (url.endsWith("/claim") || url.endsWith("/ibc") || url.endsWith("/swap")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
+      if (url.endsWith("/claim") || url.endsWith("/ibc") || url.endsWith("/swap") || url.endsWith("/stake")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
       try {
         const body = JSON.parse((await readBody()) || "{}");
         const keys = await import("./cosmos/keys.mjs");
@@ -6264,6 +6458,12 @@ const server = createServer(async (req, res) => {
         }
         // Who signs: a key from the Keychain, or the vault with its server (wallet id "vultisig")
         const signerFor = async (wallet, chainKey) => {
+          if (wallet.startsWith("vault-")) {
+            const { loadForCosmos } = await import("./vaults.mjs");
+            const { vaultCosmosSigner } = await import("./cosmos/vault-signer.mjs");
+            const got = await loadForCosmos({ id: wallet, password: String(body.password ?? "") });
+            return vaultCosmosSigner(chainKey, { load: async () => got, expected: got.expected, name: got.name });
+          }
           if (wallet !== "vultisig") return keys.cosmosSigner(wallet, chainKey);
           const expected = getEnvValue("VAULT_COSMOS_ADDRESS");
           if (!expected) throw new Error("The vault has no Cosmos address on record.");
@@ -6276,6 +6476,34 @@ const server = createServer(async (req, res) => {
           };
           return vaultCosmosSigner(chainKey, { load, expected });
         };
+        // The staking dialog's list: reads only, so no password and no signer
+        if (url === "/api/cosmos/staking-state") {
+          const [{ walletBook }, sv, st, { cosmosAddressFor }] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs"), import("./cosmos/stake.mjs"), import("./cosmos/address.mjs")]);
+          const entry = sv.cosmosEntries(walletBook()).find(e => String(e.id) === String(body.wallet));
+          if (!entry) throw new Error("That wallet is not on the list.");
+          const chain = st.stakeChain(String(body.chain));
+          return json({ ok: true, wallet: entry.name, ...(await st.stakingState(chain, cosmosAddressFor(entry.address, chain.prefix))) });
+        }
+        if (url === "/api/cosmos/stake-preview" || url === "/api/cosmos/stake") {
+          const st = await import("./cosmos/stake.mjs");
+          const ask = { action: String(body.action), validator: String(body.validator ?? ""), to: String(body.to ?? ""), amount: String(body.amount ?? "") };
+          if (url === "/api/cosmos/stake" && body.confirm !== "STAKE") return json({ ok: false, error: "Not confirmed." });
+          if (url === "/api/cosmos/stake" && process.env.TRADER_DRY_RUN === "1") return json({ ok: false, error: "Dry run: nothing is signed." });
+          st.stakeChain(String(body.chain));                      // refuse before the vault is unlocked
+          const signer = await signerFor(String(body.wallet), String(body.chain));
+          if (url === "/api/cosmos/stake-preview") return json({ ok: true, ...(await st.previewStake(signer, ask)) });
+          const out = await st.runStake(signer, ask);
+          const done = out.confirmed && out.ok;
+          const label = { stake: "STAKE", unstake: "UNSTAKE", redelegate: "REDELEGATE", claim: "CLAIM REWARDS", compound: "COMPOUND REWARDS" }[out.action];
+          if (done) try {
+            const income = out.action === "claim" || out.action === "compound";
+            insertTrade({
+              strategy_id: "cosmos", action: label, asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: income ? out.value_usd ?? null : null,
+              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validator: out.from, to: out.to, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
+            });
+          } catch (e) { console.error("[cosmos] could not record the staking:", e.message); }
+          return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
+        }
         if (url === "/api/cosmos/ibc-preview" || url === "/api/cosmos/ibc") {
           const ibc = await import("./cosmos/ibc.mjs");
           const ask = { to: String(body.to), amount: String(body.amount ?? "") };
@@ -6328,7 +6556,7 @@ const server = createServer(async (req, res) => {
           return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
         }
         return json({ ok: false, error: "Not found" }, 404);
-      } catch (e) { return json({ ok: false, error: e.message }); }
+      } catch (e) { return json({ ok: false, error: e.message, code: e.code }); }
     }
 
     // ── Vault shares signed with another device (vaults.mjs) ──
@@ -6347,6 +6575,11 @@ const server = createServer(async (req, res) => {
         if (url === "/api/vaults/cancel") return json({ ok: true, job: v.cancelJob(String(body.id)) });
         // Unattended signing with a Fast Vault (vaults.mjs storePassword): the password is proved, kept in the Keychain,
         // and the vault becomes Automated in one step, because that is the one thing the owner is agreeing to.
+        if (url === "/api/vaults/read-cosmos") {
+          const out = await v.readCosmosAddress({ id: String(body.id), password: String(body.password ?? "") });
+          (await import("./cosmos/staking-view.mjs"))._clearStakingCache();
+          return json({ ok: true, ...out });
+        }
         if (url === "/api/vaults/allow-unattended") {
           const out = await v.storePassword({ id: String(body.id), password: String(body.password ?? "") });
           (await import("./wallet-book.mjs")).setRole(String(body.id), "automated");
@@ -6367,7 +6600,7 @@ const server = createServer(async (req, res) => {
     }
 
     // Pools the owner listed on the Yield page (lp/pools.mjs). Read only.
-    if (url === "/api/lp/pools" && method === "GET") {
+    if ((url === "/api/lp/pools" || url.startsWith("/api/lp/pools/stats?")) && method === "GET") {
       try { return json({ ok: true, ...(await (await import("./lp/routes.mjs")).handlePools(url, "GET")) }); }
       catch (e) { return json({ ok: false, error: e.message }); }
     }
@@ -6375,8 +6608,9 @@ const server = createServer(async (req, res) => {
     // ── Liquidity positions: remove, add, move (lp/actions.mjs). Owner's click only. ──
     if (url.startsWith("/api/lp/") && method === "POST") {
       try {
-        const { handleLp, handlePools } = await import("./lp/routes.mjs");
+        const { handleLp, handlePools, handleLimit } = await import("./lp/routes.mjs");
         const body = JSON.parse((await readBody()) || "{}");
+        if (url.startsWith("/api/lp/limit/")) return json({ ok: true, ...(await handleLimit(url, body)) });
         if (url.startsWith("/api/lp/pools/")) return json({ ok: true, ...(await handlePools(url, "POST", body)) });
         return json({ ok: true, ...(await handleLp(url, body)) });
       } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }, e.status ?? 200); }
@@ -6438,7 +6672,7 @@ const server = createServer(async (req, res) => {
       const { name, chain, address, token_symbol, token_address } = JSON.parse(await readBody());
       if (!name?.trim()) return json({ ok: false, error: "Name required" }, 400);
       if (!address?.startsWith("0x") || address.length !== 42) return json({ ok: false, error: "Invalid address" }, 400);
-      const validChains = ["base", "arbitrum", "ethereum"];
+      const validChains = ["base", "arbitrum", "ethereum", "robinhood"];
       if (!validChains.includes(chain)) return json({ ok: false, error: "Invalid chain" }, 400);
       insertStakingContract({ id: "sc-" + Date.now(), name: name.trim(), chain, address,
         token_symbol: token_symbol?.trim() || null,
@@ -6459,14 +6693,10 @@ const server = createServer(async (req, res) => {
       const walletAddress = qp.get("wallet");
       if (!contractAddress || !walletAddress) return json({ ok: false, error: "address and wallet required" }, 400);
       try {
-        const { createPublicClient, http, formatUnits } = await import("viem");
-        const { base, arbitrum, mainnet } = await import("viem/chains");
-        const k = process.env.ALCHEMY_API_KEY;
-        const CHAINS = {
-          base:     { viemChain: base,     rpc: k ? `https://base-mainnet.g.alchemy.com/v2/${k}` : "https://mainnet.base.org" },
-          arbitrum: { viemChain: arbitrum, rpc: k ? `https://arb-mainnet.g.alchemy.com/v2/${k}` : "https://arb1.arbitrum.io/rpc" },
-          ethereum: { viemChain: mainnet,  rpc: k ? `https://eth-mainnet.g.alchemy.com/v2/${k}` : "https://eth.llamarpc.com" },
-        };
+        const { formatUnits } = await import("viem");
+        // The same chains, and the same clients, as the liquidity tools (lp/chains.mjs): Base, Ethereum, Arbitrum, Robinhood Chain.
+        const { lpClient } = await import("./lp/chains.mjs");
+        const STAKING_CHAINS = ["base", "arbitrum", "ethereum", "robinhood"];
 
         // Single uint256 return
         const viewU = (name) => ({ name, type: "function", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }], stateMutability: "view" });
@@ -6480,24 +6710,37 @@ const server = createServer(async (req, res) => {
           { fn: "balanceOf",        abi: viewU("balanceOf") },
           { fn: "getUserStake",     abi: viewU("getUserStake") },
           { fn: "stakedBalanceOf",  abi: viewU("stakedBalanceOf") },
+          { fn: "stakedBalance",    abi: viewU("stakedBalance") },
+          { fn: "staked",           abi: viewU("staked") },
+          { fn: "depositOf",        abi: viewU("depositOf") },
           { fn: "stakes",           abi: viewStruct("stakes"),  struct: true },
           { fn: "userInfo",         abi: viewStruct("userInfo"), struct: true },
         ];
         const EARNED_FNS = ["earned", "pendingRewards", "rewardOf", "pendingReward", "claimable", "getPendingReward", "rewards"];
 
         // Try preferred chain first, then others
-        const chainOrder = [preferredChain, ...Object.keys(CHAINS).filter(c => c !== preferredChain)];
+        const chainOrder = [...new Set([preferredChain, ...STAKING_CHAINS])].filter(c => STAKING_CHAINS.includes(c));
         let client, usedChain;
         for (const c of chainOrder) {
-          const cfg = CHAINS[c];
-          const cl = createPublicClient({ chain: cfg.viemChain, transport: http(cfg.rpc) });
+          const cl = lpClient(c);
           const code = await cl.getBytecode({ address: contractAddress }).catch(() => null);
           if (code && code !== "0x") { client = cl; usedChain = c; break; }
         }
-        if (!client) return json({ ok: false, error: "Contract not found on base, arbitrum, or ethereum" }, 400);
+        if (!client) return json({ ok: false, error: "Contract not found on Base, Arbitrum, Ethereum or Robinhood Chain" }, 400);
 
+        const DEC_ABI = [{ name: "decimals", type: "function", inputs: [], outputs: [{ type: "uint8" }], stateMutability: "view" }];
+        const SYM_ABI = [{ name: "symbol", type: "function", inputs: [], outputs: [{ type: "string" }], stateMutability: "view" }];
+        const addrGetter = fn => [{ name: fn, type: "function", inputs: [], outputs: [{ type: "address" }], stateMutability: "view" }];
+        // The token that is staked: named by the owner, else asked of the contract under the names such contracts use.
+        const STAKE_TOKEN_FNS = ["stakingToken", "stakeToken", "token", "asset", "imdo", "rewardToken"];
+        let stakeToken = /^0x[0-9a-fA-F]{40}$/.test(qp.get("tokenAddress") ?? "") ? qp.get("tokenAddress") : null;
+        for (const fn of stakeToken ? [] : STAKE_TOKEN_FNS) {
+          try { stakeToken = await client.readContract({ address: contractAddress, abi: addrGetter(fn), functionName: fn }); break; } catch {}
+        }
+        // Decimals: the staking contract's own when it is itself a token, else the staked token's, else 18.
         let decimals = 18;
-        try { decimals = Number(await client.readContract({ address: contractAddress, abi: [{ name: "decimals", type: "function", inputs: [], outputs: [{ type: "uint8" }], stateMutability: "view" }], functionName: "decimals" })); } catch {}
+        try { decimals = Number(await client.readContract({ address: contractAddress, abi: DEC_ABI, functionName: "decimals" })); }
+        catch { if (stakeToken) { try { decimals = Number(await client.readContract({ address: stakeToken, abi: DEC_ABI, functionName: "decimals" })); } catch {} } }
 
         let rawStaked = null, stakedFn = null;
         for (const { fn, abi, struct } of STAKED_FNS) {
@@ -6518,6 +6761,37 @@ const server = createServer(async (req, res) => {
           } catch {}
         }
 
+        // A contract that pays rewards in several tokens: rewardTokens() and earned(account, token).
+        // The zero address in that list is the chain's own coin (ETH). Each is priced on its own; one without a price is listed without dollars.
+        let rewards = null;
+        if (rawEarned === null) {
+          try {
+            const ZERO = "0x0000000000000000000000000000000000000000";
+            const tokens = await client.readContract({ address: contractAddress, abi: [{ name: "rewardTokens", type: "function", inputs: [], outputs: [{ type: "address[]" }], stateMutability: "view" }], functionName: "rewardTokens" });
+            const earned2 = [{ name: "earned", type: "function", inputs: [{ type: "address" }, { type: "address" }], outputs: [{ type: "uint256" }], stateMutability: "view" }];
+            const list = [];
+            for (const t of tokens.slice(0, 12)) {
+              const raw = await client.readContract({ address: contractAddress, abi: earned2, functionName: "earned", args: [walletAddress, t] });
+              const native = t.toLowerCase() === ZERO;
+              const [symbol, dec] = native ? ["ETH", 18] : await Promise.all([
+                client.readContract({ address: t, abi: SYM_ABI, functionName: "symbol" }).catch(() => t.slice(0, 6) + "…"),
+                client.readContract({ address: t, abi: DEC_ABI, functionName: "decimals" }).then(Number).catch(() => 18),
+              ]);
+              let price = null;
+              if (raw > 0n) {
+                try {
+                  const key = native ? "coingecko:ethereum" : `${usedChain}:${t.toLowerCase()}`;
+                  const entry = Object.values((await (await fetch(`https://coins.llama.fi/prices/current/${key}`, { signal: AbortSignal.timeout(8000) })).json()).coins ?? {})[0];
+                  if (entry?.price) price = entry.price;
+                } catch {}
+              }
+              const amount = parseFloat(formatUnits(raw, dec));
+              list.push({ token: t, symbol, amount, usd: price !== null ? amount * price : null });
+            }
+            rewards = list;
+          } catch {}
+        }
+
         // Get token USD price — prioritize: explicit token_address param → contract lookup → HL mid-price by symbol
         const explicitTokenAddr = qp.get("tokenAddress");
         const tokenSymbol = qp.get("tokenSymbol");
@@ -6534,14 +6808,11 @@ const server = createServer(async (req, res) => {
 
         // 2. Try resolving token address from contract, then DeFiLlama
         if (tokenPriceUsd === null) {
-          for (const fn of ["stakingToken", "token", "rewardToken"]) {
+          if (stakeToken && !explicitTokenAddr) {
             try {
-              const ta = await client.readContract({ address: contractAddress,
-                abi: [{ name: fn, type: "function", inputs: [], outputs: [{ type: "address" }], stateMutability: "view" }],
-                functionName: fn });
-              const pr = await fetch(`https://coins.llama.fi/prices/current/${usedChain}:${ta.toLowerCase()}`);
+              const pr = await fetch(`https://coins.llama.fi/prices/current/${usedChain}:${stakeToken.toLowerCase()}`);
               const entry = Object.values((await pr.json()).coins ?? {})[0];
-              if (entry?.price) { tokenPriceUsd = entry.price; break; }
+              if (entry?.price) tokenPriceUsd = entry.price;
             } catch {}
           }
         }
@@ -6565,13 +6836,33 @@ const server = createServer(async (req, res) => {
           staked: formatUnits(rawStaked, decimals),
           earned: earnedNum !== null ? String(earnedNum) : null,
           stakedUsd: tokenPriceUsd !== null ? stakedNum * tokenPriceUsd : null,
-          earnedUsd: tokenPriceUsd !== null && earnedNum !== null ? earnedNum * tokenPriceUsd : null,
+          earnedUsd: rewards ? (rewards.some(r => r.usd !== null) ? rewards.reduce((sum, r) => sum + (r.usd ?? 0), 0) : null)
+            : tokenPriceUsd !== null && earnedNum !== null ? earnedNum * tokenPriceUsd : null,
+          rewards,                       // set when rewards come in several tokens: [{ token, symbol, amount, usd }]
           tokenPriceUsd, chain: usedChain, stakedFn,
         });
       } catch (e) { return json({ ok: false, error: e.message }, 500); }
     }
 
     // ── Schwab option writing ─────────────────────────────────────────────────
+
+    if (url === "/api/schwab/signin" && method === "GET") {
+      const { signInStatus } = await import("./schwab-signin.mjs");
+      const status = signInStatus();
+      if (status.state === "done") {        // clear an expiry warning at once
+        const { checkSchwabSignIn } = await import("./schwab-expiry.mjs");
+        checkSchwabSignIn(getSchwabClient()?.tokenStatus(), await import("./db.mjs"));
+      }
+      return json(status);
+    }
+    if (url === "/api/schwab/signin" && method === "POST") {
+      const client = getSchwabClient();
+      if (!client) return json({ ok: false, error: "Enter the API Key and App Secret above and save first." });
+      try {
+        const { startSignIn } = await import("./schwab-signin.mjs");
+        return json({ ok: true, ...await startSignIn(client) });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
 
     if (url.startsWith("/schwab/option-mid") && method === "GET") {
       try {
@@ -6712,6 +7003,32 @@ const server = createServer(async (req, res) => {
     }
     if (url === "/uniswap" && method === "GET") return send(renderUniswapPage());
 
+    // Swap page: one card for every network the app can swap on (swap/engine.mjs). A swap starts only on the owner's click.
+    if (url === "/swap" && method === "GET") return send(shell("Swap", `<style>${SWAP_CSS}</style>${renderSwapPage()}`, "swap"));
+    if (url.startsWith("/api/swap/")) {
+      try {
+        const engine = await import("./swap/engine.mjs");
+        const path = url.split("?")[0], query = new URL(url, "http://localhost").searchParams;
+        if (method === "GET") {
+          if (path === "/api/swap/config") return json({ ok: true, ...(await engine.config()) });
+          if (path === "/api/swap/tokens") return json({ ok: true, ...(await (await import("./swap/tokens.mjs")).searchTokens(query.get("chain"), query.get("q") ?? "")) });
+          if (path === "/api/swap/job") { const job = engine.getJob(query.get("id")); return json(job ? { ok: true, job } : { ok: false, error: "No such swap." }); }
+          return json({ ok: false, error: "Not found" }, 404);
+        }
+        if (method !== "POST") return json({ ok: false, error: "Not found" }, 404);
+        const body = JSON.parse((await readBody()) || "{}");
+        if (path === "/api/swap/quote") return json(await engine.quote(body));
+        if (path === "/api/swap/balance") return json({ ok: true, ...(await engine.balance(body)) });
+        if (path === "/api/swap/start") return json({ ok: true, job: await engine.start(body) });
+        if (path === "/api/swap/cancel") { const job = engine.cancelJob(body.id); return json(job ? { ok: true, job } : { ok: false, error: "No such swap." }); }
+        if (path === "/api/swap/resume") { const job = engine.resume(); return json(job ? { ok: true, job } : { ok: false, error: "Nothing to follow." }); }
+        if (path === "/api/swap/dismiss") return json(engine.dismissPending());
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) {
+        return json({ ok: false, error: String(e?.message ?? e).split("\n")[0].slice(0, 300) });
+      }
+    }
+
     // Move to cash: a plan of what leaving every position would take. Read only (cash-plan.mjs).
     if (url === "/cash" && method === "GET") {
       try {
@@ -6726,6 +7043,7 @@ const server = createServer(async (req, res) => {
     if (url.startsWith("/api/yield/staking") && method === "GET") {
       try {
         const [{ walletBook }, sv] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs")]);
+        await (await import("./vaults.mjs")).fillCosmosAddresses();
         const entries = sv.cosmosEntries(walletBook());
         const view = await sv.stakingByChain(entries, { fresh: url.includes("fresh=1") });
         return json({ ok: true, wallets: entries.length, ...view });

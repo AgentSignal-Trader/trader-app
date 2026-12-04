@@ -33,7 +33,7 @@
 import { parseUnits } from "viem";
 import { lpChain, lpClient, managerFor, txLink } from "./chains.mjs";
 import { readPosition, readBalances, toNumber, ERC20_ABI } from "./positions.mjs";
-import { amountsForLiquidity, liquidityForAmounts, lessBps, shareOf, priceFromSqrt, priceAtTick, rangeAround, swapForRange, swapOut, sqrtRatioAtTick as sqrtAt, MIN_TICK, MAX_TICK } from "./math.mjs";
+import { amountsForLiquidity, liquidityForAmounts, lessBps, shareOf, priceFromSqrt, priceAtTick, rangeAround, rangeBetween, swapForRange, swapOut, sqrtRatioAtTick as sqrtAt, MIN_TICK, MAX_TICK } from "./math.mjs";
 import { removeTx, addTx, mintTx, collectTx, swapTx, approveTx, permit2ApproveTx, PERMIT2_ABI } from "./calls.mjs";
 import { signerFor, publicSigner, dryRun, networkFee, sendWithKey, vaultRun, netChanges } from "./send.mjs";
 import { usdPrices } from "./prices.mjs";
@@ -336,12 +336,33 @@ async function planCompound(ref, options, deps) {
   };
 }
 
+/** What to tell the owner about a range they typed: it in their units, in dollars, and what a one-sided range does. */
+function customWords(p, tickLower, tickUpper, options, prices) {
+  if (!options.custom) return { lines: [], warnings: [] };
+  const [base, quote] = options.inverted ? [p.token1, p.token0] : [p.token0, p.token1];
+  const at = t => { const v = priceAtTick(t, p.token0.decimals, p.token1.decimals); return options.inverted ? 1 / v : v; };
+  const [low, high] = [at(tickLower), at(tickUpper)].sort((a, b) => a - b);
+  const usd = prices[quote.address.toLowerCase()];
+  const lines = [["Range used", `${num(low)} to ${num(high)} ${quote.symbol} per ${base.symbol} (the pool's nearest steps)`
+    + (usd > 0 ? `, about $${num(low * usd)} to $${num(high * usd)} per ${base.symbol} at today's ${quote.symbol} price` : "")]];
+  const only = p.tick >= tickUpper ? p.token1 : p.tick < tickLower ? p.token0 : null;
+  if (!only) return { lines, warnings: ["The price now is inside this range, so it takes both tokens."] };
+  const other = only === p.token0 ? p.token1 : p.token0;
+  return { lines, warnings: [`The whole range is away from the price now, so it takes only ${only.symbol}. As the price moves through it, the ${only.symbol} is turned into ${other.symbol}.`
+    + ` This is not a limit order that stays filled: if the price comes back, it turns back into ${only.symbol}. To keep the ${other.symbol}, remove the position after the price has passed the range.`] };
+}
+
 function ticksFor(p, options) {
   const spacing = p.tickSpacing;
   if (options.tickLower != null && options.tickUpper != null) {
     const lo = Number(options.tickLower), hi = Number(options.tickUpper);
     if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo >= hi || lo % spacing || hi % spacing || lo < MIN_TICK || hi > MAX_TICK) throw new Error("That range is not one this pool allows.");
     return { tickLower: lo, tickUpper: hi };
+  }
+  if (options.custom) {
+    const [a, b] = [options.priceLower, options.priceUpper].map(v => String(v ?? "").trim());
+    if (![a, b].every(v => /^\d*\.?\d+$/.test(v))) throw new Error("Enter the lowest and the highest price of the range.");
+    return rangeBetween(Number(a), Number(b), p.token0.decimals, p.token1.decimals, spacing, { inverted: !!options.inverted });
   }
   const width = Number(options.widthPct);
   if (!(width >= 0.1 && width <= 500)) throw new Error("Choose how wide the new range is: between 0.1% and 500% either side of the price.");
@@ -385,8 +406,18 @@ async function planOpen(ref, options, deps) {
   const h0 = held.h0 < bal.balance0 ? held.h0 : bal.balance0, h1 = held.h1 < bal.balance1 ? held.h1 : bal.balance1;      // never more than is there
   const prices = await pricesOf(p, deps), now = deps.now?.() ?? Date.now();
   const range = rangeWords(p, tickLower, tickUpper), pinned = { tickLower, tickUpper, slippagePct: lim.slippagePct };
+  const typedRange = customWords(p, tickLower, tickUpper, options, prices);
 
-  const swap = options.swap === false || options.swap === 0 ? null : options.swapFixed
+  // "Close when filled": the new position is watched as a limit order, from the side the price is on now.
+  if (options.closeWhenFilled) {
+    const side = options.fillDirection ?? (p.tick < tickLower ? "up" : p.tick >= tickUpper ? "down" : null);
+    if (!side) throw new Error('The price is inside this range, so there is no side to fill from. Move the range, or leave "Close when filled" off.');
+    Object.assign(pinned, { closeWhenFilled: true, fillDirection: side });
+    typedRange.warnings.push("It will be closed automatically once the price has passed all the way through, while this app is running. Switch it off in Manage.");
+  }
+  // A typed range is swapped for only when the owner asks: on a one-sided range a swap would sell everything entered.
+  const noSwap = options.swap === false || options.swap === 0 || (options.custom && !options.swap);
+  const swap = noSwap ? null : options.swapFixed
     ? { zeroForOne: !!options.swapFixed.zeroForOne, amountIn: big(options.swapFixed.amountIn), expectedOut: swapOut(p.sqrtPriceX96, !!options.swapFixed.zeroForOne, big(options.swapFixed.amountIn), p.fee) }
     : swapNeeded(p, tickLower, tickUpper, h0, h1);
   if (swap) {
@@ -397,8 +428,8 @@ async function planOpen(ref, options, deps) {
     const steps = [...(allowance < swap.amountIn ? [approveTx(p.chain, tin, router, swap.amountIn, p.owner)] : []), swapTx(p, { zeroForOne: swap.zeroForOne, amountIn: swap.amountIn, amountOutMinimum: minOut })];
     const sells = `${num(toNumber(swap.amountIn, tin.decimals))} ${tin.symbol}`, gets = `${num(toNumber(swap.expectedOut, tout.decimals))} ${tout.symbol}`;
     return {
-      p, lim, steps, prices, warnings: [], title: "Swap to fit the new range", button: "Swap",
-      lines: [["New range", range], ["Held", words(p, h0, h1, prices).text], ["Swap", `${sells} for about ${gets}, in this ${p.fee / 10000}% pool`], ["At least", `${num(toNumber(minOut, tout.decimals))} ${tout.symbol}, or the chain refuses the swap`]],
+      p, lim, steps, prices, warnings: typedRange.warnings, title: "Swap to fit the new range", button: "Swap",
+      lines: [["New range", range], ...typedRange.lines, ["Held", words(p, h0, h1, prices).text], ["Swap", `${sells} for about ${gets}, in this ${p.fee / 10000}% pool`], ["At least", `${num(toNumber(minOut, tout.decimals))} ${tout.symbol}, or the chain refuses the swap`]],
       summary: `Swap ${sells} for about ${gets} on ${p.chainName}, to fit a new ${p.pair} range`,
       note: "A range round the price needs both tokens in a set mix. This swap gets there; the new position is opened next.",
       resume: { ...pinned, fixed: { amount0: h0.toString(), amount1: h1.toString() }, swapFixed: { zeroForOne: swap.zeroForOne, amountIn: swap.amountIn.toString() } },
@@ -418,8 +449,8 @@ async function planOpen(ref, options, deps) {
   const approvals = await allowancesFor(p, dep.amount0, dep.amount1, deps);
   const goes = words(p, dep.use.amount0, dep.use.amount1, prices), left = words(p, h0 - dep.use.amount0, h1 - dep.use.amount1, prices);
   return {
-    p, lim, steps: [...approvals, mintTx(p, { tickLower, tickUpper, ...dep, now })], prices, warnings: [], title: "Open the new position", button: "Open the position",
-    lines: [["New range", range], ["Goes in", goes.text], ...(left.text !== "nothing" ? [["Stays in the wallet", left.text]] : [])],
+    p, lim, steps: [...approvals, mintTx(p, { tickLower, tickUpper, ...dep, now })], prices, warnings: typedRange.warnings, title: "Open the new position", button: "Open the position",
+    lines: [["New range", range], ...typedRange.lines, ["Goes in", goes.text], ...(left.text !== "nothing" ? [["Stays in the wallet", left.text]] : [])],
     summary: `Open a new ${p.pair} position on ${p.chainName}, ${range}, with about ${goes.text}`,
     note: approvals.length ? `${approvals.length} allowance${approvals.length > 1 ? "s" : ""} first, each for exactly the amount going in.` : null,
     resume: { ...pinned, swap: false, fixed: { amount0: dep.use.amount0.toString(), amount1: dep.use.amount1.toString() } },
@@ -427,7 +458,15 @@ async function planOpen(ref, options, deps) {
       const minted = (sent.receipt?.logs ?? []).find(l => l.address.toLowerCase() === p.manager.toLowerCase() && l.topics.length === 4 && BigInt(l.topics[1]) === 0n);
       const newId = minted ? BigInt(minted.topics[3]).toString() : null;
       await record(deps, "OPEN POSITION", p, signer, goes.usd, { hash: sent.hash, newTokenId: newId, range, added: goes.text });
-      return { title: "New position opened", detail: `${newId ? "#" + newId + ", " : ""}${range}, with about ${goes.text}`, value_usd: goes.usd, new_token_id: newId };
+      let watch = "";
+      if (pinned.closeWhenFilled) {
+        try {
+          if (!newId) throw new Error("its number was not read");
+          const armed = await (deps.armLimit ?? (await import("./autoclose.mjs")).arm)({ chain: p.chain, version: p.version, tokenId: newId }, { direction: pinned.fillDirection }, deps);
+          watch = armed.warning ? `. Watched: ${armed.warning}` : ". It will be closed when filled";
+        } catch (e) { watch = `. NOT watched (${e.message}): switch "Close when filled" on in Manage`; }
+      }
+      return { title: "New position opened", detail: `${newId ? "#" + newId + ", " : ""}${range}, with about ${goes.text}${watch}`, value_usd: goes.usd, new_token_id: newId };
     },
   };
 }
@@ -452,7 +491,9 @@ async function planRerange(ref, options, deps) {
     [`${swap ? 3 : 2}. New range`, rangeWords(p, tickLower, tickUpper)],
     ["Goes in", `about ${words(p, use.amount0, use.amount1, prices).text}`],
   ];
-  const warnings = ["The amounts after the first step are worked out from today's price. Each later step is checked against the chain again before it is signed."];
+  const typedRange = customWords(p, tickLower, tickUpper, options, prices);
+  lines.push(...typedRange.lines);
+  const warnings = ["The amounts after the first step are worked out from today's price. Each later step is checked against the chain again before it is signed.", ...typedRange.warnings];
   if (swap) warnings.push(`The swap pays the pool's ${p.fee / 10000}% fee on what is swapped, and moves the price if the pool is thin: this position's own liquidity will already be out of it.`);
   return {
     ...removal, lim, lines, warnings, title: "Move to a new range", button: "Start: remove the liquidity",

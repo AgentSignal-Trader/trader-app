@@ -18,18 +18,13 @@ export const VAULTS_CSS = `
 .vs-btn { background: transparent; border: 1px solid rgba(168,241,247,0.3); color: #A8F1F7; border-radius: 7px; padding: 0.32rem 0.75rem; font-size: 0.74rem; cursor: pointer; white-space: nowrap; }
 .vs-btn:hover { background: rgba(168,241,247,0.08); }
 .vs-btn.red { border-color: rgba(248,113,113,0.3); color: #f87171; }
-.vs-btn.solid { background: #A8F1F7; color: #000; border-color: #A8F1F7; font-weight: 600; }
 .vs-btn:disabled { opacity: 0.5; cursor: default; }
-.vs-shade { position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 70; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
-.vs-dialog { background: #141414; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; max-width: 560px; width: 100%; max-height: 90vh; overflow: auto; padding: 1.5rem; font-size: 0.85rem; line-height: 1.55; color: rgba(255,255,255,0.8); }
-.vs-dialog h3 { margin: 0 0 0.8rem; font-size: 1rem; color: #fff; }
 .vs-dialog p { margin: 0 0 0.7rem; }
 .vs-dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0 0 0.9rem; font-size: 0.8rem; }
 .vs-dialog dt { color: rgba(255,255,255,0.45); }
 .vs-dialog dd { margin: 0; color: #fff; word-break: break-all; }
 .vs-dialog input[type=text], .vs-dialog input[type=password] { width: 100%; background: #0b0b0b; border: 1px solid rgba(255,255,255,0.18); border-radius: 7px; color: #fff; padding: 0.45rem 0.6rem; font-size: 0.82rem; margin-top: 0.25rem; }
 .vs-dialog label { display: block; font-size: 0.75rem; color: rgba(255,255,255,0.55); margin-bottom: 0.7rem; }
-.vs-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.1rem; }
 .vs-warn { color: #fbbf24; }
 .vs-bad { color: #f87171; }
 .vs-good { color: #4ade80; }
@@ -59,6 +54,7 @@ export function renderVaultsSection(shares) {
         ${s.kind === "fast_vault" ? (s.unattended
           ? `<button type="button" class="vs-btn" data-vs-stop="${esc(s.id)}" data-name="${esc(s.name)}">Stop unattended signing</button>`
           : `<button type="button" class="vs-btn" data-vs-allow="${esc(s.id)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Allow unattended signing…</button>`) : ""}
+        ${s.cosmos_address ? "" : `<button type="button" class="vs-btn" data-vs-cosmos="${esc(s.id)}" data-name="${esc(s.name)}">Read Cosmos account…</button>`}
         <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" data-other="${esc(others.join(", "))}" data-mine="${esc(s.localPartyId ?? "")}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
         <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
       </div>`;
@@ -89,12 +85,12 @@ function vaultsClient(root) {
   let shade = null, onClose = null;
   const close = () => { if (onClose) { const f = onClose; onClose = null; f(); } if (shade) { shade.remove(); shade = null; } };
   const dialog = html => {
-    if (!shade) { shade = document.createElement("div"); shade.className = "vs-shade"; document.body.appendChild(shade); }
-    shade.innerHTML = '<div class="vs-dialog">' + html + "</div>";
+    if (!shade) { shade = document.createElement("div"); shade.className = "modal-overlay open"; document.body.appendChild(shade); }
+    shade.innerHTML = '<div class="modal modal-flow vs-dialog">' + html + "</div>";
     shade.querySelectorAll("[data-vs-close]").forEach(b => b.addEventListener("click", close));
     return shade.firstChild;
   };
-  const closeBtn = label => '<button type="button" class="vs-btn" data-vs-close>' + (label || "Cancel") + "</button>";
+  const closeBtn = label => '<button type="button" class="modal-cancel" data-vs-close>' + (label || "Cancel") + "</button>";
 
   // ── Add a share ──
   const file = root.querySelector("#vsFile");
@@ -115,14 +111,14 @@ function vaultsClient(root) {
       const box = dialog("<h3>This share is encrypted</h3><p>Enter the password it was exported with. It is used to read the share now and is not stored.</p>"
         + (password ? '<p class="vs-bad">' + esc(d.error) + "</p>" : "")
         + '<label>Password<input type="password" id="vsPw" autocomplete="off"></label>'
-        + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsPwGo">Continue</button></div>');
+        + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsPwGo">Continue</button></div>');
       const pw = box.querySelector("#vsPw"); pw.focus();
       const go = () => preview(content, pw.value, fileName);
       box.querySelector("#vsPwGo").addEventListener("click", go);
       pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
       return;
     }
-    if (!d.ok) return dialog("<h3>That file could not be used</h3><p class=\"vs-bad\">" + esc(d.error) + '</p><div class="vs-actions">' + closeBtn("Close") + "</div>");
+    if (!d.ok) return dialog("<h3>That file could not be used</h3><p class=\"vs-bad\">" + esc(d.error) + '</p><div class="modal-actions">' + closeBtn("Close") + "</div>");
     const p = d.preview;
     const secure = p.kind === "secure_vault";
     const box = dialog("<h3>Add this vault share?</h3>"
@@ -136,7 +132,7 @@ function vaultsClient(root) {
       + (!secure && !p.problems.length ? "<p>This is a Fast Vault: Vultisig's server co-signs when given the vault password. The app will ask for the password at each signature.</p>" : "")
       + "<p>The share file is copied into this app's data folder" + (p.encrypted ? ", still encrypted" : ". <span class=\"vs-warn\">This file is not encrypted; consider exporting it again with a password.</span>") + ". On its own it cannot sign anything.</p>"
       + '<label>Name in this app<input type="text" id="vsName" maxlength="40" value="' + esc(p.name) + '"></label>'
-      + '<div class="vs-actions">' + closeBtn() + (p.problems.length ? "" : '<button type="button" class="vs-btn solid" id="vsAddGo">Add share</button>') + "</div>");
+      + '<div class="modal-actions">' + closeBtn() + (p.problems.length ? "" : '<button type="button" class="modal-confirm-green" id="vsAddGo">Add share</button>') + "</div>");
     const go = box.querySelector("#vsAddGo");
     if (go) go.addEventListener("click", async () => {
       go.disabled = true; go.textContent = "Adding…";
@@ -147,11 +143,28 @@ function vaultsClient(root) {
     });
   }
 
+  // ── The share's Cosmos account (an encrypted share needs its password once) ──
+  root.querySelectorAll("[data-vs-cosmos]").forEach(btn => btn.addEventListener("click", () => {
+    const box = dialog("<h3>Read the Cosmos account of " + esc(btn.dataset.name) + "</h3>"
+      + "<p>The app works out this vault's address on Cosmos Hub, Osmosis and Akash and keeps the address, so the Portfolio can read it. Nothing is signed and the password is not stored.</p>"
+      + '<label>Vault password<input type="password" id="vsCosPw" autocomplete="off"></label>'
+      + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsCosGo">Read</button></div>');
+    const go = async () => {
+      const r = await post("/api/vaults/read-cosmos", { id: btn.dataset.vsCosmos, password: box.querySelector("#vsCosPw").value });
+      if (!r.ok) return say(r.error || "Could not read it", "err");
+      say("Cosmos account added", "ok");
+      setTimeout(() => location.reload(), 700);
+    };
+    box.querySelector("#vsCosGo").addEventListener("click", go);
+    const pw = box.querySelector("#vsCosPw");
+    pw.focus(); pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  }));
+
   // ── Remove ──
   root.querySelectorAll("[data-vs-remove]").forEach(btn => btn.addEventListener("click", () => {
     const box = dialog("<h3>Remove " + esc(btn.dataset.name) + "?</h3>"
       + "<p>This deletes the app's copy of the share. The vault, its funds and your own backup of the share are not touched. To use the vault here again you would add the share again.</p>"
-      + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn red" id="vsRemoveGo">Remove share</button></div>');
+      + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-red" id="vsRemoveGo">Remove share</button></div>');
     box.querySelector("#vsRemoveGo").addEventListener("click", async () => {
       const r = await post("/api/vaults/remove", { id: btn.dataset.vsRemove });
       if (!r.ok) return say(r.error || "Could not remove", "err");
@@ -167,7 +180,7 @@ function vaultsClient(root) {
       + "<p><strong>The password is this vault's whole second factor.</strong> With the share and the password both on this computer, whoever controls the computer can sign alone. Keep only working funds in this vault, and set a daily buy limit.</p>"
       + "<p>The password is checked first: the app and Vultisig's server sign a message that moves nothing.</p>"
       + '<label>Vault password<input type="password" id="vsAllowPw" autocomplete="off"></label>'
-      + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsAllowGo">Allow</button></div>');
+      + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsAllowGo">Allow</button></div>');
     const go = async () => {
       const b = box.querySelector("#vsAllowGo");
       b.disabled = true; b.textContent = "Checking the password…";
@@ -198,7 +211,7 @@ function vaultsClient(root) {
             + "<p><strong>It is a real transaction and it will be sent.</strong> Once both have signed, the Vultisig app on " + esc(other) + " sends it: 1 wei goes from the vault back to the vault, and the vault pays the network fee, a small fraction of a cent. It has to be a real transaction because that is the only thing the other device can display and sign.</p>"
           : "<p>The app and Vultisig's server sign a short message together. <strong>It moves no funds and approves nothing.</strong> It proves the two can sign, and that the result is this vault's signature.</p>")
       + (needsPw ? '<label>' + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vsTestPw" autocomplete="off"></label>' : "")
-      + '<div class="vs-actions">' + closeBtn() + '<button type="button" class="vs-btn solid" id="vsTestGo">Start</button></div>');
+      + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsTestGo">Start</button></div>');
     const start = async () => {
       const pw = needsPw ? box.querySelector("#vsTestPw").value : "";
       const r = await post("/api/vaults/test", { id: btn.dataset.vsTest, password: pw });
@@ -218,14 +231,14 @@ function vaultsClient(root) {
       if (j.status === "done") {
         dialog('<h3 class="vs-good">Signed by both</h3><p>' + esc(name) + " and " + (secure ? esc(other) : "Vultisig's server") + " signed together, and the signature is this vault's:</p>"
           + "<dl><dt>Address</dt><dd>" + esc(j.result.address) + "</dd><dt>Signed</dt><dd>" + esc(j.message) + "</dd></dl>"
-          + "<p>Pairing works. " + (secure ? "The Vultisig app on " + esc(other) + " sends the transaction it approved: 1 wei from the vault to itself, plus a network fee of a fraction of a cent. This app sent nothing." : "Nothing was moved.") + "</p>" + '<div class="vs-actions">' + closeBtn("Done") + "</div>");
+          + "<p>Pairing works. " + (secure ? "The Vultisig app on " + esc(other) + " sends the transaction it approved: 1 wei from the vault to itself, plus a network fee of a fraction of a cent. This app sent nothing." : "Nothing was moved.") + "</p>" + '<div class="modal-actions">' + closeBtn("Done") + "</div>");
         return;
       }
       if (j.status === "failed" || j.status === "cancelled") {
         dialog("<h3>" + (j.status === "cancelled" ? "Cancelled" : "The test did not complete") + "</h3>"
           + (j.error ? '<p class="vs-bad">' + esc(j.error) + "</p>" : "") + "<p>Nothing was signed.</p>"
           + (secure ? "<p>If the other device kept spinning: the usual cause is scanning with " + (mine ? "<strong>" + esc(mine) + "</strong>" : "the device whose share was added here") + ", which is the share this app holds. Scan with <strong>" + esc(other) + "</strong> instead. Other causes: a different vault was open on the device, or one side could not reach Vultisig's relay.</p>" : "")
-          + '<div class="vs-actions">' + closeBtn("Close") + "</div>");
+          + '<div class="modal-actions">' + closeBtn("Close") + "</div>");
         return;
       }
       const waitingText = j.status === "starting" ? "Preparing…"
@@ -240,12 +253,12 @@ function vaultsClient(root) {
             + '<div class="vs-qr">' + j.qr_svg + "</div>"
             + '<p class="vs-status" id="vsStatus"></p>'
             + '<p style="font-size:0.74rem;color:rgba(255,255,255,0.45)">Approving sends this transaction from ' + esc(other) + '. The request is dropped if nothing is approved in 5 minutes.</p>'
-            + '<div class="vs-actions">' + closeBtn() + "</div>");
+            + '<div class="modal-actions">' + closeBtn() + "</div>");
         }
         const st = shade && shade.querySelector("#vsStatus");
         if (st) st.textContent = waitingText;
       } else {
-        dialog("<h3>Signing…</h3><p class=\"vs-status\">" + esc(secure ? waitingText : "Signing with Vultisig's server…") + '</p><div class="vs-actions">' + closeBtn() + "</div>");
+        dialog("<h3>Signing…</h3><p class=\"vs-status\">" + esc(secure ? waitingText : "Signing with Vultisig's server…") + '</p><div class="modal-actions">' + closeBtn() + "</div>");
       }
     };
     const tick = async () => {

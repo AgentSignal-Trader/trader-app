@@ -54,3 +54,18 @@ test("one value an hour, and none for an empty total", () => {
   assert.equal(db.insertPortfolioValue({ total: 102 }, t0 + 61 * 60_000), true);
   assert.deepEqual(db.getPortfolioValues(1, t0 + 2 * 3_600_000), [{ t: t0, v: 100 }, { t: t0 + 61 * 60_000, v: 102 }]);
 });
+
+test("by asset: one line however it is held, and a wallet's rows add up to what it counts", () => {
+  const rows = po.walletAssetRows({ chains: [{ holdings: [
+    { symbol: "WETH", usdValue: 100 },
+    { symbol: "ETH/USDC", usdValue: 50, parts: [{ symbol: "ETH", usdValue: 30 }, { symbol: "USDC", usdValue: 20 }] },
+    { symbol: "ATOM", usdValue: 12, parts: [{ symbol: "ATOM", usdValue: 10 }, { symbol: "ATOM rewards", usdValue: 2 }] },
+    { symbol: "SPAM", usdValue: null },
+  ] }] }, "Wallet");
+  const assets = po.assetTotals([...rows, { symbol: "ETH.B", usd: 5, venue: "Kraken" }]);
+  assert.deepEqual(assets.map(a => [a.name, a.usd]), [["ETH", 135], ["USDC", 20], ["ATOM", 12]]);
+  assert.deepEqual(assets[0].holds, ["Wallet", "Kraken"]);
+  const html = po.renderVenueRing([{ name: "Wallet", usd: 162 }], { assets });
+  assert.match(html, /data-tab="asset"/);
+  assert.match(html, /data-pane="asset" hidden/);
+});

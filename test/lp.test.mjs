@@ -565,3 +565,12 @@ test("past collections: fees only, each written once, dated when it happened, an
   assert.equal((await history.importPastCollections(deps)).added.length, 0);                 // a second run adds nothing
   assert.match((await history.importPastCollections({ ...deps, readPosition: async () => { throw new Error("rpc down"); } })).failed[0], /Base #1234567: rpc down/);
 });
+
+test("rangeBetween snaps typed prices to the pool's steps", () => {
+  const at = t => math.priceAtTick(t, 18, 18);
+  assert.deepEqual(math.rangeBetween(at(-600), at(1200), 18, 18, 60), { tickLower: -600, tickUpper: 1200 });
+  assert.deepEqual(math.rangeBetween(1 / at(-600), 1 / at(1200), 18, 18, 60, { inverted: true }), { tickLower: -600, tickUpper: 1200 });
+  assert.deepEqual(math.rangeBetween(at(600), at(601), 18, 18, 60), { tickLower: 600, tickUpper: 660 });
+  assert.throws(() => math.rangeBetween(1, 1, 18, 18, 60), /same/);
+  assert.throws(() => math.rangeBetween(0, 1, 18, 18, 60), /above zero/);
+});

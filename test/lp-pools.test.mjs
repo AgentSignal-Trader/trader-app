@@ -125,7 +125,7 @@ test("the route: a pool can only have a position opened in it", async () => {
   assert.equal(w.sent.length, 0);
   const src = lpPageScript();
   assert.doesNotThrow(() => new Function(src));
-  assert.ok(src.includes("window.lpAddPool = function") && src.includes("window.lpLoadPools = async function"));
+  assert.ok(src.includes("window.lpAddPool = async function") && src.includes("window.lpLoadPools = async function"));
 });
 
 test("a V4 pool by its ID: listed as V4, and its first position is one call to the V4 position manager", async () => {
@@ -155,4 +155,61 @@ test("a V4 pool by its ID: listed as V4, and its first position is one call to t
   await assert.rejects(() => _plan("open", ref4, { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "" } }, w), /needs both USDC and VVV.*Enter an amount of each: swapping in a Uniswap V4 pool is not built/);
   await assert.rejects(() => _plan("open", ref4, { widthPct: 10, amounts: { amount0: "100", amount1: "" } }, w), /swapping in a Uniswap V4 pool is not built/);
   assert.equal((await handleLp("/api/lp/preview", { action: "open", chain: "base", pool: ID, wallet: OWNER, options: { widthPct: 10, swap: false, amounts: { amount0: "100", amount1: "max" } } }, w)).preview.position.version, "v4");
+});
+
+// ── pools offered in the "Add a pool" dialog (lp/suggested.mjs) ───────────────────────
+test("offered pools: a tab for every chain, well-formed ids, no pool twice, and those already listed are marked", async () => {
+  const { SUGGESTED_POOLS, suggestedByChain } = await import("../lp/suggested.mjs");
+  const { LP_CHAINS } = await import("../lp/chains.mjs");
+  for (const [chain, pools] of Object.entries(SUGGESTED_POOLS)) {
+    assert.ok(LP_CHAINS[chain], `${chain} is a chain the app manages positions on`);
+    for (const p of pools) {
+      assert.match(p.address, p.version === "v4" ? /^0x[0-9a-fA-F]{64}$/ : /^0x[0-9a-fA-F]{40}$/, `${chain} ${p.pair}`);
+      if (p.version === "v4") assert.ok(LP_CHAINS[chain].v4, `${chain} has no V4 here, so ${p.pair} could not be added`);
+      assert.ok(p.dynamic ? p.fee === null && /^0x[0-9a-fA-F]{40}$/.test(p.hook) : Number.isInteger(p.fee) && p.fee > 0, `${chain} ${p.pair} fee`);
+    }
+    assert.equal(new Set(pools.map(p => p.address.toLowerCase())).size, pools.length, `${chain} lists a pool twice`);
+  }
+  const tabs = suggestedByChain(["base:0xd0b53d9277642d899df5c87a3966a349a798f224"]);
+  assert.deepEqual(tabs.map(t => t.key).sort(), Object.keys(LP_CHAINS).sort());
+  const base = tabs.find(t => t.key === "base");
+  assert.deepEqual(base.pools.filter(p => p.added).map(p => p.address), ["0xd0b53D9277642d899DF5C87A3966A349A798F224"]);
+  assert.equal(base.pools.find(p => p.pair === "USDC/USDT" && p.version === "v4").fee_text, "0.0007%");
+  assert.equal(tabs.find(t => t.key === "ethereum").pools.find(p => p.pair === "USDC/USDG").fee_text, "fee set by its hook");
+  assert.ok(!JSON.stringify(tabs).includes("dynamic"));
+});
+
+test("pool figures: Uniswap's APR is a day's fees over a year against value locked; what cannot be read is null, not zero", async () => {
+  const { poolApr, poolStats } = await import("../lp/pool-stats.mjs");
+  assert.equal(poolApr(1_000_000, 10_000_000, 3000), 10.95);              // $3,000 of fees a day on $10M
+  assert.equal(poolApr(0, 10_000_000, 3000), 0);
+  assert.equal(poolApr(1_000_000, 0, 3000), null);
+  assert.equal(poolApr(1_000_000, 10_000_000, null), null);
+  const A = "0x" + "a".repeat(40), HOOKED = "0x" + "b".repeat(64), GONE = "0x" + "c".repeat(40);
+  let asked = null;
+  const fetcher = async url => { asked = String(url); return { ok: true, json: async () => ({ data: [
+    { attributes: { address: A, reserve_in_usd: "10000000", volume_usd: { h24: "1000000" } } },
+    { attributes: { address: HOOKED, reserve_in_usd: "2000000", volume_usd: { h24: "500000" } } } ] }) }; };
+  const client = { readContract: async () => [0n, 0, 0, 0] };           // the hook's pool reports no standing fee
+  const s = await poolStats("ethereum", [{ address: A, fee: 3000 }, { address: HOOKED, fee: null, dynamic: true }, { address: GONE, fee: 500 }], { fetcher, client });
+  assert.match(asked, /\/networks\/eth\/pools\/multi\//);
+  assert.deepEqual(s[A], { tvl_usd: 10_000_000, volume24_usd: 1_000_000, fee: 3000, fee_is_now: false, apr_pct: 10.95 });
+  assert.deepEqual(s[HOOKED], { tvl_usd: 2_000_000, volume24_usd: 500_000, fee: null, fee_is_now: false, apr_pct: null });
+  assert.equal(s[GONE], undefined);
+  await assert.rejects(poolStats("base", [{ address: A, fee: 3000 }], { fetcher: async () => ({ ok: false, status: 429 }) }), /could not be read/);
+});
+
+test("a range typed above or below the price takes one token and never swaps unasked", async () => {
+  const w = world({ b0: 10n ** 18n, b1: 500n * 10n ** 18n });
+  const now = math.priceAtTick(900, 18, 18);          // VVV per WETH
+  // VVV dearer than now = fewer VVV per WETH: the range sits under the tick and holds only VVV (token1).
+  const options = { custom: true, priceLower: String(1 / (now * 0.9)), priceUpper: String(1 / (now * 0.85)), inverted: true, amounts: { amount0: "", amount1: "100" } };
+  const plan = await _plan("open", REF, options, w);
+  const mint = plan.steps.at(-1);
+  assert.equal(plan.title, "Open the new position");
+  assert.ok(plan.warnings.some(x => /takes only VVV.*not a limit order/.test(x)), plan.warnings.join(" "));
+  assert.ok(mint);
+  assert.ok(plan.resume.tickUpper <= 900);
+  await assert.rejects(() => _plan("open", REF, { ...options, amounts: { amount0: "0.5", amount1: "" } }, w), /takes only VVV/);
+  await assert.rejects(() => _plan("open", REF, { ...options, priceUpper: "" }, w), /lowest and the highest price/);
 });

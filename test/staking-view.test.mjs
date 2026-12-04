@@ -58,3 +58,19 @@ test("the staking script is one function that parses and uses the claim dialog a
   assert.ok(src.includes('class="ca-btn" data-wallet='));
   assert.ok(src.includes("esc(w.name)"));
 });
+
+test("a Fast Vault claims with its server; a phone vault says it cannot; one account is listed once", async () => {
+  const entries = cosmosEntries([
+    { id: "w", name: "Watched", kind: "cosmos", address: "cosmos1same" },
+    { id: "vault-a", name: "Fast share", kind: "fast_vault", is_vault: true, source: "wallets", address: "0x1", cosmos_address: "cosmos1same" },
+    { id: "vault-b", name: "Phone share", kind: "secure_vault", is_vault: true, source: "wallets", address: "0x2", cosmos_address: "cosmos1phone" },
+  ]);
+  assert.deepEqual(entries.map(e => [e.id, e.signs, !!e.phone]), [["vault-a", "vault", false], ["vault-b", null, true]]);
+  const staked = key => ({ chainId: COSMOS_CHAINS.find(c => c.key === key).id, address: key + "1abc",
+    holdings: [{ kind: "staked", amount: 10, priceUsd: 1, parts: [{ symbol: "X", amount: 10 }, { symbol: "X rewards", amount: 1 }] }] });
+  const read = async () => ({ chains: [staked("cosmos"), staked("juno")] });
+  const v = await stakingByChain(entries, { read, actions: { movable: () => [], swappable: () => [] }, fresh: true, now: 9e12 });
+  const by = Object.fromEntries(v.chains.map(c => [c.key, c.wallets.map(w => [w.id, w.can_claim, w.why_not])]));
+  assert.deepEqual(by.cosmos.sort(), [["vault-a", true, null], ["vault-b", false, "Signing on Cosmos with the phone is not built"]]);
+  assert.deepEqual(by.juno.find(w => w[0] === "vault-a"), ["vault-a", false, "The vault cannot sign on Juno"]);
+});

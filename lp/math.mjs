@@ -89,6 +89,24 @@ export function tickForPrice(price, decimals0, decimals1, spacing, { up = false 
 }
 
 /**
+ * The range between two prices, each moved to the nearest tick the pool allows and at least one spacing wide.
+ * Prices are of token0 in token1; with `inverted`, of token1 in token0.
+ */
+export function rangeBetween(priceA, priceB, decimals0, decimals1, spacing, { inverted = false } = {}) {
+  if (!(priceA > 0 && priceB > 0 && Number.isFinite(priceA) && Number.isFinite(priceB))) throw new Error("A price must be above zero.");
+  if (priceA === priceB) throw new Error("The lowest and highest price are the same.");
+  const min = Math.ceil(MIN_TICK / spacing) * spacing, max = Math.floor(MAX_TICK / spacing) * spacing;
+  const tick = price => {
+    const p = inverted ? 1 / price : price;
+    const t = Math.round(Math.log(p / 10 ** (decimals0 - decimals1)) / Math.log(1.0001) / spacing) * spacing;
+    return Math.min(max, Math.max(min, t));
+  };
+  let [lower, upper] = [tick(priceA), tick(priceB)].sort((a, b) => a - b);
+  if (upper === lower) { if (upper + spacing <= max) upper += spacing; else lower -= spacing; }
+  return { tickLower: lower, tickUpper: upper };
+}
+
+/**
  * A range of `widthPct` percent either side of the current price, on the pool's tick spacing.
  * Always at least one spacing wide and always containing the current tick.
  */

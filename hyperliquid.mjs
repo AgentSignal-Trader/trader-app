@@ -581,3 +581,9 @@ export async function transferSpotPerp(signer, amount, toPerp = true) {
   console.log(`[hyperliquid] usdClassTransfer ${amt} USDC ${toPerp ? "spot→perp" : "perp→spot"}`);
   return exchange.usdClassTransfer({ amount: amt, toPerp });
 }
+
+/** The account's last orders with how each ended (at most 2000), for finding filled stop orders. */
+export async function getHistoricalOrders(address) {
+  const info = new InfoClient({ transport });
+  return info.historicalOrders({ user: address });
+}

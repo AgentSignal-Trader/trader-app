@@ -6,7 +6,7 @@
  * Trading: equities (market/limit) + options (sell-to-open, buy-to-close)
  *
  * Env required: SCHWAB_API_KEY, SCHWAB_APP_SECRET
- * Env optional: SCHWAB_REDIRECT_URI (default https://127.0.0.1)
+ * Env optional: SCHWAB_REDIRECT_URI (default https://127.0.0.1:4101/schwab/callback)
  *               SCHWAB_ACCOUNT_HASH  (if you have multiple accounts)
  */
 
@@ -49,7 +49,7 @@ export class SchwabClient {
   }
 
   get redirectUri() {
-    return process.env.SCHWAB_REDIRECT_URI || "https://127.0.0.1";
+    return process.env.SCHWAB_REDIRECT_URI || "https://127.0.0.1:4101/schwab/callback";
   }
 
   isAuthorized() {
@@ -58,14 +58,19 @@ export class SchwabClient {
 
   tokenStatus() {
     if (!this._tokens) return { authorized: false };
-    const refreshExpiresAt = (this._tokens.saved_at || 0) + 7 * 24 * 60 * 60 * 1000;
+    // Schwab's refresh token lasts seven days from the sign-in. Refreshing does
+    // not extend it, so the count starts at `authorized_at`, not `saved_at`.
+    // Tokens saved before that was kept have no known date.
+    const signedInAt = this._tokens.authorized_at ?? null;
+    const msLeft     = signedInAt ? Math.max(0, signedInAt + 7 * 86400000 - Date.now()) : null;
     const accessExpiresAt  = (this._tokens.saved_at || 0) + (this._tokens.expires_in || 1800) * 1000;
-    const refreshDaysLeft  = Math.max(0, (refreshExpiresAt - Date.now()) / 86400000);
     return {
       authorized: true,
-      refreshDaysLeft: refreshDaysLeft.toFixed(1),
+      signedInAt,
+      msLeft,
+      refreshDaysLeft: msLeft === null ? null : (msLeft / 86400000).toFixed(1),
       accessExpired: Date.now() > accessExpiresAt - 60_000,
-      needsReauth: refreshDaysLeft < 0.1,
+      needsReauth: msLeft === 0,
     };
   }
 
@@ -99,8 +104,9 @@ export class SchwabClient {
     });
     if (!res.ok) throw new Error("Schwab auth failed: " + await res.text());
     const tokens = await res.json();
-    this._tokens = tokens;
-    saveTokens(tokens);
+    const now = Date.now();
+    this._tokens = { ...tokens, saved_at: now, authorized_at: now };
+    saveTokens(this._tokens);
     return tokens;
   }
 
@@ -124,7 +130,7 @@ export class SchwabClient {
       throw new Error("Schwab token refresh failed: " + body);
     }
     const tokens = await res.json();
-    this._tokens = { ...tokens, saved_at: Date.now() };
+    this._tokens = { ...tokens, saved_at: Date.now(), authorized_at: this._tokens.authorized_at };
     saveTokens(this._tokens); // store rotated tokens immediately
     return this._tokens.access_token;
   }

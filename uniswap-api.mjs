@@ -12,6 +12,7 @@ import {
 } from "viem";
 import { base, arbitrum, mainnet } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
+import { lpChain, lpClient } from "./lp/chains.mjs";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -191,17 +192,17 @@ export async function getDeFiLlamaPrices(addrs) {
   } catch { return {}; }
 }
 
-async function getHistoricalPrices(timestamp, token0, token1) {
-  const t0 = token0.toLowerCase() === NATIVE_ETH ? WETH_BASE.toLowerCase() : token0.toLowerCase();
-  const t1 = token1.toLowerCase() === NATIVE_ETH ? WETH_BASE.toLowerCase() : token1.toLowerCase();
-  const keys = [...new Set([`base:${t0}`, `base:${t1}`])];
+async function getHistoricalPrices(chain, timestamp, token0, token1) {
+  const t0 = (token0.toLowerCase() === NATIVE_ETH ? chain.weth : token0).toLowerCase();
+  const t1 = (token1.toLowerCase() === NATIVE_ETH ? chain.weth : token1).toLowerCase();
+  const keys = [...new Set([`${chain.key}:${t0}`, `${chain.key}:${t1}`])];
   try {
     const res = await fetch(`https://coins.llama.fi/prices/historical/${timestamp}/${keys.join(',')}`);
     if (!res.ok) return { price0: null, price1: null };
     const data = await res.json();
     const prices = {};
     for (const [k, v] of Object.entries(data.coins ?? {})) prices[k] = v.price;
-    return { price0: prices[`base:${t0}`] ?? null, price1: prices[`base:${t1}`] ?? null };
+    return { price0: prices[`${chain.key}:${t0}`] ?? null, price1: prices[`${chain.key}:${t1}`] ?? null };
   } catch { return { price0: null, price1: null }; }
 }
 
@@ -607,303 +608,46 @@ export async function getV4Positions(walletAddress) {
   return { positions: result };
 }
 
+const ALCHEMY_NETWORKS = { base: 'base-mainnet', ethereum: 'eth-mainnet', arbitrum: 'arb-mainnet', robinhood: 'robinhood-mainnet' };
+
 // ── P&L ───────────────────────────────────────────────────────────────────────
 
-async function findMintViaAlchemy(alchemyUrl, contractAddress, toAddress, tokenId) {
-  let pageKey;
-  do {
-    const body = {
-      jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers',
-      params: [{
-        fromAddress: NATIVE_ETH, toAddress, contractAddresses: [contractAddress],
-        category: ['erc721'], withMetadata: true, order: 'asc', maxCount: '0x64',
-        ...(pageKey ? { pageKey } : {}),
-      }],
-    };
-    const res = await fetch(alchemyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const result = json?.result;
-    if (!result?.transfers) return null;
-    for (const tx of result.transfers) {
-      if (!tx.erc721TokenId) continue;
-      if (BigInt(tx.erc721TokenId) === tokenId) {
-        return {
-          hash: tx.hash,
-          blockNumber: BigInt(tx.blockNum),
-          timestamp: tx.metadata?.blockTimestamp ? Math.floor(new Date(tx.metadata.blockTimestamp).getTime() / 1000) : 0,
-        };
-      }
-    }
-    pageKey = result.pageKey;
-  } while (pageKey);
-  return null;
-}
-
-async function fetchV3Collected(client, alchemyUrl, walletAddress, token0, token1, fee, tokenId, decimals0, decimals1, fromBlock) {
-  const fromBlockHex = '0x' + fromBlock.toString(16);
-  const isEth0 = token0.toLowerCase() === NATIVE_ETH;
-  const isEth1 = token1.toLowerCase() === NATIVE_ETH;
-  const t0 = isEth0 ? WETH_BASE : token0;
-  const t1 = isEth1 ? WETH_BASE : token1;
-  let poolAddress;
-  try {
-    poolAddress = await client.readContract({ address: FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: 'getPool', args: [t0, t1, fee] });
-  } catch { poolAddress = NATIVE_ETH; }
-
-  const collectERC20 = async (fromAddr, contractAddress, toAddr = walletAddress) => {
-    const result = [];
-    let pageKey;
-    do {
-      const body = {
-        jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers',
-        params: [{
-          fromAddress: fromAddr, toAddress: toAddr, contractAddresses: [contractAddress],
-          category: ['erc20'], fromBlock: fromBlockHex, withMetadata: true, order: 'asc', maxCount: '0x3e8',
-          ...(pageKey ? { pageKey } : {}),
-        }],
-      };
-      const res = await fetch(alchemyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (!res.ok) break;
-      const json = await res.json();
-      for (const tx of (json?.result?.transfers ?? [])) {
-        if (tx.value != null) {
-          result.push({
-            amount: tx.value,
-            timestamp: tx.metadata?.blockTimestamp ? Math.floor(new Date(tx.metadata.blockTimestamp).getTime() / 1000) : Math.floor(Date.now() / 1000),
-            hash: tx.hash,
-          });
-        }
-      }
-      pageKey = json?.result?.pageKey;
-    } while (pageKey);
-    return result;
-  };
-
-  try {
-    const [pool0, npm0, pool1, npm1] = await Promise.all([
-      collectERC20(poolAddress, t0), collectERC20(NPM_ADDRESS, t0),
-      collectERC20(poolAddress, t1), collectERC20(NPM_ADDRESS, t1),
-    ]);
-    let all0 = [...pool0, ...npm0];
-    let all1 = [...pool1, ...npm1];
-
-    const isWethLike0 = isEth0 || t0.toLowerCase() === WETH_BASE.toLowerCase();
-    const isWethLike1 = isEth1 || t1.toLowerCase() === WETH_BASE.toLowerCase();
-    if ((isWethLike0 && all0.length === 0) || (isWethLike1 && all1.length === 0)) {
-      const walletTxTs = new Map();
-      let pageKey;
-      do {
-        const body = {
-          jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers',
-          params: [{
-            fromAddress: walletAddress, category: ['external'], fromBlock: fromBlockHex,
-            excludeZeroValue: false, withMetadata: true, order: 'asc', maxCount: '0x3e8',
-            ...(pageKey ? { pageKey } : {}),
-          }],
-        };
-        const res = await fetch(alchemyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        if (!res.ok) break;
-        const json = await res.json();
-        for (const tx of (json?.result?.transfers ?? [])) {
-          if (tx.hash) {
-            walletTxTs.set(tx.hash, tx.metadata?.blockTimestamp ? Math.floor(new Date(tx.metadata.blockTimestamp).getTime() / 1000) : Math.floor(Date.now() / 1000));
-          }
-        }
-        pageKey = json?.result?.pageKey;
-      } while (pageKey);
-
-      if (isWethLike0 && all0.length === 0) {
-        all0 = (await collectERC20(poolAddress, t0, NPM_ADDRESS))
-          .filter(tx => tx.hash && walletTxTs.has(tx.hash))
-          .map(tx => ({ ...tx, timestamp: walletTxTs.get(tx.hash) ?? tx.timestamp }));
-      }
-      if (isWethLike1 && all1.length === 0) {
-        all1 = (await collectERC20(poolAddress, t1, NPM_ADDRESS))
-          .filter(tx => tx.hash && walletTxTs.has(tx.hash))
-          .map(tx => ({ ...tx, timestamp: walletTxTs.get(tx.hash) ?? tx.timestamp }));
-      }
-    }
-
-    const DEC_LIQ_TOPIC = '0x26f6a048ee9138f2c0ce266f322cb99228e8d619ae2bff30c67f8dcf9d2377b4';
-    const paddedTokenId = '0x' + tokenId.toString(16).padStart(64, '0');
-    const uniqueHashes = [...new Set([...all0, ...all1].map(tx => tx.hash).filter(Boolean))];
-    const principalByHash = new Map();
-    await Promise.all(uniqueHashes.map(async hash => {
-      try {
-        const receipt = await client.getTransactionReceipt({ hash });
-        let p0 = 0n, p1 = 0n;
-        for (const log of receipt.logs) {
-          if (log.address.toLowerCase() === NPM_ADDRESS.toLowerCase() &&
-              log.topics[0] === DEC_LIQ_TOPIC &&
-              log.topics[1]?.toLowerCase() === paddedTokenId) {
-            const d = log.data.slice(2);
-            p0 = BigInt('0x' + d.slice(64, 128));
-            p1 = BigInt('0x' + d.slice(128, 192));
-            break;
-          }
-        }
-        principalByHash.set(hash, { p0: parseFloat(formatUnits(p0, decimals0)), p1: parseFloat(formatUnits(p1, decimals1)) });
-      } catch { principalByHash.set(hash, { p0: 0, p1: 0 }); }
-    }));
-
-    const roundHour = ts => Math.round(ts / 3600) * 3600;
-    const priceMap = new Map();
-    await Promise.all([...new Set([...all0, ...all1].map(tx => roundHour(tx.timestamp)))].map(async ts => {
-      priceMap.set(ts, await getHistoricalPrices(ts, token0, token1));
-    }));
-
-    let amount0 = 0, amount1 = 0, usd0 = 0, usd1 = 0;
-    let fees0 = 0, fees1 = 0, feesUsd0 = 0, feesUsd1 = 0;
-    let principal0 = 0, principal1 = 0, principalUsd0 = 0, principalUsd1 = 0;
-    let usd0Valid = true, usd1Valid = true;
-
-    for (const tx of all0) {
-      amount0 += tx.amount;
-      const pe = tx.hash ? (principalByHash.get(tx.hash) ?? { p0: 0 }) : { p0: 0 };
-      const txP = Math.min(tx.amount, pe.p0); const txF = Math.max(0, tx.amount - txP);
-      principal0 += txP; fees0 += txF;
-      const p = priceMap.get(roundHour(tx.timestamp))?.price0;
-      if (p != null) { usd0 += tx.amount * p; feesUsd0 += txF * p; principalUsd0 += txP * p; } else usd0Valid = false;
-    }
-    for (const tx of all1) {
-      amount1 += tx.amount;
-      const pe = tx.hash ? (principalByHash.get(tx.hash) ?? { p1: 0 }) : { p1: 0 };
-      const txP = Math.min(tx.amount, pe.p1 ?? 0); const txF = Math.max(0, tx.amount - txP);
-      principal1 += txP; fees1 += txF;
-      const p = priceMap.get(roundHour(tx.timestamp))?.price1;
-      if (p != null) { usd1 += tx.amount * p; feesUsd1 += txF * p; principalUsd1 += txP * p; } else usd1Valid = false;
-    }
-
-    return {
-      amount0, amount1,
-      amount0Usd: all0.length > 0 ? (usd0Valid ? usd0 : null) : 0,
-      amount1Usd: all1.length > 0 ? (usd1Valid ? usd1 : null) : 0,
-      fees0, fees1,
-      fees0Usd: usd0Valid ? feesUsd0 : null,
-      fees1Usd: usd1Valid ? feesUsd1 : null,
-      principal0, principal1,
-      principal0Usd: usd0Valid ? principalUsd0 : null,
-      principal1Usd: usd1Valid ? principalUsd1 : null,
-      count: all0.length + all1.length,
-    };
-  } catch {
-    return { amount0: 0, amount1: 0, amount0Usd: 0, amount1Usd: 0, fees0: 0, fees1: 0, fees0Usd: 0, fees1Usd: 0, principal0: 0, principal1: 0, principal0Usd: 0, principal1Usd: 0, count: 0 };
-  }
-}
-
 export async function getPnl(params) {
-  const { tokenId: tokenIdStr, version, token0Raw, token1Raw, walletRaw } = params;
-  const decimals0 = parseInt(params.decimals0 ?? '18');
-  const decimals1 = parseInt(params.decimals1 ?? '18');
+  const { tokenId, version, token0Raw, token1Raw } = params;
+  if (version !== 'v3' && version !== 'v4') return { error: 'invalid version' };
+  if (!process.env.ALCHEMY_API_KEY) return { error: 'ALCHEMY_API_KEY not configured — add it to .env to enable P&L' };
+  const chain = lpChain(params.chain || 'base');
+  if (version === 'v4' && !chain.v4) return { error: `V4 positions on ${chain.name} are not read` };
 
-  const key = process.env.ALCHEMY_API_KEY;
-  if (!key) return { error: 'ALCHEMY_API_KEY not configured — add it to .env to enable P&L' };
-
-  const tokenId = BigInt(tokenIdStr);
-  const token0 = getAddress(token0Raw);
-  const token1 = getAddress(token1Raw);
-  const walletAddress = getAddress(walletRaw);
-  const alchemyUrl = `https://base-mainnet.g.alchemy.com/v2/${key}`;
-  const client = createClient();
-
-  if (version === 'v3') {
-    const fee = parseInt(params.fee ?? '0');
-    const mint = await findMintViaAlchemy(alchemyUrl, NPM_ADDRESS, walletAddress, tokenId);
-    if (!mint) return { error: 'Mint event not found for this wallet' };
-    let mintTimestamp = mint.timestamp;
-    if (mintTimestamp === 0) {
-      const block = await client.getBlock({ blockNumber: mint.blockNumber });
-      mintTimestamp = Number(block.timestamp);
-    }
-
-    const V3_INCREASE_LIQ = parseAbiItem('event IncreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)');
-    let entryAmount0 = 0, entryAmount1 = 0;
-    try {
-      const receipt = await client.getTransactionReceipt({ hash: mint.hash });
-      for (const log of receipt.logs) {
-        try {
-          const decoded = decodeEventLog({ abi: [V3_INCREASE_LIQ], data: log.data, topics: log.topics });
-          if (decoded.eventName === 'IncreaseLiquidity' && decoded.args.tokenId === tokenId) {
-            entryAmount0 = parseFloat(formatUnits(decoded.args.amount0, decimals0));
-            entryAmount1 = parseFloat(formatUnits(decoded.args.amount1, decimals1));
-            break;
-          }
-        } catch {}
-      }
-    } catch {}
-
-    const [entryPrices, collected] = await Promise.all([
-      getHistoricalPrices(mintTimestamp, token0, token1),
-      fetchV3Collected(client, alchemyUrl, walletAddress, token0, token1, fee, tokenId, decimals0, decimals1, mint.blockNumber),
-    ]);
-
-    const entry0Usd = entryPrices.price0 !== null ? entryAmount0 * entryPrices.price0 : null;
-    const entry1Usd = entryPrices.price1 !== null ? entryAmount1 * entryPrices.price1 : null;
-    const totalCollectedUsd = collected.amount0Usd !== null || collected.amount1Usd !== null
-      ? (collected.amount0Usd ?? 0) + (collected.amount1Usd ?? 0) : null;
-
-    return {
-      version: 'v3', mintTimestamp, entryAmount0, entryAmount1,
-      entryPrice0: entryPrices.price0, entryPrice1: entryPrices.price1,
-      entry0Usd, entry1Usd,
-      entryTotalUsd: entry0Usd !== null && entry1Usd !== null ? entry0Usd + entry1Usd : null,
-      collectedAmount0: collected.amount0, collectedAmount1: collected.amount1,
-      collected0Usd: collected.amount0Usd, collected1Usd: collected.amount1Usd,
-      fees0: collected.fees0, fees1: collected.fees1,
-      fees0Usd: collected.fees0Usd, fees1Usd: collected.fees1Usd,
-      principal0: collected.principal0, principal1: collected.principal1,
-      principal0Usd: collected.principal0Usd, principal1Usd: collected.principal1Usd,
-      totalCollectedUsd, collectionsCount: collected.count,
-      v4CollectedUnavailable: false,
-    };
+  const token0 = { address: getAddress(token0Raw), decimals: parseInt(params.decimals0 ?? '18') };
+  const token1 = { address: getAddress(token1Raw), decimals: parseInt(params.decimals1 ?? '18') };
+  const tickLower = parseInt(params.tickLower ?? '0'), tickUpper = parseInt(params.tickUpper ?? '0');
+  const { positionFlows } = await import('./lp/history.mjs');
+  let f;
+  try {
+    f = await positionFlows({
+      chain: chain.key, version, tokenId, token0, token1, manager: chain.v3.npm, tickLower, tickUpper,
+      poolId: version === 'v4' ? getPoolId(token0.address, token1.address, parseInt(params.fee ?? '0'), parseInt(params.tickSpacing ?? '0'), params.hooks ?? NATIVE_ETH) : null,
+    }, params.client ? { client: params.client } : {});
+  } catch (e) {
+    return { error: 'P&L could not be read: ' + String(e?.shortMessage ?? e?.message ?? e).split('\n')[0].slice(0, 160) };
   }
 
-  if (version === 'v4') {
-    const tickLower = parseInt(params.tickLower ?? '0');
-    const tickUpper = parseInt(params.tickUpper ?? '0');
-    const fee = parseInt(params.fee ?? '0');
-    const tickSpacing = parseInt(params.tickSpacing ?? '0');
-    const hooks = params.hooks ?? NATIVE_ETH;
-    const liquidity = BigInt(params.liquidity ?? '0');
-
-    const mint = await findMintViaAlchemy(alchemyUrl, V4_PM_ADDRESS, walletAddress, tokenId);
-    if (!mint) return { error: 'Mint event not found for this wallet' };
-    let mintTimestamp = mint.timestamp;
-    if (mintTimestamp === 0) {
-      const block = await client.getBlock({ blockNumber: mint.blockNumber });
-      mintTimestamp = Number(block.timestamp);
-    }
-
-    let entryAmount0 = 0, entryAmount1 = 0;
-    try {
-      const poolId = getPoolId(token0, token1, fee, tickSpacing, hooks);
-      const slot0 = await client.readContract({
-        address: V4_STATE_VIEW, abi: STATE_VIEW_ABI, functionName: 'getSlot0',
-        args: [poolId], blockNumber: mint.blockNumber,
-      });
-      if (slot0[0] > 0n && liquidity > 0n) {
-        const amounts = getTokenAmounts(slot0[0], tickLower, tickUpper, liquidity, decimals0, decimals1);
-        entryAmount0 = amounts.amount0;
-        entryAmount1 = amounts.amount1;
-      }
-    } catch {}
-
-    const entryPrices = await getHistoricalPrices(mintTimestamp, token0, token1);
-    const entry0Usd = entryPrices.price0 !== null && entryAmount0 > 0 ? entryAmount0 * entryPrices.price0 : null;
-    const entry1Usd = entryPrices.price1 !== null && entryAmount1 > 0 ? entryAmount1 * entryPrices.price1 : null;
-
-    return {
-      version: 'v4', mintTimestamp, entryAmount0, entryAmount1,
-      entryPrice0: entryPrices.price0, entryPrice1: entryPrices.price1,
-      entry0Usd, entry1Usd,
-      entryTotalUsd: entry0Usd !== null && entry1Usd !== null ? entry0Usd + entry1Usd : null,
-      collectedAmount0: 0, collectedAmount1: 0, totalCollectedUsd: 0, collectionsCount: 0,
-      v4CollectedUnavailable: true,
-    };
-  }
-
-  return { error: 'invalid version' };
+  const both = (s) => s.usd0 !== null && s.usd1 !== null ? s.usd0 + s.usd1 : null;
+  const priced = (s) => (s.usd0 ?? 0) + (s.usd1 ?? 0);
+  return {
+    version, mintTimestamp: f.openedAt, deposits: f.deposits,
+    entryAmount0: f.in.amount0, entryAmount1: f.in.amount1,
+    // Average price paid, over every deposit.
+    entryPrice0: f.in.usd0 && f.in.amount0 ? f.in.usd0 / f.in.amount0 : null,
+    entryPrice1: f.in.usd1 && f.in.amount1 ? f.in.usd1 / f.in.amount1 : null,
+    entryTotalUsd: both(f.in), averageInvestedUsd: f.averageUsd,
+    principal0: f.out.amount0, principal1: f.out.amount1, principal0Usd: f.out.usd0, principal1Usd: f.out.usd1,
+    withdrawnUsd: both(f.out),
+    waiting0: f.waiting.amount0, waiting1: f.waiting.amount1, waitingUsd: both(f.waiting),
+    fees0: f.fees.amount0, fees1: f.fees.amount1, fees0Usd: f.fees.usd0, fees1Usd: f.fees.usd1,
+    feesCollectedUsd: priced(f.fees), collectionsCount: f.collections,
+  };
 }
 
 // ── Collect Fees + Auto-Swap WETH→USDC ───────────────────────────────────────

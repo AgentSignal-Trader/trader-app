@@ -14,6 +14,7 @@
  * turned to text (`walletsPaneClient`), so nothing in it needs escaping.
  */
 
+import { rangeGauge } from "./range-gauge.mjs";
 import { EVM_CHAINS } from "./evm/chains.mjs";
 import { COSMOS_CHAINS, COSMOS_CHAIN_BY_ID } from "./cosmos/chains.mjs";
 import { mergeHoldings } from "./wallet-book.mjs";
@@ -134,13 +135,21 @@ export function poolRows(cards, extra = []) {
         if (!String(x.kind).startsWith("lp")) continue;
         rows.push({
           pool: x.symbol, version: x.kind.slice(3).toUpperCase(), chain: chainName(ch.chainId), wallet: c.e.name,
-          value: x.usdValue, title: x.name && x.name !== x.symbol ? x.name : "", note: x.note ?? "",
+          range: x.range ?? null, value: x.usdValue, title: x.name && x.name !== x.symbol ? x.name : "", note: x.note ?? "",
           parts: (x.parts ?? []).map(p => `${amount(p.amount)} ${p.symbol}`).join(" + "),
         });
       }
     }
   }
   return rows.sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+}
+
+/** The gauge where the ticks are known, with whatever else the note says under it; else the note. */
+function statusCell(r) {
+  const gauge = r.range ? rangeGauge(r.range) : "";
+  const note = gauge ? String(r.note ?? "").split(" · ").filter(x => !/^(in|out of) range$/i.test(x)).join(" · ") : r.note ?? "";
+  const colour = /out of range/i.test(note) ? "#f87171" : /in range/i.test(note) ? "#4ade80" : "inherit";
+  return gauge ? gauge + (note ? `<div class="wl-sub">${esc(note)}</div>` : "") : `<span style="color:${colour}">${esc(note) || "—"}</span>`;
 }
 
 export function renderPoolsTable(rows) {
@@ -152,7 +161,7 @@ export function renderPoolsTable(rows) {
           ${r.title ? `<div class="wl-sub">${esc(r.title)}</div>` : ""}${r.parts ? `<div class="wl-sub">${esc(r.parts)}</div>` : ""}</td>
         <td style="white-space:nowrap;color:rgba(255,255,255,0.5)">${esc(r.chain)}</td>
         <td style="font-size:0.78rem;color:rgba(255,255,255,0.6)">${esc(r.wallet)}</td>
-        <td style="font-size:0.76rem;color:${/out of range/i.test(r.note) ? "#f87171" : /in range/i.test(r.note) ? "#4ade80" : "rgba(255,255,255,0.5)"}">${esc(r.note) || "—"}</td>
+        <td style="font-size:0.76rem;color:rgba(255,255,255,0.5)">${statusCell(r)}</td>
         <td class="r" style="font-weight:600;color:#fff">${r.value == null ? `<span style="font-weight:400;color:rgba(255,255,255,0.35)">No price</span>` : usd(r.value)}</td>
       </tr>`).join("")}</tbody>
     </table></div></div>`;

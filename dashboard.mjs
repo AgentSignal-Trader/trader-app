@@ -82,6 +82,7 @@ function parseSchedules() {
 const SCHEDULES = parseSchedules();
 
 import { accessDecision, newAccessToken } from "./dashboard-access.mjs";
+import { rangeGauge, RANGE_GAUGE_CSS } from "./range-gauge.mjs";
 import { VAULT_DIALOG_CSS, vaultDialogScript } from "./vault-dialog.mjs";
 import { LP_PAGE_CSS, lpPageScript } from "./lp-page.mjs";
 import { SWAP_CSS, renderSwapPage } from "./swap-page.mjs";
@@ -1284,13 +1285,6 @@ async function portfolioPage() {
   const hlEquity = hlRead.reduce((s, a) => s + a.equity, 0);
   const hlAvailable = hlRead.reduce((s, a) => s + a.available, 0);
 
-  const fetchesToday = countFetchesToday();
-  const fetchesTotal = countFetchesTotal();
-  const { address: x402Addr } = await resolveTradingSigner();
-  const networkUsdc = x402Addr ? await getNetworkUsdcBalance(x402Addr) : null;
-  const payNetwork = getPaymentNetwork();
-  const payNetworkLabel = X402_NETWORKS[payNetwork]?.label ?? payNetwork;
-
   // ── Schwab account data ─────────────────────────────────────────────────────
   const schwab = getSchwabClient();
   let schwabAccounts = [], schwabTotalUsd = 0, schwabError = null;
@@ -1396,13 +1390,14 @@ async function portfolioPage() {
     const extra = uniOpen.map(p => ({
       pool: `${p.token0.symbol}/${p.token1.symbol}`, version: String(p.version).toUpperCase(), chain: "Base", wallet: shownName, value: p.totalLiquidityUsd,
       title: `${p.feeDisplay} #${p.tokenId}`,
+      range: p.hasLiquidity === false ? null : { tickLower: p.tickLower, tickUpper: p.tickUpper, currentTick: p.currentTick, inRange: p.inRange },
       note: [p.inRange === null ? "" : p.inRange ? "In range" : "Out of range", p.totalFeesUsd > 0.005 ? `$${p.totalFeesUsd.toFixed(2)} uncollected fees` : ""].filter(Boolean).join(" · "),
       parts: [[p.amount0, p.token0.symbol], [p.amount1, p.token1.symbol]].filter(x => x[0] > 0).map(x => `${+Number(x[0]).toPrecision(4)} ${x[1]}`).join(" + "),
     }));
     const rows = wp.poolRows(walletCards, extra);
     poolCount = rows.length;
     poolsUsd = rows.reduce((s, r) => s + (r.value ?? 0), 0);
-    poolsHtml = `<style>${wp.WALLETS_CSS}</style>${wp.renderPoolsTable(rows)}`;
+    poolsHtml = `<style>${wp.WALLETS_CSS}${RANGE_GAUGE_CSS}</style>${wp.renderPoolsTable(rows)}`;
   } catch (e) {
     console.error("[dashboard] pools tab:", e.message);
     poolsHtml = `<p class="hint" style="color:#f87171">Pools could not be listed: ${escHtml(e.message)}</p>`;
@@ -1806,15 +1801,6 @@ async function portfolioPage() {
         </tr>`).join("")}</tbody>
       </table></div>` : `<p class="hint">No open limit orders.</p>`}
     </div>
-    <p class="section-label" style="margin-top:2rem">x402 Signal Spend · <span style="color:rgba(255,255,255,0.35);font-size:0.65rem;text-transform:none;letter-spacing:0">${payNetworkLabel}</span></p>
-    <div class="stat-row">
-      <div class="stat"><div class="label">Today's Fetches</div><div class="value">${fetchesToday.total.toLocaleString()}</div></div>
-      <div class="stat"><div class="label">Today's Spend</div><div class="value cyan">$${fetchesToday.spend.toFixed(3)}</div></div>
-      <div class="stat"><div class="label">All-Time Fetches</div><div class="value" style="font-size:0.95rem">${fetchesTotal.total.toLocaleString()}</div></div>
-      <div class="stat"><div class="label">All-Time Spend</div><div class="value" style="font-size:0.95rem">$${fetchesTotal.spend.toFixed(2)}</div></div>
-      <div class="stat"><div class="label">${payNetworkLabel} USDC</div><div class="value ${networkUsdc !== null && networkUsdc < 0.05 ? "red" : "cyan"}">${networkUsdc !== null ? "$" + networkUsdc.toFixed(4) : "—"}</div></div>
-    </div>
-    ${networkUsdc !== null && networkUsdc < 0.05 ? `<p style="font-size:0.78rem;color:#f87171;margin-bottom:1.5rem">Low ${payNetworkLabel} USDC — top up to continue fetching signals.</p>` : ""}
     <p class="hint"><a href="/portfolio">Refresh</a></p>
     <script>
       function switchPTab(tab) {
@@ -2360,6 +2346,26 @@ function tvSymbol(symbol, exchange = "hyperliquid") {
   return crypto[base] || stocks[base] || base;
 }
 
+// What fetching signals has cost, and the USDC left to pay with. Shown under the strategies.
+async function signalSpendHtml() {
+  const fetchesToday = countFetchesToday();
+  const fetchesTotal = countFetchesTotal();
+  const { address: x402Addr } = await resolveTradingSigner();
+  const networkUsdc = x402Addr ? await getNetworkUsdcBalance(x402Addr) : null;
+  const payNetwork = getPaymentNetwork();
+  const payNetworkLabel = X402_NETWORKS[payNetwork]?.label ?? payNetwork;
+  return `
+    <p class="section-label" style="margin-top:2rem">x402 Signal Spend · <span style="color:rgba(255,255,255,0.35);font-size:0.65rem;text-transform:none;letter-spacing:0">${payNetworkLabel}</span></p>
+    <div class="stat-row">
+      <div class="stat"><div class="label">Today's Fetches</div><div class="value">${fetchesToday.total.toLocaleString()}</div></div>
+      <div class="stat"><div class="label">Today's Spend</div><div class="value cyan">$${fetchesToday.spend.toFixed(3)}</div></div>
+      <div class="stat"><div class="label">All-Time Fetches</div><div class="value" style="font-size:0.95rem">${fetchesTotal.total.toLocaleString()}</div></div>
+      <div class="stat"><div class="label">All-Time Spend</div><div class="value" style="font-size:0.95rem">$${fetchesTotal.spend.toFixed(2)}</div></div>
+      <div class="stat"><div class="label">${payNetworkLabel} USDC</div><div class="value ${networkUsdc !== null && networkUsdc < 0.05 ? "red" : "cyan"}">${networkUsdc !== null ? "$" + networkUsdc.toFixed(4) : "—"}</div></div>
+    </div>
+    ${networkUsdc !== null && networkUsdc < 0.05 ? `<p style="font-size:0.78rem;color:#f87171;margin-bottom:1.5rem">Low ${payNetworkLabel} USDC — top up to continue fetching signals.</p>` : ""}`;
+}
+
 async function strategiesPage() {
   const user = await getAgentSignalUser();
   const isAlpha = user?.valid && user.tier === "alpha";
@@ -2466,6 +2472,7 @@ async function strategiesPage() {
       <a href="/add-strategy" class="nav-link btn-cyan" style="font-size:0.78rem;padding:0.3rem 0.75rem;border-radius:6px;border:1px solid rgba(168,241,247,0.3);color:#A8F1F7">+ Add Strategy</a>
     </div>
     ${cards}
+    ${await signalSpendHtml()}
     <script src="https://s3.tradingview.com/tv.js"></script>
     <script>
     const TV_SYMBOLS = ${JSON.stringify(Object.fromEntries(strategies.map(s => [s.id, tvSymbol(s.symbol, s.exchange)])))};
@@ -5074,14 +5081,7 @@ function renderUniswapPage() {
 .uni-table tbody tr:hover td { background: rgba(255,255,255,0.04); }
 .uni-badge-inrange { background: rgba(74,222,128,0.1); color: #4ade80; border: 1px solid rgba(74,222,128,0.25); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
 .uni-badge-outrange { background: rgba(248,113,113,0.1); color: #f87171; border: 1px solid rgba(248,113,113,0.25); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
-.rg { display: inline-flex; flex-direction: column; gap: 0.3rem; width: 7.5rem; vertical-align: middle; }
-.rg-bar { position: relative; height: 6px; border-radius: 999px; background: linear-gradient(90deg, #12434b, #1f9fb0 25%, #d9fbfd 50%, #1f9fb0 75%, #12434b); }
-.rg-bar i { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #0a0a0a; }
-.rg span { font-size: 0.66rem; color: rgba(255,255,255,0.55); white-space: nowrap; }
-.rg.out .rg-bar { background: rgba(248,113,113,0.25); }
-.rg.out .rg-bar i { background: #f87171; }
-.rg.out span { color: #f87171; }
-.uni-badge-closed { background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.35); border: 1px solid rgba(255,255,255,0.1); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; white-space: nowrap; }
+${RANGE_GAUGE_CSS}.uni-badge-closed { background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.35); border: 1px solid rgba(255,255,255,0.1); padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.68rem; white-space: nowrap; }
 .uni-badge-v4 { background: rgba(111,219,230,0.12); color: #6fdbe6; border: 1px solid rgba(111,219,230,0.25); padding: 0.12rem 0.4rem; border-radius: 4px; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 0.35rem; }
 .uni-badge-v3 { background: rgba(56,192,207,0.1); color: #38c0cf; border: 1px solid rgba(56,192,207,0.25); padding: 0.12rem 0.4rem; border-radius: 4px; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 0.35rem; }
 .uni-expand-row td { background: rgba(0,0,0,0.25); border-bottom: 1px solid rgba(255,255,255,0.08); }
@@ -5212,22 +5212,9 @@ function uColorClass(n) { return n === null ? '' : n >= 0 ? 'color:#4ade80' : 'c
 function uStatusBadge(pos) {
   if (!pos.hasLiquidity) return '<span class="uni-badge-closed">Closed</span>';
   if (pos.inRange === null) return '<span class="uni-badge-closed">Unknown</span>';
-  const lo = Number(pos.tickLower), hi = Number(pos.tickUpper), now = pos.currentTick == null ? NaN : Number(pos.currentTick);
-  if (!isFinite(now) || !(hi > lo)) return pos.inRange ? '<span class="uni-badge-inrange">In Range</span>' : '<span class="uni-badge-outrange">Out of Range</span>';
-  return uRangeGauge((now - lo) / (hi - lo), pos.inRange, now < lo ? lo - now : now - hi);
+  return rangeGauge(pos) || (pos.inRange ? '<span class="uni-badge-inrange">In Range</span>' : '<span class="uni-badge-outrange">Out of Range</span>');
 }
-// Where the price sits in the range: bright in the middle, cooling to the edges. Min is left, max is right.
-function uRangeGauge(at, inRange, ticksOut) {
-  const x = Math.max(0, Math.min(1, at)) * 100;
-  let words, tone = '';
-  if (!inRange) {
-    const away = (Math.pow(1.0001, Math.max(0, ticksOut)) - 1) * 100;
-    words = (at < 0.5 ? 'Below' : 'Above') + ' range ' + (away < 0.1 ? '' : 'by ' + away.toFixed(1) + '%');
-    tone = ' out';
-  } else words = at < 0.15 ? 'Near min' : at > 0.85 ? 'Near max' : 'In range';
-  const tip = inRange ? Math.round(at * 100) + '% of the way from min to max' : 'Out of range: earning no fees';
-  return '<div class="rg' + tone + '" title="' + tip + '" role="img" aria-label="' + words + '. ' + tip + '"><div class="rg-bar"><i style="left:' + x.toFixed(1) + '%"></i></div><span>' + words + '</span></div>';
-}
+${rangeGauge.toString()}
 function uVersionBadge(v) {
   return v === 'v4' ? '<span class="uni-badge-v4">v4</span>' : '<span class="uni-badge-v3">v3</span>';
 }

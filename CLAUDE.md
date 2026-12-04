@@ -79,7 +79,7 @@ The owner runs the **built** app (`dist/mac-arm64/AgentSignal Trader.app`), whic
 ## Colour (2026-12-04)
 One hue: the brand turquoise `#a8f1f7` and its shades (`#d9fbfd` warnings, `#6fdbe6`, `#38c0cf`, `#1f9fb0`, `#17808f`; chart parts in `VENUE_COLOURS`). Green `#4ade80` and red `#f87171` are for profit and loss, success and failure. **No other hues** (no amber, orange, purple, blue); a warning says what is wrong in words, not colour alone. **No emojis anywhere** (owner, 2026-12-04); plain marks such as ✓ ✗ → are fine. `monitor/` was not changed.
 
-**Range gauge** (Yield table, `uRangeGauge`): replaces the In/Out of Range badge. Turquoise, bright at mid-range, dark at the edges; marker = current tick between `tickLower` and `tickUpper`; "Near min/max" within 15%; red and "Below/Above range by x%" when out.
+**Range gauge** (`range-gauge.mjs`; Yield table and the Dashboard Pools tab; `evm/` positions carry `currentTick` and `range`, a local addition to the toknwrks port): replaces the In/Out of Range badge. Turquoise, bright at mid-range, dark at the edges; marker = current tick between `tickLower` and `tickUpper`; "Near min/max" within 15%; red and "Below/Above range by x%" when out.
 
 ## Dialogs (one style, 2026-12-03)
 Owner: "All our modals should follow same style." Every dialog in the app is the standard modal, defined once in the dashboard's base CSS:
@@ -126,6 +126,9 @@ The app opens on **Dashboard** (the page called Portfolio until then; URL still 
 Shares: market or limit, never sold short. Options: limit only, buy/sell to open/close, from a chain (20 strikes, 90 days) or a position's Close button. Review, then send (`confirm: "PLACE"`); routes `/api/schwab/{info,order-preview,order}`. Closing is capped at what is held; a limit far through the market is refused; an uncovered call is warned, not refused (Schwab's approval level decides). Orders go to `SCHWAB_ACCOUNT_HASH` or the first account. "Sent" is not "filled". The Orders tab cannot edit an option order (cancel and place again). Tests: `test/schwab-orders.test.mjs`.
 
 The "Total Value" card under each chart on the Coinbase, Kraken and Crypto.com tabs was removed the same day.
+
+## Signal spend (2026-12-04)
+The x402 signal spend cards are at the bottom of the Strategies page (`signalSpendHtml`), no longer on the Dashboard.
 
 ## History page: venues and exchange stop fills (2026-12-04)
 Each `trades` row keeps its `exchange` (`insertTrade` fills it); `tradeVenue` in `trade-history.mjs` places older rows (a removed strategy's row that says nothing counts as Hyperliquid). Strategy signal tables sit under their own venue's tab. Opening History also writes down Hyperliquid stop and take-profit orders that filled on the exchange (last 90 days, once each, `fill_hash = hl-order:<oid>`; read only). Not covered: stops on other exchanges, and a stop that fired is only recorded when History is opened.

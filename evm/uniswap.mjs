@@ -194,6 +194,7 @@ function buildPosition(s, meta, usdPrices) {
         liquidity: s.liquidity.toString(),
         hasLiquidity: s.liquidity > 0n,
         inRange: s.currentTick !== null ? s.currentTick >= s.tickLower && s.currentTick < s.tickUpper : null,
+        currentTick: s.currentTick,
         fees0,
         fees1,
         fees0Usd,

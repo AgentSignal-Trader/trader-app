@@ -376,6 +376,7 @@ function positionHolding(chain, p, version) {
         // With one side unpriced the priced side still counts; the note says the total is partial.
         usdValue: unknown && known === 0 ? null : known,
         parts,
+        range: p.hasLiquidity && p.currentTick != null ? { tickLower: p.tickLower, tickUpper: p.tickUpper, currentTick: p.currentTick, inRange: p.inRange } : null,
         note: [range, feeNote, priceNote].filter(Boolean).join(' · ') || undefined,
         manual: false,
     };

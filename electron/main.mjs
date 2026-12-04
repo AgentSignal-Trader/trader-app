@@ -16,6 +16,7 @@ import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, net, powerMo
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, renameSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
+import { findHome } from "./home.mjs";
 
 const HERE     = dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = resolve(HERE, "..");
@@ -48,8 +49,9 @@ process.on("uncaughtException", err => console.error("[app] uncaught:", err));
 process.on("unhandledRejection", err => console.error("[app] unhandled rejection:", err));
 
 // ── Where the trader's data lives ─────────────────────────────────────────────
-// v1 uses the existing trader folder (its .env and data/), so the app, the CLI
-// and PM2 all see the same strategies, keys and history.
+// A build made from a repo uses that folder (its .env and data/), so the app, the
+// CLI and PM2 see the same strategies, keys and history. A release build names no
+// folder: a new install makes its own (home.mjs).
 
 const CONFIG_PATH = resolve(app.getPath("userData"), "config.json");
 
@@ -67,11 +69,15 @@ function defaultHome() {
 
 async function resolveHome() {
   const cfg = readConfig();
-  let home = process.env.TRADER_HOME || cfg.home || defaultHome();
+  const found = findHome({
+    envHome: process.env.TRADER_HOME, savedHome: cfg.home,
+    buildHome: defaultHome(), userData: app.getPath("userData"),
+  });
+  let home = found.home;
   while (!home || !existsSync(resolve(home, ".env"))) {
     const pick = await dialog.showOpenDialog({
       title: "Choose your trader folder",
-      message: "Pick the folder that holds the trader's .env file and data/ folder.",
+      message: `${found.missing} no longer holds a .env file. Pick the folder that holds the trader's .env file and data/ folder.`,
       properties: ["openDirectory"],
     });
     if (pick.canceled || !pick.filePaths[0]) return null;
@@ -396,6 +402,34 @@ app.whenReady().then(async () => {
   };
   setTimeout(tradingKeyTick, 60_000);
   setInterval(tradingKeyTick, 30 * 60_000);
+
+  // Positions the owner armed as limit orders (lp/autoclose.mjs): closed once filled. Signs only
+  // from an Automated wallet, and only while trading is on.
+  const lpLimitTick = async () => {
+    try {
+      if (!db.listLpLimits().length || !net.isOnline()) return;
+      const { checkLimits } = await import("../lp/autoclose.mjs");
+      for (const r of await checkLimits({ paused: scheduler.status().paused })) {
+        if (r.outcome !== "waiting") console.log(`[app] limit ${r.key}: ${r.outcome}${r.error ? ` — ${r.error}` : ""}`);
+      }
+      checkAlerts();
+    } catch (e) { console.warn("[app] limit check failed:", e.message); }
+  };
+  setTimeout(lpLimitTick, 25_000);
+  setInterval(lpLimitTick, 30_000);
+
+  // Schwab ends a sign-in after seven days: warn a day before (schwab-expiry.mjs).
+  const schwabTick = async () => {
+    try {
+      const id = process.env.SCHWAB_API_KEY?.trim(), secret = process.env.SCHWAB_APP_SECRET?.trim();
+      if (!id || !secret) return;
+      const { SchwabClient } = await import("../exchanges/schwab.mjs");
+      const { checkSchwabSignIn } = await import("../schwab-expiry.mjs");
+      checkSchwabSignIn(new SchwabClient(id, secret).tokenStatus(), db);
+    } catch (e) { console.warn("[app] Schwab sign-in check failed:", e.message); }
+  };
+  setTimeout(schwabTick, 45_000);
+  setInterval(schwabTick, 30 * 60_000);
 
   // Liquidity positions that left their range, or came back (lp/watch.mjs). Read only;
   // the outcome is an ordinary alert, announced by checkAlerts above.

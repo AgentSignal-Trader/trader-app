@@ -93,7 +93,7 @@ import {
   deleteStrategy, getSignalHistory, getAllRecentTrades, getLatestSignal,
   countSignals, countFetchesToday, countFetchesTotal, getRecentSignalEvents, getYtdPnl,
   getSnapshots, insertSnapshot, hasSnapshots, backfillSnapshotsFromTrades, insertTrade,
-  insertLiquidationTrade, getTradeHistory,
+  insertLiquidationTrade, getTradeHistory, insertPastTrade, lastStrategyForAsset,
   maybeCreateDefaultWallet, listWallets, insertWallet, deleteWallet, updateWalletFlags, setTradingWallet,
   getTradingWallet, clearTradingWallet, keysGoToKeychain,
   listStakingContracts, insertStakingContract, deleteStakingContract,
@@ -115,6 +115,7 @@ try {
   console.error("[dashboard] could not read the trading wallet's key at start:", e.message);
 }
 
+import { tradeVenue, triggerCloses } from "./trade-history.mjs";
 import { getV3Positions, getV4Positions, getPnl, collectAndSwap, getV3PositionsForChain } from "./uniswap-api.mjs";
 import { SchwabClient } from "./exchanges/schwab.mjs";
 import { walletBook } from "./wallet-book.mjs";
@@ -1531,7 +1532,7 @@ async function portfolioPage() {
   }
 
   return shell("Portfolio", `
-    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
+    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="stat-row stat-line" style="margin-bottom:2rem">
       <div class="stat">
         <div class="label">Total Value</div>
@@ -1614,6 +1615,7 @@ async function portfolioPage() {
           <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${cbTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
         </div>
       </div>
+      <div style="display:flex;justify-content:flex-end;margin:-0.6rem 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('coinbase','')">New limit order</button></div>
       ${coinbaseAccounts.length > 0 ? `<div class="card"><table>
         <thead><tr><th>Currency</th><th>Available</th><th>Hold / Staked</th><th>Value (USD)</th><th></th></tr></thead>
         <tbody>${coinbaseAccounts.map(a => {
@@ -1622,7 +1624,8 @@ async function portfolioPage() {
           const isUsd = !a.staked && (a.currency === "USD" || a.currency === "USDC" || a.currency === "USDT");
           const usdVal = isUsd ? coinbaseUsdValues[a.currency] : coinbaseUsdValues[a.uuid];
           const stakedTag = a.staked ? ` <span title="Staked on Coinbase — cannot be traded until unstaked" style="font-size:0.65rem;font-weight:600;padding:0.1rem 0.4rem;border-radius:4px;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.6)">Staked</span>` : "";
-          const sellBtn = !isUsd && avail > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('coinbase','${a.currency}',${avail},this)">→ USDC</button>` : "";
+          const sellBtn = (!isUsd && avail > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('coinbase','${a.currency}',${avail},this)">→ USDC</button> ` : "")
+            + (!isUsd && !a.staked ? `<button class="btn" style="border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.75)" title="Buy or sell ${a.currency} at a price you name" onclick="limitOrder('coinbase','${a.currency}')">Limit</button>` : "");
           return `<tr>
             <td style="font-weight:600">${a.currency}${stakedTag}</td>
             <td>${a.staked ? "—" : avail.toFixed(3)}</td>
@@ -1641,6 +1644,7 @@ async function portfolioPage() {
           <div style="font-size:1rem;font-weight:600;color:rgba(255,255,255,0.55);line-height:1">$${krTotalUsd.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>
         </div>
       </div>
+      <div style="display:flex;justify-content:flex-end;margin:-0.6rem 0 0.8rem"><button class="btn btn-cyan" onclick="limitOrder('kraken','')">New limit order</button></div>
       ${Object.keys(krakenBalances).length > 0 ? `<div class="card"><table>
         <thead><tr><th>Asset</th><th>Balance</th><th>Value (USD)</th><th></th></tr></thead>
         <tbody>${Object.entries(krakenBalances).map(([key, val]) => {
@@ -1648,7 +1652,8 @@ async function portfolioPage() {
           const isUsd = ["ZUSD","USDC","USDT"].includes(key);
           const usdVal = krakenUsdValues[key];
           const amount = parseFloat(val);
-          const sellBtn = !isUsd && amount > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('kraken','${display}',${amount},this)">→ USDC</button>` : "";
+          const sellBtn = (!isUsd && amount > 0 ? `<button class="btn btn-cyan" onclick="sellForUsdc('kraken','${display}',${amount},this)">→ USDC</button> ` : "")
+            + (!isUsd && /^[A-Z0-9]{2,12}$/.test(display) ? `<button class="btn" style="border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.75)" title="Buy or sell ${display} at a price you name" onclick="limitOrder('kraken','${display}')">Limit</button>` : "");
           return `<tr>
             <td style="font-weight:600">${display}</td>
             <td>${amount.toFixed(3)}</td>
@@ -1875,6 +1880,96 @@ async function portfolioPage() {
         btn.disabled = false; btn.textContent = dir === 'deposit' ? 'Deposit' : 'Withdraw';
       }
       loadFundingInfo();
+      // ── A limit order by hand on Kraken or Coinbase (exchange-orders.mjs). It then shows on the Orders tab. ──
+      function limitOrder(exchange, asset) {
+        const exchLabel = exchange === 'kraken' ? 'Kraken' : 'Coinbase';
+        const lbl = 'font-size:0.72rem;color:rgba(255,255,255,0.4);display:block;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.05em';
+        const inp = 'flex:1;min-width:0;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:0.5rem 0.75rem;color:#fafafa;font-size:0.9rem;outline:none';
+        const mini = 'background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:rgba(255,255,255,0.6);padding:0.45rem 0.7rem;font-size:0.72rem;cursor:pointer;white-space:nowrap';
+        const tab = 'flex:1;padding:0.4rem;border-radius:6px;border:1px solid;cursor:pointer;font-size:0.78rem';
+        const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const usd = n => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 6 : 2 });
+        const num = n => String(+Number(n).toFixed(8));
+        let side = 'sell', info = null, seq = 0;
+        const el = id => document.getElementById(id);
+        const confirmBtn = el('openModalConfirm');
+        el('openModalTitle').textContent = 'Limit order on ' + exchLabel;
+        el('openModalBody').innerHTML =
+          '<div style="display:flex;gap:0.5rem;margin-bottom:1rem"><button type="button" id="loSell" style="' + tab + '">Sell</button><button type="button" id="loBuy" style="' + tab + '">Buy</button></div>'
+          + '<div style="margin-bottom:0.9rem"><label style="' + lbl + '">Asset</label><div style="display:flex;gap:0.5rem"><input id="loAsset" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. BTC" value="' + esc(asset) + '" style="' + inp + ';text-transform:uppercase"' + (asset ? ' readonly' : '') + '></div></div>'
+          + '<div style="margin-bottom:0.9rem"><label style="' + lbl + '">Amount <span id="loAmtUnit"></span></label><div style="display:flex;gap:0.5rem"><input id="loAmount" type="number" step="any" min="0" placeholder="0" style="' + inp + '"><button type="button" id="loMax" style="' + mini + '">Max</button></div><div id="loFree" style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.3rem">&nbsp;</div></div>'
+          + '<div style="margin-bottom:0.9rem"><label style="' + lbl + '">Limit price (USD)</label><div style="display:flex;gap:0.5rem"><input id="loPrice" type="number" step="any" min="0" placeholder="0.00" style="' + inp + '"><button type="button" id="loMid" style="' + mini + '">Market</button></div><div id="loMarket" style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.3rem">&nbsp;</div></div>'
+          + '<div id="loSum" style="font-size:0.82rem;color:rgba(255,255,255,0.6);min-height:2.6em"></div>'
+          + '<p style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin:0.6rem 0 0">The order rests on ' + exchLabel + ' until it fills or you cancel it. Edit or cancel it on the Orders tab. Nothing is borrowed.</p>';
+        const paint = () => {
+          const on = side === 'sell' ? 'loSell' : 'loBuy', off = side === 'sell' ? 'loBuy' : 'loSell', col = side === 'sell' ? '248,113,113' : '74,222,128';
+          el(on).style.cssText = tab + ';background:rgba(' + col + ',0.12);color:rgb(' + col + ');border-color:rgba(' + col + ',0.35)';
+          el(off).style.cssText = tab + ';background:none;color:rgba(255,255,255,0.4);border-color:rgba(255,255,255,0.1)';
+          confirmBtn.className = side === 'sell' ? 'modal-confirm-red' : 'modal-confirm-green';
+          const a = el('loAsset').value.trim().toUpperCase(), amt = parseFloat(el('loAmount').value), px = parseFloat(el('loPrice').value);
+          el('loAmtUnit').textContent = a ? '(' + a + ')' : '';
+          confirmBtn.textContent = 'Place ' + side + ' order';
+          let why = '', sum = '', warn = '';
+          if (!info) why = a ? 'Reading ' + exchLabel + '…' : 'Name the asset';
+          else {
+            el('loFree').textContent = side === 'sell' ? 'Free to sell: ' + num(info.base_free) + ' ' + info.asset : 'Free to spend: ' + usd(info.quote_free) + ' (' + info.quote_words + ')';
+            el('loMarket').textContent = 'Market now: ' + usd(info.mid);
+            if (!(amt > 0)) why = 'Enter an amount';
+            else if (!(px > 0)) why = 'Enter a price';
+            else {
+              const total = amt * px, through = (side === 'buy' ? px / info.mid - 1 : 1 - px / info.mid) * 100;
+              sum = (side === 'sell' ? 'You receive about ' : 'You pay about ') + '<strong>' + usd(total) + '</strong> before ' + exchLabel + "'s fee, if all of it fills.";
+              if (side === 'sell' && amt > info.base_free * 1.000000001) why = 'More than is free';
+              else if (side === 'buy' && total > info.quote_free * 1.000000001) why = 'More than the free dollars';
+              else if (through > info.max_through_pct) { why = 'Price too far through the market'; warn = usd(px) + ' is ' + through.toFixed(1) + '% ' + (side === 'buy' ? 'above' : 'below') + ' the market. Refused: that fills at once at a bad price.'; }
+              else if (through >= 0) warn = 'This price is at or through the market: the order fills at once, like a market order.';
+              else sum += ' <span style="color:rgba(255,255,255,0.4)">' + (-through).toFixed(1) + '% ' + (side === 'buy' ? 'below' : 'above') + ' the market.</span>';
+            }
+            if (info.dry_run) why = 'Dry-run mode: nothing is placed';
+          }
+          el('loSum').innerHTML = sum + (warn ? '<div style="color:#fbbf24;margin-top:0.3rem">' + warn + '</div>' : '');
+          confirmBtn.disabled = !!why;
+          if (why) confirmBtn.textContent = why;
+        };
+        const load = async () => {
+          const a = el('loAsset').value.trim().toUpperCase(), mine = ++seq;
+          info = null; el('loFree').innerHTML = '&nbsp;'; el('loMarket').innerHTML = '&nbsp;'; paint();
+          if (!/^[A-Z0-9]{2,12}$/.test(a)) return;
+          const d = await fetch('/api/limit-order/info?exchange=' + exchange + '&asset=' + encodeURIComponent(a)).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+          if (mine !== seq || !el('loAsset')) return;
+          if (!d.ok) { el('loSum').innerHTML = '<span style="color:#f87171">' + esc(d.error || 'Could not read ' + exchLabel) + '</span>'; confirmBtn.disabled = true; confirmBtn.textContent = 'Not available'; return; }
+          info = d; paint();
+        };
+        el('loSell').onclick = () => { side = 'sell'; paint(); };
+        el('loBuy').onclick = () => { side = 'buy'; paint(); };
+        el('loAmount').oninput = paint; el('loPrice').oninput = paint;
+        let t = null;
+        el('loAsset').oninput = () => { clearTimeout(t); t = setTimeout(load, 400); };
+        el('loMid').onclick = () => { if (info) { el('loPrice').value = info.mid; paint(); } };
+        el('loMax').onclick = () => {
+          if (!info) return;
+          const px = parseFloat(el('loPrice').value);
+          // A purchase leaves a little for the exchange's fee, which is taken from the dollars.
+          el('loAmount').value = side === 'sell' ? num(info.base_free) : px > 0 ? num(Math.floor(info.quote_free * 0.99 / px * 1e8) / 1e8) : '';
+          paint();
+        };
+        confirmBtn.onclick = async () => {
+          const body = { exchange, asset: info.asset, side, amount: parseFloat(el('loAmount').value), price: parseFloat(el('loPrice').value), confirm: 'PLACE' };
+          confirmBtn.disabled = true; confirmBtn.textContent = 'Placing…';
+          const d = await fetch('/api/limit-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+          if (!d.ok) { el('loSum').innerHTML = '<span style="color:#f87171">' + esc(d.error || 'Failed') + '</span>'; confirmBtn.disabled = false; confirmBtn.textContent = 'Place ' + side + ' order'; return; }
+          el('openModal').classList.remove('open');
+          showToast(d.immediate ? 'Order placed. It was at the market, so it should fill at once.' : 'Order placed. It is on the Orders tab.', 'ok');
+          try { sessionStorage.setItem('ptab', 'orders'); } catch (e) {}
+          setTimeout(() => location.reload(), 1200);
+        };
+        paint();
+        el('openModal').classList.add('open');
+        if (asset) load(); else el('loAsset').focus();
+      }
+      // After placing an order the page reloads on the Orders tab, once.
+      try { if (sessionStorage.getItem('ptab')) { const t = sessionStorage.getItem('ptab'); sessionStorage.removeItem('ptab'); setTimeout(() => switchPTab(t), 0); } } catch (e) {}
+
       function sellForUsdc(exchange, asset, maxAmount, btn) {
         const exchLabel = exchange === 'kraken' ? 'Kraken' : 'Coinbase';
         document.getElementById('openModalTitle').textContent = 'Sell ' + asset + ' → USDC';
@@ -2120,7 +2215,7 @@ async function positionsPage() {
     : `<tr><td colspan="9" style="color:rgba(255,255,255,0.25);font-style:italic;text-align:center;padding:1.5rem">No open positions</td></tr>`;
 
   return shell("Positions", `
-    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ AGENT_PRIVATE_KEY not set — run <code>npm run setup</code></p>' : ""}
+    ${!PRIVATE_KEY ? '<p style="color:#f87171;margin-bottom:1rem">⚠️ No trading wallet yet. Add one and choose it in <a href="/settings#hl">Settings → DeFi Wallet</a>.</p>' : ""}
     <div class="card">
       <table>
         <thead><tr><th>Exchange</th><th>Asset</th><th>Side</th><th>Size</th><th>Entry</th><th>Unrealized P&L</th><th>Value</th><th>Liq. Price</th><th></th></tr></thead>
@@ -2761,7 +2856,7 @@ async function historyPage() {
   if (PRIVATE_KEY) {
     try {
       const { privateKeyToAccount } = await import("viem/accounts");
-      const { getLiquidationFills } = await import("./hyperliquid.mjs");
+      const { getLiquidationFills, getHistoricalOrders, getUserFills } = await import("./hyperliquid.mjs");
       const address = await tradingHlAddress();
       const sinceMs = Date.now() - 90 * 24 * 60 * 60 * 1000; // 90 days
       const fills = await getLiquidationFills(address, sinceMs);
@@ -2772,14 +2867,25 @@ async function historyPage() {
         const matched = strategies.find(s =>
           s.symbol.replace(/-USD$|\/USD$/i, "").toUpperCase() === coin
         );
-        insertLiquidationTrade(fill, matched?.id ?? null);
+        insertLiquidationTrade(fill, matched?.id ?? "manual");
+      }
+
+      // Stop-loss orders fill on the exchange, between runs: nothing else writes them down.
+      for (const c of triggerCloses(await getHistoricalOrders(address), await getUserFills(address, sinceMs))) {
+        const when = new Date(c.time).toISOString().replace("T", " ").slice(0, 19);
+        insertPastTrade({
+          strategy_id: lastStrategyForAsset(c.coin, c.time) ?? "manual",
+          action: `${c.word} @ ~$${c.price.toLocaleString()} (order on the exchange)`,
+          asset: c.coin, size: c.size, pnl: c.pnl, date: when.slice(0, 10), created_at: when,
+          fill_hash: `hl-order:${c.oid}`, result: { exchange: "hyperliquid", oid: c.oid },
+        });
       }
     } catch (e) {
-      console.warn("[dashboard] Liquidation sync failed:", e.message);
+      console.warn("[dashboard] Liquidation and stop sync failed:", e.message);
     }
   }
 
-  const trades = getAllRecentTrades(100);
+  const trades = getAllRecentTrades(2000);
   const strategies = getStrategies();
 
   // Build exchange map: strategyId → exchange
@@ -2789,10 +2895,8 @@ async function historyPage() {
   const isPaper = process.env.ALPACA_PAPER === "true";
 
   function tradeExchange(t) {
-    if (t.strategy_id === 'uniswap') return 'uniswap';
-    const ex = stratMap[t.strategy_id] ?? "hyperliquid";
-    if (ex === 'alpaca' && isPaper) return 'paper';
-    return ex;
+    const ex = tradeVenue(t, stratMap);
+    return ex === 'alpaca' && isPaper ? 'paper' : ex;
   }
 
   const allTrades     = trades.filter(t => tradeExchange(t) !== 'paper');
@@ -2831,7 +2935,7 @@ async function historyPage() {
     const rows = tList.length
       ? tList.map(t => {
           // A buy is green, whatever opened it: an Accumulate plan's buys are entries too (they were red until 2026-12-03).
-          const isEntry = t.action.startsWith("ENTERED") || t.action.startsWith("SHORTED") || /^ACCUMULATE (DIP )?BUY\b/.test(t.action);
+          const isEntry = t.action.startsWith("ENTERED") || t.action.startsWith("SHORTED") || /^ACCUMULATE (DIP )?BUY\b/.test(t.action) || t.action === "LIMIT BOUGHT";
           const isCollect = t.action === 'COLLECT FEES';
           const isLiquidated = t.action === 'LIQUIDATED';
           const pnl = t.pnl != null ? parseFloat(t.pnl) : null;
@@ -2863,7 +2967,7 @@ async function historyPage() {
   const uniswapStats  = calcStats(uniswapTrades);
   const paperStats    = calcStats(paperTrades);
 
-  const sigSections = strategies.map(s => {
+  const sigSection = s => {
     const sigs = getSignalHistory(s.id, 20);
     const sigRows = sigs.map(sig => {
       const c = sig.signal === "LONG" ? "green" : sig.signal === "SHORT" ? "red" : "";
@@ -2882,7 +2986,11 @@ async function historyPage() {
         <tbody>${sigRows}</tbody>
       </table>
     </div>`;
-  }).join("");
+  };
+  // A strategy's signals sit under its own exchange's tab (and under All).
+  const sigSectionsFor = key => strategies
+    .filter(s => key === 'all' || tradeExchange({ strategy_id: s.id }) === (key === 'hl' ? 'hyperliquid' : key))
+    .map(sigSection).join("");
 
   const EXCHANGE_TABS = [
     { key: 'all',      label: 'All',      stats: allStats,      list: allTrades,       empty: 'No trades yet' },
@@ -2905,7 +3013,8 @@ async function historyPage() {
   const tabPanes = EXCHANGE_TABS.map((t, i) =>
     `<div id="pane-${t.key}"${i !== 0 ? ' style="display:none"' : ''}>
       ${renderStatBar(t.stats, `stats-${t.key}`)}
-      <div class="card">${renderTradeTable(t.list, t.empty)}</div>
+      <div class="card">${renderTradeTable(t.list.slice(0, 100), t.empty)}</div>
+      ${sigSectionsFor(t.key)}
     </div>`
   ).join("");
 
@@ -2930,8 +3039,6 @@ async function historyPage() {
         });
       }
     </script>
-
-    ${sigSections}
   `, "history");
 }
 
@@ -2990,10 +3097,12 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     ? `<div style="font-size:0.72rem;color:rgba(255,255,255,0.3);margin-top:0.25rem">Enter API Key + App Secret above and save first.</div>`
     : status?.authorized
       ? `<div style="font-size:0.72rem;padding:0.5rem 0.75rem;background:rgba(74,222,128,0.06);border:1px solid rgba(74,222,128,0.2);border-radius:6px;color:#4ade80;margin-top:0.25rem">
-          ✓ Authorized · refresh token expires in ${status.refreshDaysLeft} days
-          ${parseFloat(status.refreshDaysLeft) < 2 ? ' · <strong style="color:#f87171">Re-authorize soon</strong>' : ''}
+          ✓ Authorized · ${status.refreshDaysLeft === null
+            ? 'sign-in date not known: sign in again to start the countdown'
+            : status.needsReauth ? '<strong style="color:#f87171">the 7-day sign-in has run out</strong>'
+            : `sign in again within ${status.refreshDaysLeft} days`}
         </div>`
-      : `<div style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:0.25rem">Not yet authorized — click Authorize below.</div>`;
+      : `<div style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:0.25rem">Not yet authorized.</div>`;
 
   const current = getPaymentNetwork();
   const currentLabel = X402_NETWORKS[current]?.label ?? current;
@@ -3395,12 +3504,16 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         "Register this exact URL in your Schwab Developer app settings. Must match exactly.")}
       ${schwabStatusHtml}
       <div style="margin-top:0.6rem;padding:0.75rem;background:rgba(251,191,36,0.04);border:1px solid rgba(251,191,36,0.15);border-radius:8px;font-size:0.75rem;color:rgba(255,255,255,0.5);line-height:1.6">
-        <strong style="color:rgba(255,255,255,0.7)">To authorize:</strong><br>
-        1. Register <code style="color:#fbbf24">https://127.0.0.1:4101/schwab/callback</code> as your Redirect URI in the Schwab developer portal<br>
-        2. Save your API Key + App Secret above<br>
-        3. In your terminal run: <code style="color:#fbbf24">node schwab-auth.mjs</code><br>
-        4. Approve in the browser that opens — tokens auto-saved
+        <strong style="color:rgba(255,255,255,0.7)">To connect:</strong><br>
+        1. At <a href="https://developer.schwab.com" target="_blank" rel="noopener noreferrer" style="color:#A8F1F7">developer.schwab.com</a>, register and create your own personal (individual) app<br>
+        2. Give it this Redirect URI, exactly: <code style="color:#fbbf24">https://127.0.0.1:4101/schwab/callback</code><br>
+        3. Copy the app's key and secret into the fields above and save<br>
+        4. Press Sign in to Schwab and approve in the browser that opens<br>
+        5. Schwab sends you back to this computer. The browser warns about the certificate (this app made it itself): choose to continue<br>
+        Schwab ends the sign-in after 7 days, so repeat step 4 each week. The app warns you a day before.
       </div>
+      <button type="button" class="modal-confirm-green" style="margin-top:0.6rem" onclick="schwabSignIn()">Sign in to Schwab</button>
+      <div id="schwabSignInStatus" style="margin-top:0.5rem;font-size:0.75rem;color:rgba(255,255,255,0.6)"></div>
     `,
     alchemy: `
       ${field("API Key", "ALCHEMY_API_KEY", val("ALCHEMY_API_KEY"), "password", "Required for Uniswap V4 positions and P&L history on the Uniswap tab.")}
@@ -3486,6 +3599,27 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       f.style.display = f.style.display === 'none' ? 'flex' : 'none';
       f.style.flexDirection = 'column';
     }
+    let schwabPoll = null;
+    async function schwabSignIn() {
+      const out = document.getElementById('schwabSignInStatus');
+      out.textContent = 'Starting…';
+      const r = await fetch('/api/schwab/signin', { method: 'POST' }).then(x => x.json()).catch(e => ({ ok: false, error: e.message }));
+      if (!r.ok) { out.textContent = r.error; return; }
+      window.open(r.url, '_blank', 'noopener');
+      out.textContent = 'Waiting for Schwab. ';
+      const link = document.createElement('a');
+      link.href = r.url; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Open the sign-in page again';
+      link.style.color = '#A8F1F7';
+      out.appendChild(link);
+      clearInterval(schwabPoll);
+      schwabPoll = setInterval(async () => {
+        const s = await fetch('/api/schwab/signin').then(x => x.json()).catch(() => null);
+        if (!s || s.state === 'waiting') return;
+        clearInterval(schwabPoll);
+        out.textContent = s.state === 'done' ? '✓ Schwab connected.' : 'Sign-in failed: ' + (s.error || 'not started');
+      }, 2000);
+    }
+
     async function addWallet() {
       const name = document.getElementById('newWalletName').value.trim();
       const key  = document.getElementById('newWalletKey').value.trim();
@@ -4312,7 +4446,7 @@ async function handleAddToPosition(body) {
   await exch.placeMarketOrder(asset, side, size);
   const action = `ADD ${side === "buy" ? "LONG" : "SHORT"} +${size} ${asset} @ ~$${midPrice.toLocaleString()} ($${sizeUsd})`;
   const { insertTrade } = await import("./db.mjs");
-  insertTrade({ strategy_id: "manual", action, asset, size, price: midPrice, leverage: 1 });
+  insertTrade({ strategy_id: "manual", action, asset, size, price: midPrice, leverage: 1, exchange: exchange ?? "hyperliquid" });
   return { ok: true, action };
 }
 
@@ -5967,6 +6101,18 @@ const server = createServer(async (req, res) => {
       removeVaultToken(id);
       return json({ ok: true });
     }
+    // A limit order by hand on Kraken or Coinbase (exchange-orders.mjs). The owner's click only.
+    if (url.startsWith("/api/limit-order/info") && method === "GET") {
+      try {
+        const q = new URL(url, "http://x").searchParams;
+        return json({ ok: true, ...(await (await import("./exchange-orders.mjs")).limitOrderInfo({ exchange: q.get("exchange"), asset: q.get("asset") })) });
+      } catch (e) { return json({ ok: false, error: String(e.message).split("\n")[0] }); }
+    }
+    if (url === "/api/limit-order" && method === "POST") {
+      try { return json({ ok: true, ...(await (await import("./exchange-orders.mjs")).placeLimitOrder(JSON.parse((await readBody()) || "{}"))) }); }
+      catch (e) { return json({ ok: false, error: String(e.message).split("\n")[0] }); }
+    }
+
     if (url === "/api/sell-for-usdc" && method === "POST") {
       const body = await readBody();
       try {
@@ -6385,7 +6531,7 @@ const server = createServer(async (req, res) => {
     }
 
     // Pools the owner listed on the Yield page (lp/pools.mjs). Read only.
-    if (url === "/api/lp/pools" && method === "GET") {
+    if ((url === "/api/lp/pools" || url.startsWith("/api/lp/pools/stats?")) && method === "GET") {
       try { return json({ ok: true, ...(await (await import("./lp/routes.mjs")).handlePools(url, "GET")) }); }
       catch (e) { return json({ ok: false, error: e.message }); }
     }
@@ -6393,8 +6539,9 @@ const server = createServer(async (req, res) => {
     // ── Liquidity positions: remove, add, move (lp/actions.mjs). Owner's click only. ──
     if (url.startsWith("/api/lp/") && method === "POST") {
       try {
-        const { handleLp, handlePools } = await import("./lp/routes.mjs");
+        const { handleLp, handlePools, handleLimit } = await import("./lp/routes.mjs");
         const body = JSON.parse((await readBody()) || "{}");
+        if (url.startsWith("/api/lp/limit/")) return json({ ok: true, ...(await handleLimit(url, body)) });
         if (url.startsWith("/api/lp/pools/")) return json({ ok: true, ...(await handlePools(url, "POST", body)) });
         return json({ ok: true, ...(await handleLp(url, body)) });
       } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }, e.status ?? 200); }
@@ -6629,6 +6776,24 @@ const server = createServer(async (req, res) => {
     }
 
     // ── Schwab option writing ─────────────────────────────────────────────────
+
+    if (url === "/api/schwab/signin" && method === "GET") {
+      const { signInStatus } = await import("./schwab-signin.mjs");
+      const status = signInStatus();
+      if (status.state === "done") {        // clear an expiry warning at once
+        const { checkSchwabSignIn } = await import("./schwab-expiry.mjs");
+        checkSchwabSignIn(getSchwabClient()?.tokenStatus(), await import("./db.mjs"));
+      }
+      return json(status);
+    }
+    if (url === "/api/schwab/signin" && method === "POST") {
+      const client = getSchwabClient();
+      if (!client) return json({ ok: false, error: "Enter the API Key and App Secret above and save first." });
+      try {
+        const { startSignIn } = await import("./schwab-signin.mjs");
+        return json({ ok: true, ...await startSignIn(client) });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
 
     if (url.startsWith("/schwab/option-mid") && method === "GET") {
       try {

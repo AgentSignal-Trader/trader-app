@@ -61,6 +61,22 @@ function lpPageClient() {
   const stagesHtml = stages => '<ol class="lp-stages">' + stages.map(s => "<li><strong>" + esc(s.title) + "</strong>" + (s.detail ? "<br>" + esc(s.detail) : "")
     + (s.link ? '<br><a href="' + esc(s.link) + '" target="_blank" rel="noopener noreferrer" style="color:#A8F1F7">' + short(s.hash) + " ↗</a>" : "") + "</li>").join("") + "</ol>";
 
+  // The range: a width round the price, or two prices of the owner's own. `now` is token1 per token0.
+  const rangeDefaults = { custom: 0, priceLower: "", priceUpper: "", inverted: null, fill: 0 };
+  const quoteRank = s => (/^(USDC|USDG|USDT|DAI)/i.test(s) ? 2 : /^W?ETH$/i.test(s) ? 1 : 0);
+  const isInverted = (o, sym) => (o.inverted == null ? quoteRank(sym[0]) > quoteRank(sym[1]) : !!o.inverted);
+  const rangeControls = (o, sym, now) => {
+    const row = '<div class="lp-row"><span>Range</span>' + (o.custom ? "" : pick("widthPct", [2, 5, 10, 20, 50], o.widthPct, "%"))
+      + '<button type="button" class="lp-opt" data-custom="0"' + (o.custom ? "" : ' style="display:none"') + ">Round the price</button>"
+      + '<button type="button" class="lp-opt' + (o.custom ? " on" : "") + '" data-custom="1">My own prices</button>'
+      + (o.custom ? "" : '<span class="lp-sub">either side of the price now</span>') + "</div>";
+    if (!o.custom) return row;
+    const inv = isInverted(o, sym), unit = inv ? sym[0] + " per " + sym[1] : sym[1] + " per " + sym[0], n = Number(String(now || "").replace(/,/g, ""));
+    const price = (key, label) => '<div class="lp-row"><span>' + label + '</span><input type="text" inputmode="decimal" data-price="' + key + '" placeholder="0.0" value="' + esc(o[key]) + '"><span class="lp-sub">' + esc(unit) + "</span></div>";
+    return row + price("priceLower", "Lowest") + price("priceUpper", "Highest")
+      + '<div class="lp-row"><span></span><span class="lp-sub">' + (n > 0 ? "Price now: " + +(inv ? 1 / n : n).toPrecision(5) + " " + esc(unit) : "") + '</span><button type="button" class="lp-opt" data-flip="' + (inv ? 0 : 1) + '">Price in the other token</button></div>';
+  };
+
   // What the owner chooses for each action. The rest of the dialog is drawn from the server's preview.
   const ACTIONS = {
     remove: { tab: "Remove", defaults: { percent: 100, slippagePct: 1 },
@@ -76,22 +92,23 @@ function lpPageClient() {
         return '<div class="lp-row"><span>The fees</span><button type="button" class="lp-opt' + (o.toUsd ? "" : " on") + '" data-set="toUsd" data-value="0">Keep as they are</button>'
           + '<button type="button" class="lp-opt' + (o.toUsd ? " on" : "") + '" data-set="toUsd" data-value="1">Swap all fees to ' + usd + "</button></div>" + (o.toUsd ? limit(o) : ""); } },
     compound: { tab: "Put fees back in", defaults: { slippagePct: 1 }, controls: o => limit(o) },
-    rerange: { tab: "Move range", defaults: { widthPct: 10, slippagePct: 1 },
-      controls: o => '<div class="lp-row"><span>New range</span>' + pick("widthPct", [2, 5, 10, 20, 50], o.widthPct, "%") + '<span class="lp-sub">either side of the price now</span></div>' + limit(o) },
+    rerange: { tab: "Move range", defaults: Object.assign({ widthPct: 10, slippagePct: 1 }, rangeDefaults),
+      controls: (o, pos) => rangeControls(o, (pos && pos.symbols) || ["token 0", "token 1"], pos && pos.price) + limit(o) },
   };
 
   // A pool with no position yet: the one thing to do is open one. `ref` is { chain, pool, wallet, wallets, symbols }.
-  const OPEN = { tab: "Open a position", defaults: { widthPct: 10, amount0: "", amount1: "", swap: 1, slippagePct: 1 },
+  const OPEN = { tab: "Open a position", defaults: Object.assign({ widthPct: 10, amount0: "", amount1: "", swap: 1, slippagePct: 1 }, rangeDefaults),
     controls: (o, pos, ref) => { const sym = ref.symbols || ["token 0", "token 1"], ws = ref.wallets || [];
       const amount = i => '<div class="lp-row"><span>' + esc(sym[i]) + '</span><input type="text" inputmode="decimal" data-input="amount' + i + '" data-blank="1" placeholder="0.0" value="' + esc(o["amount" + i]) + '">'
         + '<button type="button" class="lp-opt' + (o["amount" + i] === "max" ? " on" : "") + '" data-maxfor="amount' + i + '">All held</button></div>';
       return (ws.length ? '<div class="lp-row"><span>Wallet</span>' + ws.map(w => '<button type="button" class="lp-opt' + (w.address === ref.wallet ? " on" : "") + '" data-pick="' + esc(w.address) + '">' + esc(w.name) + (w.vault ? " (vault)" : "") + "</button>").join("") + "</div>"
           : '<p class="vd-warn">No wallet the app can sign with on this chain. Add one in Settings → Wallets.</p>')
-        + '<div class="lp-row"><span>Range</span>' + pick("widthPct", [2, 5, 10, 20, 50], o.widthPct, "%") + '<span class="lp-sub">either side of the price now</span></div>'
+        + rangeControls(o, sym, (pos && pos.price) || ref.price)
         + amount(0) + amount(1)
-        + (ref.version === "v4" ? '<p class="lp-sub" style="margin:-0.3rem 0 0.7rem">A range round the price needs both tokens. Swapping in a V4 pool is not built, so enter both; what does not fit stays in the wallet.</p>'
+        + (o.custom ? '<div class="lp-row"><span>When filled</span><button type="button" class="lp-opt' + (o.fill ? "" : " on") + '" data-set="fill" data-value="0">Leave it open</button><button type="button" class="lp-opt' + (o.fill ? " on" : "") + '" data-set="fill" data-value="1">Close when filled</button><span class="lp-sub">like a limit order that earns until it fills</span></div>' : "")
+        + (ref.version === "v4" ? '<p class="lp-sub" style="margin:-0.3rem 0 0.7rem">' + (o.custom ? "A range wholly above or below the price takes one token only. " : "") + 'A range round the price needs both tokens. Swapping in a V4 pool is not built, so enter both; what does not fit stays in the wallet.</p>'
           : '<div class="lp-row"><span>If the mix is off</span><button type="button" class="lp-opt' + (o.swap ? " on" : "") + '" data-set="swap" data-value="1">Swap to fit</button><button type="button" class="lp-opt' + (o.swap ? "" : " on") + '" data-set="swap" data-value="0">Use what fits</button>'
-            + '<span class="lp-sub">a range needs both tokens in a set mix</span></div>') + limit(o); } };
+            + '<span class="lp-sub">' + (o.custom ? "for a one-token range keep Use what fits: a swap would sell all you enter" : "a range needs both tokens in a set mix") + '</span></div>') + limit(o); } };
 
   // ── Pools the owner added (lp/pools.mjs): a row under the chain's positions, with "Open position" ──
   const poolRow = p => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_pct) + "% pool · " + esc(p.version) + (p.hooks ? " · hook " + short(p.hooks) : "") + " · "
@@ -114,7 +131,7 @@ function lpPageClient() {
       if (openChain === chain) { acc.open = true; box.scrollIntoView({ block: "center", behavior: "smooth" }); }
       box.querySelectorAll("[data-open-pool]").forEach(b => b.addEventListener("click", () => {
         const p = d.pools.find(x => x.id === b.dataset.openPool);
-        window.lpManage({ chain: p.chain, pool: p.address, version: p.version, wallet: (p.wallets[0] || {}).address || "", wallets: p.wallets, symbols: p.symbols }, "open");
+        window.lpManage({ chain: p.chain, pool: p.address, version: p.version, wallet: (p.wallets[0] || {}).address || "", wallets: p.wallets, symbols: p.symbols, price: p.price }, "open");
       }));
       box.querySelectorAll("[data-drop-pool]").forEach(b => b.addEventListener("click", async () => {
         const p = d.pools.find(x => x.id === b.dataset.dropPool);
@@ -124,14 +141,54 @@ function lpPageClient() {
       }));
     });
   };
+  // Positions being watched: a line under their chain on the Yield page.
+  window.lpLoadLimits = async function () {
+    const d = await post("/api/lp/limit/list", {});
+    if (!d.ok) return;
+    document.querySelectorAll(".lp-limits").forEach(n => n.remove());
+    const byChain = {};
+    d.limits.forEach(l => { (byChain[l.chain] = byChain[l.chain] || []).push(l); });
+    Object.keys(byChain).forEach(chain => {
+      const bodyEl = document.querySelector("#ychain-" + chain + " .yl-body");
+      if (!bodyEl) return;
+      const box = document.createElement("div");
+      box.className = "lp-pools lp-limits";
+      box.innerHTML = '<div class="lp-pools-h">Closing when filled</div>' + byChain[chain].map(l => '<div class="lp-pool"><span>Position #' + esc(l.token_id) + ' <span class="lp-sub">Uniswap ' + esc(l.version) + (l.pending ? " · closing now" : "") + '</span></span><button type="button" class="lp-manage-btn" data-tid="' + esc(l.token_id) + '" data-ver="' + esc(l.version) + '">Manage</button></div>').join("");
+      bodyEl.appendChild(box);
+      box.querySelectorAll("[data-tid]").forEach(b => b.addEventListener("click", () => window.lpManage({ chain: chain, version: b.dataset.ver, tokenId: b.dataset.tid })));
+    });
+  };
+  setTimeout(() => window.lpLoadLimits(), 0);
+
   // Add a pool: a tab per chain with pools to choose from (lp/suggested.mjs), and a field for any other pool.
   window.lpAddPool = async function (startChain) {
     let chains = null, tab = startChain || "base", busy = false, changed = null, message = "", bad = false, typed = "";
+    const stats = {};                                   // chain → figures by pool address, or "failed"; read when its tab is first shown
+    const money = n => (n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(0) + "K" : n.toFixed(0));
+    const figures = (chain, p) => {
+      const all = stats[chain];
+      if (all === undefined) return '<span class="lp-sub">…</span>';
+      const f = all !== "failed" && all[p.address.toLowerCase()];
+      if (!f) return "";
+      const apr = f.apr_pct == null ? (p.hook ? "APR not known" : "") : '<strong style="color:#4ade80">' + (f.apr_pct >= 100 ? f.apr_pct.toFixed(0) : f.apr_pct >= 10 ? f.apr_pct.toFixed(1) : f.apr_pct.toFixed(2)) + "%</strong> APR";
+      const tip = "APR the way Uniswap shows it: the last 24 hours of fees × 365 ÷ value locked."
+        + (f.apr_pct == null && p.hook ? " Not worked out for this pool: its hook sets the fee swap by swap, so there is no fee to multiply by." : "")
+        + (f.fee_is_now ? " This pool's hook sets the fee; worked out at the fee it charges now (" + (f.fee / 10000) + "%)." : "")
+        + " One day stretched over a year, averaged over every position. A position out of range earns nothing."
+        + (f.volume24_usd != null ? " Volume, 24 hours: $" + money(f.volume24_usd) + "." : "");
+      return '<span class="lp-sub" title="' + esc(tip) + '" style="white-space:nowrap;cursor:help">' + apr + (f.tvl_usd != null ? (apr ? " · " : "") + "$" + money(f.tvl_usd) + " locked" : "") + "</span>";
+    };
+    const loadStats = async chain => {
+      if (stats[chain] !== undefined) return;
+      const d = await fetch("/api/lp/pools/stats?chain=" + encodeURIComponent(chain)).then(r => r.json()).catch(() => ({ ok: false }));
+      stats[chain] = d.ok ? d.stats : "failed";
+      if (shade && tab === chain && !busy) { const el = document.activeElement, at = el && el.id === "lpPoolAddr" ? el.selectionStart : null; show(); if (at != null) { const i = shade.querySelector("#lpPoolAddr"); i.focus(); try { i.setSelectionRange(at, at); } catch (e) {} } }
+    };
     const finish = () => { close(); if (changed) window.lpLoadPools(changed); };
     const show = () => {
       const c = chains && (chains.find(x => x.key === tab) || chains[0]);
       const rows = !chains ? '<p class="vd-status">Reading the list…</p>'
-        : c.pools.length ? c.pools.map((p, i) => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_text) + " · " + esc(p.version) + (p.hook ? " · hook " + short(p.hook) : "") + " · " + short(p.address) + "</span></div><div>"
+        : c.pools.length ? c.pools.map((p, i) => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_text) + " · " + esc(p.version) + (p.hook ? " · hook " + short(p.hook) : "") + " · " + short(p.address) + '</span></div><div style="display:flex;align-items:center;gap:0.7rem">' + figures(c.key, p)
             + (p.added ? '<span class="lp-sub vd-good">On your list</span>' : '<button type="button" class="lp-manage-btn" data-add="' + i + '"' + (busy ? " disabled" : "") + ">Add</button>") + "</div></div>").join("")
         : '<p class="lp-sub">No pools are offered on ' + esc(c.name) + " yet. Paste one below.</p>";
       const box = draw("<h3>Add a pool</h3>"
@@ -139,11 +196,12 @@ function lpPageClient() {
         + rows
         + (chains ? '<p style="margin:1rem 0 0.35rem">Another pool on ' + esc(c.name) + '</p><div class="lp-row"><input type="text" id="lpPoolAddr" placeholder="' + (c.v4 ? "V3 pool address, or V4 pool ID (0x and 64 characters)" : "V3 pool address") + '" style="flex:1;min-width:0" autocomplete="off" spellcheck="false"><button type="button" class="lp-manage-btn" id="lpPoolGo"' + (busy ? " disabled" : "") + ">Add</button></div>" : "")
         + '<p class="' + (bad ? "vd-bad" : "vd-good") + '" id="lpPoolMsg" style="min-height:1.2em;margin:0.5rem 0 0">' + esc(message) + "</p>"
-        + '<p class="lp-sub">Every pool is checked against Uniswap\'s own contracts on its chain before it is listed. Adding one only lists it: nothing is signed. Being offered here is not advice; look at the pool before you put money in it.</p>'
+        + '<p class="lp-sub">Every pool is checked against Uniswap\'s own contracts on its chain before it is listed. Adding one only lists it: nothing is signed. Being offered here is not advice; look at the pool before you put money in it. APR is the last 24 hours of fees stretched over a year, as Uniswap shows it (hover a figure for more).</p>'
         + '<div class="modal-actions"><button type="button" class="modal-cancel" id="lpPoolDone">' + (changed ? "Done" : "Close") + "</button></div>");
       box.querySelector("#lpPoolDone").addEventListener("click", finish);
       box.querySelectorAll("[data-chain]").forEach(b => b.addEventListener("click", () => { if (busy) return; tab = b.dataset.chain; message = ""; typed = ""; show(); }));
       box.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => add(c.pools[Number(b.dataset.add)].address, c.key)));
+      if (c) loadStats(c.key);
       const input = box.querySelector("#lpPoolAddr"), go = box.querySelector("#lpPoolGo");
       if (input) {
         input.value = typed;
@@ -182,7 +240,9 @@ function lpPageClient() {
     const target = forPool ? { chain: ref.chain, pool: ref.pool, wallet: ref.wallet } : { chain: ref.chain, version: ref.version, tokenId: ref.tokenId };
     const body = (a, o, extra) => Object.assign({ action: a, options: o }, forPool ? { chain: ref.chain, pool: ref.pool, wallet: ref.wallet } : target, extra || {});
     // What the owner chose, as the server takes it. (A follow-up step's options come from the server and go back untouched.)
-    const shape = o => (forPool ? { widthPct: o.widthPct, slippagePct: o.slippagePct, swap: ref.version === "v4" ? false : !!o.swap, amounts: { amount0: o.amount0, amount1: o.amount1 } } : o);
+    const symbols = () => (pos && pos.symbols) || ref.symbols || ["token 0", "token 1"];
+    const rangeOf = o => (o.custom ? { custom: true, closeWhenFilled: forPool && !!o.fill, priceLower: o.priceLower, priceUpper: o.priceUpper, inverted: isInverted(o, symbols()) } : {});
+    const shape = o => (forPool ? { ...rangeOf(o), widthPct: o.widthPct, slippagePct: o.slippagePct, swap: ref.version === "v4" ? false : !!o.swap, amounts: { amount0: o.amount0, amount1: o.amount1 } } : Object.assign({}, o, rangeOf(o)));
     const tabs = () => (forPool ? "" : '<div class="lp-tabs">' + Object.keys(ACTIONS).map(k => '<button type="button" class="lp-tab' + (k === action ? " on" : "") + '" data-tab="' + k + '">' + ACTIONS[k].tab + "</button>").join("") + "</div>");
     const end = html => { draw(html + '<div class="modal-actions">' + closeBtn("Done") + "</div>"); if (changed) shade.querySelector("[data-lp-close]").addEventListener("click", () => location.reload()); };
     const previewHtml = v => "<dl>" + v.lines.map(l => "<dt>" + esc(l[0]) + "</dt><dd>" + esc(l[1]) + "</dd>").join("")
@@ -204,11 +264,32 @@ function lpPageClient() {
       pos = v.position;
       const box = draw("<h3>" + title + "</h3>" + tabs() + header(pos) + A.controls(opts, pos, ref) + previewHtml(v)
         + (s.kind ? "" : '<p class="vd-warn">' + esc(s.reason) + "</p>")
+        + (forPool ? "" : '<div id="lpLimit" style="border-top:1px solid rgba(255,255,255,0.08);margin-top:0.8rem;padding-top:0.7rem"></div>')
         + '<div class="modal-actions">' + closeBtn() + (s.kind ? '<button type="button" class="modal-confirm-green" id="lpGo">' + esc(s.kind === "vault" ? "Continue with the vault" : v.button) + "</button>" : "") + "</div>");
       wire();
+      limitBox(mine);
       const go = box.querySelector("#lpGo");
       if (go) go.addEventListener("click", () => (s.kind === "vault" ? viaVault(v, action, Object.assign({}, shape(opts), { seen_tick: pos.tick }), []) : viaKey(v, go)));
     }
+    // "Close when filled" for a position that exists (lp/autoclose.mjs).
+    async function limitBox(mine, message) {
+      if (forPool) return;
+      const d = await post("/api/lp/limit/status", target);
+      const el = shade && shade.querySelector("#lpLimit");
+      if (mine !== seq || !el || !d.ok) return;
+      const l = d.limit;
+      if (!l.armed && !l.has_liquidity) { el.innerHTML = ""; return; }
+      el.innerHTML = "<strong>Close when filled</strong> "
+        + (l.armed ? '<span class="vd-good">on</span><div class="lp-row" style="margin-top:0.4rem"><span class="lp-sub">' + esc(l.text) + (l.pending ? " · closing now" : "") + '</span><button type="button" class="lp-opt" data-limit-off>Switch off</button></div>'
+          : '<span class="lp-sub">off</span><div class="lp-row" style="margin-top:0.4rem">' + l.choices.map(c => '<button type="button" class="lp-opt" data-limit-on="' + c.direction + '">Switch on: ' + esc(c.text.split(": ").pop()) + "</button>").join("") + "</div>")
+        + (l.note ? '<p class="lp-note">' + esc(l.note) + "</p>" : "")
+        + '<p class="lp-sub">Closed once the price has passed all the way through the range, while this app is running. Part way through, it stays open and earns.</p>'
+        + (message ? '<p class="vd-bad">' + esc(message) + "</p>" : "");
+      const set = async (path, extra) => { const r = await post(path, Object.assign({}, target, extra)); limitBox(mine, r.ok ? "" : r.error); window.lpLoadLimits(); };
+      el.querySelectorAll("[data-limit-on]").forEach(b => b.addEventListener("click", () => set("/api/lp/limit/arm", { direction: b.dataset.limitOn, confirm: "CONFIRM" })));
+      el.querySelectorAll("[data-limit-off]").forEach(b => b.addEventListener("click", () => set("/api/lp/limit/disarm", {})));
+    }
+
     function wire() {
       shade.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => { action = b.dataset.tab; opts = Object.assign({}, ACTS[action].defaults); load(); }));
       shade.querySelectorAll("[data-set]").forEach(b => b.addEventListener("click", () => {
@@ -216,6 +297,20 @@ function lpPageClient() {
         if (b.dataset.set === "token" && opts.amount === "max") { const i = shade.querySelector("[data-input=amount]"); opts.amount = (i && i.value.trim()) || ""; }
         load();
       }));
+      shade.querySelectorAll("[data-custom]").forEach(b => b.addEventListener("click", () => {
+        opts.custom = Number(b.dataset.custom);
+        if (forPool) opts.swap = opts.custom ? 0 : 1;
+        load();
+      }));
+      // A price typed in one unit means something else in the other, so changing the unit empties both.
+      shade.querySelectorAll("[data-flip]").forEach(b => b.addEventListener("click", () => { opts.inverted = Number(b.dataset.flip); opts.priceLower = opts.priceUpper = ""; load(); }));
+      // Kept as typed; read again from the chain only once both are in, so the second field keeps the cursor.
+      shade.querySelectorAll("[data-price]").forEach(i => {
+        i.addEventListener("input", () => { opts[i.dataset.price] = i.value.trim(); });
+        const go = () => { if (opts.priceLower && opts.priceUpper) load(); };
+        i.addEventListener("change", go);
+        i.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+      });
       shade.querySelectorAll("[data-max]").forEach(b => b.addEventListener("click", () => { opts.amount = "max"; load(); }));
       shade.querySelectorAll("[data-maxfor]").forEach(b => b.addEventListener("click", () => { opts[b.dataset.maxfor] = opts[b.dataset.maxfor] === "max" ? "" : "max"; load(); }));
       shade.querySelectorAll("[data-pick]").forEach(b => b.addEventListener("click", () => { ref.wallet = b.dataset.pick; load(); }));

@@ -31,9 +31,31 @@ export async function handleLp(path, body = {}, deps = {}) {
   const e = new Error("Not found"); e.status = 404; throw e;
 }
 
+/** POST /api/lp/limit/{status,arm,disarm,list}: a position watched as a limit order (autoclose.mjs). */
+export async function handleLimit(path, body = {}, deps = {}) {
+  const limits = await import("./autoclose.mjs");
+  const what = path.slice("/api/lp/limit/".length);
+  if (what === "list") return { limits: await limits.list(deps) };
+  const ref = { chain: String(body.chain ?? ""), version: body.version === "v4" ? "v4" : "v3", tokenId: String(body.tokenId ?? "") };
+  if (!/^[0-9]+$/.test(ref.tokenId)) throw new Error("tokenId required");
+  if (what === "status") return { limit: await limits.status(ref, deps) };
+  if (what === "arm") {
+    if (body.confirm !== CONFIRM) throw new Error(`Confirm with "${CONFIRM}".`);
+    return { limit: await limits.arm(ref, { direction: body.direction ?? null }, deps) };
+  }
+  if (what === "disarm") return { limit: await limits.disarm(ref, deps) };
+  const e = new Error("Not found"); e.status = 404; throw e;
+}
+
 /** GET /api/lp/pools, POST /api/lp/pools/{add,remove}: the pools the owner listed on the Yield page (pools.mjs). */
 export async function handlePools(path, method, body = {}, deps = {}) {
   const pools = await import("./pools.mjs");
+  // GET /api/lp/pools/stats?chain=base: value locked, a day's volume and Uniswap's APR for that chain's offered pools (pool-stats.mjs).
+  if (method === "GET" && path.startsWith("/api/lp/pools/stats")) {
+    const chain = new URL(path, "http://x").searchParams.get("chain") ?? "";
+    const { SUGGESTED_POOLS } = await import("./suggested.mjs");
+    return { chain, stats: await (await import("./pool-stats.mjs")).poolStats(chain, SUGGESTED_POOLS[chain] ?? [], deps) };
+  }
   if (method === "GET") {
     const listed = await pools.listPools(deps);
     // The pools the "Add a pool" dialog offers, a tab per chain, with those already listed marked (suggested.mjs).

@@ -178,3 +178,38 @@ test("offered pools: a tab for every chain, well-formed ids, no pool twice, and 
   assert.equal(tabs.find(t => t.key === "ethereum").pools.find(p => p.pair === "USDC/USDG").fee_text, "fee set by its hook");
   assert.ok(!JSON.stringify(tabs).includes("dynamic"));
 });
+
+test("pool figures: Uniswap's APR is a day's fees over a year against value locked; what cannot be read is null, not zero", async () => {
+  const { poolApr, poolStats } = await import("../lp/pool-stats.mjs");
+  assert.equal(poolApr(1_000_000, 10_000_000, 3000), 10.95);              // $3,000 of fees a day on $10M
+  assert.equal(poolApr(0, 10_000_000, 3000), 0);
+  assert.equal(poolApr(1_000_000, 0, 3000), null);
+  assert.equal(poolApr(1_000_000, 10_000_000, null), null);
+  const A = "0x" + "a".repeat(40), HOOKED = "0x" + "b".repeat(64), GONE = "0x" + "c".repeat(40);
+  let asked = null;
+  const fetcher = async url => { asked = String(url); return { ok: true, json: async () => ({ data: [
+    { attributes: { address: A, reserve_in_usd: "10000000", volume_usd: { h24: "1000000" } } },
+    { attributes: { address: HOOKED, reserve_in_usd: "2000000", volume_usd: { h24: "500000" } } } ] }) }; };
+  const client = { readContract: async () => [0n, 0, 0, 0] };           // the hook's pool reports no standing fee
+  const s = await poolStats("ethereum", [{ address: A, fee: 3000 }, { address: HOOKED, fee: null, dynamic: true }, { address: GONE, fee: 500 }], { fetcher, client });
+  assert.match(asked, /\/networks\/eth\/pools\/multi\//);
+  assert.deepEqual(s[A], { tvl_usd: 10_000_000, volume24_usd: 1_000_000, fee: 3000, fee_is_now: false, apr_pct: 10.95 });
+  assert.deepEqual(s[HOOKED], { tvl_usd: 2_000_000, volume24_usd: 500_000, fee: null, fee_is_now: false, apr_pct: null });
+  assert.equal(s[GONE], undefined);
+  await assert.rejects(poolStats("base", [{ address: A, fee: 3000 }], { fetcher: async () => ({ ok: false, status: 429 }) }), /could not be read/);
+});
+
+test("a range typed above or below the price takes one token and never swaps unasked", async () => {
+  const w = world({ b0: 10n ** 18n, b1: 500n * 10n ** 18n });
+  const now = math.priceAtTick(900, 18, 18);          // VVV per WETH
+  // VVV dearer than now = fewer VVV per WETH: the range sits under the tick and holds only VVV (token1).
+  const options = { custom: true, priceLower: String(1 / (now * 0.9)), priceUpper: String(1 / (now * 0.85)), inverted: true, amounts: { amount0: "", amount1: "100" } };
+  const plan = await _plan("open", REF, options, w);
+  const mint = plan.steps.at(-1);
+  assert.equal(plan.title, "Open the new position");
+  assert.ok(plan.warnings.some(x => /takes only VVV.*not a limit order/.test(x)), plan.warnings.join(" "));
+  assert.ok(mint);
+  assert.ok(plan.resume.tickUpper <= 900);
+  await assert.rejects(() => _plan("open", REF, { ...options, amounts: { amount0: "0.5", amount1: "" } }, w), /takes only VVV/);
+  await assert.rejects(() => _plan("open", REF, { ...options, priceUpper: "" }, w), /lowest and the highest price/);
+});

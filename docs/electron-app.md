@@ -86,6 +86,22 @@ keep the Mac on power with sleep disabled, or use the VPS plan in `docs/vps-trad
 - Known gap: `exchanges/schwab.mjs` and `schwab-auth.mjs` still resolve their token and
   certificate files next to the code, not through `TRADER_HOME`. Harmless while the home is this repo.
 
+## Which folder the app uses (2026-12-03)
+
+`electron/home.mjs`: `TRADER_HOME` or the folder saved in `config.json`; else the folder the build
+names; else a new one, `~/Library/Application Support/AgentSignal Trader/trader`, with an empty
+`.env`. A saved folder that has lost its `.env` is asked for, never replaced by an empty one.
+`node scripts/stage-app.mjs --release` names no folder in the build. There is no release build
+command yet (signing and notarising are not set up).
+
+## Schwab sign-in (2026-12-03)
+
+Settings → Schwab → **Sign in to Schwab** (`schwab-signin.mjs`): a temporary https server on the
+Redirect URI's port (127.0.0.1 only, ten minutes) takes Schwab's answer. The certificate is made
+by the app, so the browser warns once. `node schwab-auth.mjs` uses the same code.
+The sign-in lasts seven days from `authorized_at` (a token refresh does not extend it);
+`schwab-expiry.mjs` warns a day before and when it has run out (desktop app only).
+
 ## Build
 
 ```bash

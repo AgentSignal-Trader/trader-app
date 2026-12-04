@@ -25,7 +25,7 @@ const STAGE = resolve(ROOT, ".app-stage");
 
 const SOURCE_FILES = [
   "analyst.mjs", "dashboard.mjs", "db.mjs", "execution.mjs", "hyperliquid.mjs", "markets.mjs", "paths.mjs",
-  "review.mjs", "review-page.mjs", "review-apply.mjs", "journal.mjs", "secrets.mjs", "agent-wallet.mjs", "manual-orders.mjs", "dashboard-access.mjs", "key-migration.mjs", "wallet-book.mjs", "wallets-page.mjs", "vaults.mjs", "vaults-page.mjs", "vault-actions.mjs", "vault-dialog.mjs", "cash-plan.mjs", "lp-page.mjs", "swap-page.mjs", "staking-page.mjs", "portfolio-overview.mjs", "market-signals.mjs", "hl-account.mjs", "cosmos-page.mjs",
+  "review.mjs", "review-page.mjs", "review-apply.mjs", "journal.mjs", "secrets.mjs", "schwab-signin.mjs", "schwab-expiry.mjs", "agent-wallet.mjs", "manual-orders.mjs", "exchange-orders.mjs", "dashboard-access.mjs", "key-migration.mjs", "wallet-book.mjs", "wallets-page.mjs", "vaults.mjs", "vaults-page.mjs", "vault-actions.mjs", "vault-dialog.mjs", "cash-plan.mjs", "lp-page.mjs", "swap-page.mjs", "staking-page.mjs", "portfolio-overview.mjs", "market-signals.mjs", "hl-account.mjs", "cosmos-page.mjs", "trade-history.mjs",
   "runlock.mjs", "scheduler.mjs", "accumulate.mjs", "uniswap-api.mjs", "vultisig-account.mjs", "vultisig-vault.mjs",
   "ecosystem.config.cjs",
 ];
@@ -40,8 +40,10 @@ mkdirSync(STAGE, { recursive: true });
 for (const f of SOURCE_FILES) cpSync(resolve(ROOT, f), resolve(STAGE, f));
 for (const d of SOURCE_DIRS) cpSync(resolve(ROOT, d), resolve(STAGE, d), { recursive: true });
 
-// The app defaults to this repo folder for .env and data/
-writeFileSync(resolve(STAGE, "electron", "build-info.json"), JSON.stringify({ defaultHome: ROOT }, null, 2));
+// The app defaults to this repo folder for .env and data/. A release build
+// (--release) names no folder, so this machine's path is not shipped.
+const release = process.argv.includes("--release");
+writeFileSync(resolve(STAGE, "electron", "build-info.json"), JSON.stringify(release ? {} : { defaultHome: ROOT }, null, 2));
 
 // Pin each dependency to the exact version the repo has installed, so the app
 // trades with the same library versions as `node trader.mjs`.

@@ -130,6 +130,15 @@ export class KrakenExchange {
     return krakenRequest(this.apiKey, this.apiSecret, "/0/private/Balance");
   }
 
+  /**
+   * Balances with what is tied up in open orders: { <asset>: { balance, hold_trade } }.
+   * Falls back to the plain balance (a number as text per asset) when the extended one is not allowed for this key.
+   */
+  async balances() {
+    try { return await krakenRequest(this.apiKey, this.apiSecret, "/0/private/BalanceEx"); }
+    catch { return this._balance(); }
+  }
+
   async placeLimitOrder(asset, side, size, limitPrice) {
     const pair = toKrakenPair(asset);
     const params = {

@@ -54,7 +54,7 @@ export function renderVaultsSection(shares) {
         ${s.kind === "fast_vault" ? (s.unattended
           ? `<button type="button" class="vs-btn" data-vs-stop="${esc(s.id)}" data-name="${esc(s.name)}">Stop unattended signing</button>`
           : `<button type="button" class="vs-btn" data-vs-allow="${esc(s.id)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Allow unattended signing…</button>`) : ""}
-        ${s.cosmos_address && s.thor_address !== undefined ? "" : `<button type="button" class="vs-btn" data-vs-cosmos="${esc(s.id)}" data-name="${esc(s.name)}">Read Cosmos and THORChain accounts…</button>`}
+        ${s.cosmos_address && s.thor_address !== undefined && s.btc_address !== undefined ? "" : `<button type="button" class="vs-btn" data-vs-cosmos="${esc(s.id)}" data-name="${esc(s.name)}">Read Cosmos, THORChain and Bitcoin accounts…</button>`}
         <button type="button" class="vs-btn" data-vs-test="${esc(s.id)}" data-encrypted="${s.encrypted ? "1" : ""}" data-kind="${esc(s.kind)}" data-name="${esc(s.name)}" data-other="${esc(others.join(", "))}" data-mine="${esc(s.localPartyId ?? "")}" ${s.file_present === false ? "disabled" : ""}>Test signing…</button>
         <button type="button" class="vs-btn red" data-vs-remove="${esc(s.id)}" data-name="${esc(s.name)}">Remove</button>
       </div>`;

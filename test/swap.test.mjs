@@ -8,6 +8,8 @@ const { CHAINS, getChain, validAddress } = await import("../swap/chains.mjs");
 const { makeUniswapProvider, approveSpender, checkTx, primaryTypeOf } = await import("../swap/providers/uniswap.mjs");
 const { makeSwapkitProvider, checkCosmosTx, toBase } = await import("../swap/providers/swapkit.mjs");
 const { makeOsmosisProvider } = await import("../swap/providers/osmosis.mjs");
+const { makeThorchainProvider, toThor, fromThor } = await import("../swap/providers/thorchain.mjs");
+const { MsgSend } = await import("cosmjs-types/cosmos/bank/v1beta1/tx");
 const senders = await import("../swap/senders.mjs");
 const engine = await import("../swap/engine.mjs");
 const { readFileSync } = await import("fs");
@@ -301,7 +303,7 @@ test("engine: a swap needs the owner's confirmation, a live quote, and is spent 
   await assert.rejects(engine.start({ quote_id: q.quote_id, index: 0, wallet: "w1", confirm: "SWAP" }, deps), /five minutes/);
 });
 
-test("engine: only SwapKit pays an address other than the wallet that sends", async () => {
+test("engine: only SwapKit and THORChain pay an address other than the wallet that sends", async () => {
   engine._reset();
   const elsewhere = "0x3333333333333333333333333333333333333333";
   let dest = null;
@@ -309,10 +311,90 @@ test("engine: only SwapKit pays an address other than the wallet that sends", as
   const q = await engine.quote({ from: USDC_BASE.id, to: WETH_BASE.id, amount: "1", wallet: "w1" }, deps);
   await assert.rejects(engine.start({ quote_id: q.quote_id, index: 0, wallet: "w1", destination: elsewhere, confirm: "SWAP" }, deps), /pays the wallet that sends/);
   await assert.rejects(engine.start({ quote_id: q.quote_id, index: 0, wallet: "w1", destination: "not-an-address", confirm: "SWAP" }, deps), /not a Base address/);
-  const sk = engineDeps([fakeProvider("swapkit", 100n, { ran: ctx => { dest = ctx.destinationAddress; } })]);
+  const sk = engineDeps([fakeProvider("swapkit", 100n, { paysElsewhere: true, ran: ctx => { dest = ctx.destinationAddress; } })]);
   const q2 = await engine.quote({ from: USDC_BASE.id, to: WETH_BASE.id, amount: "1", wallet: "w1" }, sk);
   await settle((await engine.start({ quote_id: q2.quote_id, index: 0, wallet: "w1", destination: elsewhere, confirm: "SWAP" }, sk)).id, sk);
   assert.equal(dest, elsewhere);
+});
+
+test("engine: a swap that loses 30% or more to fees needs the owner's tick; the share is shown from the quote", async () => {
+  engine._reset();
+  const heavy = { ...fakeProvider("a", 100n), quote: async () => [{ provider: "a", via: ["a"], amountOut: 100n, steps: [{ label: "x" }], etaSeconds: 5, needs: [{ kind: "evm-wallet" }], raw: {}, feePct: 48.26, payoutFee: { amount: 2100n, asset: BTC } }] };
+  const deps = engineDeps([heavy]);
+  const q = await engine.quote({ from: USDC_BASE.id, to: WETH_BASE.id, amount: "1", wallet: "w1" }, deps);
+  assert.equal(q.routes[0].fee_pct, 48.3);
+  assert.match(q.routes[0].payout_fee, /0\.000021 BTC/);
+  await assert.rejects(engine.start({ quote_id: q.quote_id, index: 0, wallet: "w1", confirm: "SWAP" }, deps), /Fees take about 48%/);
+  const job = await settle((await engine.start({ quote_id: q.quote_id, index: 0, wallet: "w1", fee_ok: true, confirm: "SWAP" }, deps)).id, deps);
+  assert.equal(job.outcome.kind, "success");
+});
+
+// ── THORChain direct ──────────────────────────────────────────────────────────────────
+
+const VAULT = "cosmos1" + "q".repeat(38), ME_ATOM = "cosmos1" + "z".repeat(38), BTC_DEST = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+const thorAnswer = (over = {}) => ({ expectedAmountOut: "5000", affiliateFee: "10", slippageBps: 20, etaSeconds: 600, totalFees: "5000", outboundFee: "2100", minAmountIn: "1000", ...over });
+
+test("THORChain: ATOM and Bitcoin are the sources; amounts go in 1e8 units; the fee share comes from the fees, not a reported figure", async () => {
+  let asked = null;
+  const p = makeThorchainProvider({ apis: { thorQuote: async ask => { asked = ask; return thorAnswer(); } } });
+  assert.equal(p.supports(ATOM, BTC), true);
+  assert.equal(p.supports(BTC, ATOM), true);           // paid by a Bitcoin wallet in the app, with the memo
+  assert.equal(p.supports(ETH_MAIN, BTC), false);      // EVM sources need THORChain's router
+  assert.equal(p.supports(ATOM, OSMO), false);
+  const [r] = await p.quote({ from: ATOM, to: BTC, amount: 2_000_000n, slippagePct: 1, feeBips: 10 });
+  assert.deepEqual([asked.fromAsset, asked.toAsset, asked.amount, asked.feeBips, "destination" in asked], ["GAIA.ATOM", "BTC.BTC", "200000000", 10, false]);
+  assert.equal(r.amountOut, 5000n);
+  assert.equal(r.feePct, 50);
+  assert.equal(r.payoutFee.amount, 2100n);
+  assert.equal(toThor(1n, 18), 0n);
+  assert.equal(fromThor(toThor(1_234_567n, 6), 6), 1_234_567n);
+  await assert.rejects(makeThorchainProvider({ apis: { thorQuote: async () => thorAnswer({ minAmountIn: "999999999" }) } }).quote({ from: ATOM, to: BTC, amount: 2_000_000n, slippagePct: 1, feeBips: 10 }), /no less than/);
+});
+
+test("THORChain: the payment is one send of the amount to an active vault with THORChain's memo, checked first", async () => {
+  const memo = `=:b:${BTC_DEST}:4900/1/0:WRK:10`;
+  const run = async (answer, extra = {}) => {
+    const sent = [];
+    const p = makeThorchainProvider({
+      apis: { thorQuote: async ask => (ask.destination ? { ...thorAnswer(), inboundAddress: VAULT, memo, expiry: Math.floor(Date.now() / 1000) + 900, ...answer } : thorAnswer()), thorTrack: async () => ({ status: "completed", observed: true }) },
+      isActiveVault: async (address, code) => { assert.equal(code, "GAIA"); return address === VAULT; },
+      cosmosTx: { estimate: async (_s, messages, o) => ({ messages, memo: o.memo }), signAndSend: async (_s, est) => { sent.push(est); return { hash: "ABC", confirmed: true, ok: true }; } },
+      sleep: async () => {}, ...extra,
+    });
+    const req = { from: ATOM, to: BTC, amount: 2_000_000n, slippagePct: 1, feeBips: 10 };
+    const [route] = await p.quote(req);
+    const rows = [], g = p.execute(route, req, { destinationAddress: BTC_DEST, slippagePct: 1, cosmos: async () => ({ address: ME_ATOM, name: "Keplr" }), record: r => rows.push(r), savePending: () => {}, clearPending: () => {} });
+    let step; do { step = await g.next(); } while (!step.done);
+    return { outcome: step.value, sent, rows };
+  };
+  const good = await run({});
+  assert.equal(good.outcome.kind, "success");
+  assert.equal(good.sent.length, 1);
+  assert.equal(good.sent[0].memo, memo);
+  const msg = MsgSend.decode(good.sent[0].messages[0].value);
+  assert.deepEqual([msg.fromAddress, msg.toAddress, msg.amount.length, msg.amount[0].denom, msg.amount[0].amount], [ME_ATOM, VAULT, 1, "uatom", "2000000"]);
+  assert.match(good.outcome.links.map(l => l.href).join(" "), /thorchain\.net\/tx\/ABC/);
+  assert.equal(good.rows.length, 1);
+
+  for (const [bad, why] of [
+    [{ inboundAddress: "cosmos1" + "x".repeat(38) }, /not one of THORChain's active vaults/],
+    [{ inboundAddress: ME_ATOM }, /do not match/],
+    [{ inboundAddress: BTC_DEST }, /do not match/],
+    [{ memo: "=:b:bc1qsomeoneelse:1" }, /do not match/],
+    [{ memo: `+:b:${BTC_DEST}` }, /do not match/],
+    [{ expiry: Math.floor(Date.now() / 1000) + 30 }, /about to change/],
+    [{ expectedAmountOut: "4000" }, /price moved/],
+  ]) {
+    const r = await run(bad);
+    assert.equal(r.outcome.kind, "error");
+    assert.match(r.outcome.text, why);
+    assert.equal(r.sent.length, 0, "nothing may be signed");
+  }
+  const blind = await run({}, { isActiveVault: async () => { throw new Error("HTTP 503"); } });
+  assert.match(blind.outcome.text, /could not be checked/);
+  assert.equal(blind.sent.length, 0);
+  const refunded = await run({}, { apis: { thorQuote: async ask => (ask.destination ? { ...thorAnswer(), inboundAddress: VAULT, memo, expiry: Math.floor(Date.now() / 1000) + 900 } : thorAnswer()), thorTrack: async () => ({ status: "refunded", observed: true }) } });
+  assert.match(refunded.outcome.text, /refunded/);
 });
 
 test("engine: more than the wallet holds is refused before anything is signed; dry-run signs nothing", async () => {

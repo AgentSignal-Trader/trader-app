@@ -3228,7 +3228,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see on the Dashboard without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain, and a Cosmos address on twelve Cosmos chains.</p>
     ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
-      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, Cosmos (cosmos1…, osmo1…) or THORChain (thor1…, as Keplr shows it)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
+      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, Cosmos (cosmos1…, osmo1…) THORChain (thor1…, as Keplr shows it) or Bitcoin (bc1…)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
       <input id="watchLabel" placeholder="Name (optional)" maxlength="40" style="flex:1;min-width:9rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-size:0.78rem;padding:0.45rem 0.6rem" />
       <button type="button" class="btn btn-cyan" onclick="addWatched(this)">Watch</button>
     </div>
@@ -3243,6 +3243,15 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
   } catch (e) {
     console.error("[dashboard] cosmos wallets:", e.message);
     cosmosSection = { html: `<p class="hint" style="color:#f87171">Cosmos wallets could not be listed: ${escHtml(e.message)}</p>`, script: "" };
+  }
+
+  let bitcoinSection = { html: "", script: "" };
+  try {
+    const { secretStoreKind } = await import("./secrets.mjs");
+    bitcoinSection = (await import("./bitcoin-page.mjs")).renderBitcoinKeysSection(book.filter(b => b.kind === "bitcoin_key"), { keychain: secretStoreKind() !== "none" });
+  } catch (e) {
+    console.error("[dashboard] bitcoin wallets:", e.message);
+    bitcoinSection = { html: `<p class="hint" style="color:#f87171">Bitcoin wallets could not be listed: ${escHtml(e.message)}</p>`, script: "" };
   }
 
   // Vault shares signed with another device (vaults.mjs, vaults-page.mjs)
@@ -3481,9 +3490,11 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       ${walletRows}
       ${vaultsSection.html}
       ${cosmosSection.html}
+      ${bitcoinSection.html}
       ${watchedSection}
       ${vaultsSection.script ? `<script>${vaultsSection.script}</script>` : ""}
       ${cosmosSection.script ? `<script>${cosmosSection.script}</script>` : ""}
+      ${bitcoinSection.script ? `<script>${bitcoinSection.script}</script>` : ""}
       <button type="button" onclick="toggleAddWallet()" style="margin-top:0.5rem;background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.4rem 0.9rem;font-size:0.78rem;cursor:pointer">+ Add Wallet</button>
       <div id="addWalletForm" style="display:none;margin-top:1rem;padding:1rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;display:flex;flex-direction:column;gap:0.65rem">
         <div>
@@ -6517,6 +6528,28 @@ const server = createServer(async (req, res) => {
           const { fetchSmartWalletLinks } = await import("./evm/smart-wallets.mjs");
           if (url === "/api/wallet-book/watch") return json({ ok: true, ...(await wb.addWatchAddresses(String(body.text ?? ""), { label: String(body.label ?? ""), links: fetchSmartWalletLinks })) });
           return json({ ok: true, ...(await wb.findSmartWallets({ links: fetchSmartWalletLinks })) });
+        }
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
+    // ── Bitcoin key wallets (bitcoin/keys.mjs). Started by the owner from Settings. ──
+    if (url.startsWith("/api/bitcoin/key-") && method === "POST") {
+      try {
+        const body = JSON.parse((await readBody()) || "{}");
+        const keys = await import("./bitcoin/keys.mjs");
+        if (url === "/api/bitcoin/key-preview") return json({ ok: true, ...(await keys.previewBitcoinKey(body.key, { account: body.account ?? 0 })) });
+        if (url === "/api/bitcoin/key-add") {
+          const wb = await import("./wallet-book.mjs");
+          return json({ ok: true, ...(await keys.addBitcoinKey({ name: body.name, key: body.key, account: body.account ?? 0, known: wb.walletBook().map(e => e.address).filter(Boolean) })) });
+        }
+        if (url === "/api/bitcoin/key-remove") {
+          if (body.confirm !== "REMOVE") return json({ ok: false, error: "Not confirmed." });
+          const { getBitcoinKeyRow, deleteWallet: del, compactDatabase } = await import("./db.mjs");
+          if (!getBitcoinKeyRow(String(body.id))) return json({ ok: false, error: "No Bitcoin key wallet with that id." });
+          del(String(body.id));
+          compactDatabase();
+          return json({ ok: true });
         }
         return json({ ok: false, error: "Not found" }, 404);
       } catch (e) { return json({ ok: false, error: e.message }); }

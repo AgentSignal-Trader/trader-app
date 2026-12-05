@@ -251,7 +251,7 @@ export async function gatherSources({ env = process.env } = {}) {
     catch (e) { readError = String(e.message).slice(0, 200); }
     const { EVM_CHAINS } = await import("./evm/chains.mjs");
     const { COSMOS_CHAIN_BY_ID } = await import("./cosmos/chains.mjs");
-    const chainName = id => (id === 931000 ? "THORChain" : null) ?? EVM_CHAINS.find(c => c.id === id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? `chain ${id}`;
+    const chainName = id => (id === 931000 ? "THORChain" : id === 8333000 ? "Bitcoin" : null) ?? EVM_CHAINS.find(c => c.id === id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? `chain ${id}`;
     for (const w of wallets) {
       const h = got.get(w.id);
       const src = {

@@ -34,7 +34,8 @@
 import { privateKeyToAccount } from "viem/accounts";
 import { isCosmosAddress, parseCosmosAddresses } from "./cosmos/address.mjs";
 import { isThorAddress, parseThorAddresses } from "./thorchain/address.mjs";
-import { hasSecret, cosmosSecret, vaultSecret } from "./secrets.mjs";
+import { isBitcoinAddress, BTC_CHAIN_ID } from "./bitcoin/address.mjs";
+import { hasSecret, cosmosSecret, bitcoinSecret, vaultSecret } from "./secrets.mjs";
 import { shareInfo } from "./vaults.mjs";
 import {
   listWallets, listWalletBookRows, insertWatchWallet, setWalletMeta, setWalletOrder, deleteWallet,
@@ -43,7 +44,7 @@ import {
 
 export const KIND_LABEL = {
   eoa: "Wallet key", hl_agent: "Hyperliquid trading-only key", fast_vault: "Vultisig Fast Vault", secure_vault: "Vultisig Secure Vault",
-  scw: "Smart contract wallet", address: "Address only", cosmos: "Cosmos address", cosmos_key: "Cosmos key (Keplr)", thorchain: "THORChain address", exchange: "Exchange account",
+  scw: "Smart contract wallet", address: "Address only", cosmos: "Cosmos address", cosmos_key: "Cosmos key (Keplr)", thorchain: "THORChain address", bitcoin: "Bitcoin address", bitcoin_key: "Bitcoin key (Keplr)", exchange: "Exchange account",
 };
 export const ROLE_LABEL = { watch: "Watch", manual: "Manual", automated: "Automated" };
 
@@ -64,7 +65,8 @@ export function parseAddresses(text) {
     const a = raw.toLowerCase();
     if (!seen.has(a)) { seen.add(a); out.push(a); }
   }
-  return [...out, ...parseCosmosAddresses(text), ...parseThorAddresses(text)];
+  const bitcoin = [...new Set((String(text ?? "").toLowerCase().match(/\bbc1[02-9ac-hj-np-z]{11,71}\b/g) ?? []).filter(isBitcoinAddress))];
+  return [...out, ...parseCosmosAddresses(text), ...parseThorAddresses(text), ...bitcoin];
 }
 
 /** The roles an entry may take. */
@@ -73,7 +75,7 @@ export function rolesFor(entry) {
   // A vault signs only with its other party. For a Fast Vault that party is a server that answers to the password,
   // so once the owner has stored the password for unattended signing (vaults.mjs) it may be Automated.
   if (entry.is_vault) return entry.kind === "fast_vault" && entry.unattended ? ["manual", "automated"] : ["manual"];
-  if (entry.kind === "cosmos_key") return ["manual"];          // nothing automated runs on Cosmos
+  if (entry.kind === "cosmos_key" || entry.kind === "bitcoin_key") return ["manual"];          // nothing automated runs on Cosmos or Bitcoin
   if (entry.kind === "hl_agent" || entry.kind === "exchange") return ["automated"];
   return ["manual", "automated"];
 }
@@ -99,6 +101,9 @@ export function walletBook({ env = process.env } = {}) {
     } else if (r.is_cosmos_key) {
       if (kind !== "cosmos_key") { kind = "cosmos_key"; fix.kind = kind; }
       if (role !== "manual") { role = "manual"; fix.role = role; }
+    } else if (r.is_bitcoin_key) {
+      if (kind !== "bitcoin_key") { kind = "bitcoin_key"; fix.kind = kind; }
+      if (role !== "manual") { role = "manual"; fix.role = role; }
     } else if (r.has_key) {
       if (!address && w?.key) { try { address = privateKeyToAccount(w.key).address.toLowerCase(); fix.address = address; } catch {} }
       const rightKind = r.hl_account ? "hl_agent" : "eoa";
@@ -108,7 +113,7 @@ export function walletBook({ env = process.env } = {}) {
       if (!allowed.includes(role)) { role = kind === "hl_agent" || r.use_for_trading ? "automated" : "manual"; fix.role = role; }
     } else {
       // (A watched Cosmos address was being relabelled "address" here until 2026-11-28.)
-      const right = isThorAddress(address) ? "thorchain" : isCosmosAddress(address) ? "cosmos" : kind === "scw" ? "scw" : "address";
+      const right = isThorAddress(address) ? "thorchain" : isCosmosAddress(address) ? "cosmos" : isBitcoinAddress(address) ? "bitcoin" : kind === "scw" ? "scw" : "address";
       if (kind !== right) { kind = right; fix.kind = kind; }
       if (role !== "watch") { role = "watch"; fix.role = role; }
     }
@@ -118,13 +123,14 @@ export function walletBook({ env = process.env } = {}) {
       controller: r.controller ?? null,
       cosmos_address: r.is_vault ? shareInfo(r.id)?.cosmos_address ?? null : null,
       thor_address: r.is_vault ? shareInfo(r.id)?.thor_address ?? null : null,
+      btc_address: r.is_vault ? shareInfo(r.id)?.btc_address ?? null : null,
       trades_for: r.hl_account ?? null,                       // hl_agent: the account it trades for
-      can_sign: !!r.has_key || !!r.is_vault || !!r.is_cosmos_key,
-      key_missing: r.is_cosmos_key ? !hasSecret(cosmosSecret(r.id)) : !!w?.key_missing,
+      can_sign: !!r.has_key || !!r.is_vault || !!r.is_cosmos_key || !!r.is_bitcoin_key,
+      key_missing: r.is_cosmos_key ? !hasSecret(cosmosSecret(r.id)) : r.is_bitcoin_key ? !hasSecret(bitcoinSecret(r.id)) : !!w?.key_missing,
       is_vault: !!r.is_vault,
       unattended: !!r.is_vault && kind === "fast_vault" && hasSecret(vaultSecret(r.id)),   // a Fast Vault whose password is stored
       // What a signature takes: nothing (a key the app holds), the phone, or the vault password
-      signs_with: r.is_vault ? (kind === "secure_vault" ? "phone" : "password") : r.has_key || r.is_cosmos_key ? "key" : null,
+      signs_with: r.is_vault ? (kind === "secure_vault" ? "phone" : "password") : r.has_key || r.is_cosmos_key || r.is_bitcoin_key ? "key" : null,
       is_trading: !!r.use_for_trading && env.VAULT_ACTIVE !== "true",
       show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
       source: "wallets",
@@ -217,16 +223,16 @@ export function chooseTradingWallet(id, { env = process.env } = {}) {
  */
 export async function addWatchAddresses(text, { label = "", links = null, env = process.env } = {}) {
   const addresses = parseAddresses(text);
-  if (!addresses.length) throw new Error("No address found. Paste one or more 0x Cosmos (cosmos1…, osmo1…) or THORChain (thor1…) addresses.");
+  if (!addresses.length) throw new Error("No address found. Paste one or more 0x, Cosmos (cosmos1…, osmo1…), THORChain (thor1…) or Bitcoin (bc1…) addresses.");
   const known = new Map(walletBook({ env }).filter(e => e.address).map(e => [e.address, e]));
   const added = [], skipped = [];
   for (const [i, address] of addresses.entries()) {
     const there = known.get(address);
     if (there) { skipped.push({ address, reason: `already listed as ${there.name}` }); continue; }
     const cosmos = isCosmosAddress(address);
-    const thor = isThorAddress(address);
-    let kind = thor ? "thorchain" : cosmos ? "cosmos" : "address", controller = null;
-    if (links && !cosmos && !thor) {
+    const thor = isThorAddress(address), bitcoin = isBitcoinAddress(address);
+    let kind = thor ? "thorchain" : cosmos ? "cosmos" : bitcoin ? "bitcoin" : "address", controller = null;
+    if (links && !cosmos && !thor && !bitcoin) {
       try {
         const l = await links(address);
         if (l?.isContract) { kind = "scw"; controller = l.owners?.[0] ? lower(l.owners[0]) : null; }
@@ -234,7 +240,7 @@ export async function addWatchAddresses(text, { label = "", links = null, env = 
     }
     const base = String(label).trim().slice(0, 40);
     const name = base ? (addresses.length > 1 ? `${base} ${i + 1}` : base) : (kind === "scw" ? "Smart wallet " : "Watched ") + shortAddress(address);
-    const id = "watch-" + (cosmos || thor ? address.slice(-12) : address.slice(2, 14));
+    const id = "watch-" + (cosmos || thor || bitcoin ? address.slice(-12) : address.slice(2, 14));
     insertWatchWallet({ id, name, address, kind, controller });
     known.set(address, { name });
     added.push({ id, name, address, kind, controller });
@@ -381,7 +387,7 @@ export function portfolioEntries(book) {
   })).map(withThor);
 }
 
-const missingChainId = a => (a.startsWith("thor") ? 931000 : isCosmosAddress(a) ? 118000 : 1);
+const missingChainId = a => (a.startsWith("thor") ? 931000 : isCosmosAddress(a) ? 118000 : isBitcoinAddress(a) ? BTC_CHAIN_ID : 1);
 
 // Two readings of one network (a vault's own THORChain account, and what is recorded under its EVM address) as one
 function oneChainEach(chains) {
@@ -413,16 +419,17 @@ function withoutRepeats(out) {
 }
 
 /** `thorSide(address)` reads what THORChain records under an EVM address; left out, that is not asked. */
-export async function readEntries(entries, { env = process.env, evm = null, cosmos = null, thor = null, thorSide = null, vaultBalances = null, maxWaitMs } = {}) {
+export async function readEntries(entries, { env = process.env, evm = null, cosmos = null, thor = null, bitcoin = null, thorSide = null, vaultBalances = null, maxWaitMs } = {}) {
   const evmRead = evm ?? (async a => {
     if (!env.ALCHEMY_API_KEY) throw new Error("An Alchemy API key is needed to read this address (Settings)");
     return (await import("./evm/portfolio.mjs")).fetchWalletPortfolio(a, []);
   });
   const cosmosRead = cosmos ?? (async a => (await import("./cosmos/portfolio.mjs")).fetchCosmosPortfolio(a));
   const thorRead = thor ?? (async a => (await import("./thorchain/portfolio.mjs")).fetchThorchainPortfolio(a));
-  const addressesOf = e => [...new Set([e.address, e.cosmos_address, e.thor_address].filter(Boolean))];
+  const bitcoinRead = bitcoin ?? (async a => (await import("./bitcoin/portfolio.mjs")).fetchBitcoinPortfolio(a));
+  const addressesOf = e => [...new Set([e.address, e.cosmos_address, e.thor_address, e.btc_address].filter(Boolean))];
   const all = [...new Set(entries.flatMap(addressesOf))];
-  const fetcher = a => (isThorAddress(a) ? thorRead(a) : isCosmosAddress(a) ? cosmosRead(a) : evmRead(a));
+  const fetcher = a => (isThorAddress(a) ? thorRead(a) : isCosmosAddress(a) ? cosmosRead(a) : isBitcoinAddress(a) ? bitcoinRead(a) : evmRead(a));
   const evmAddresses = thorSide ? all.filter(a => a.startsWith("0x")) : [];
   const wait = maxWaitMs ? { maxWaitMs } : {};
   const [got, side] = await Promise.all([

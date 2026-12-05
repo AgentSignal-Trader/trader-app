@@ -29,6 +29,7 @@
     "@x402/core": "^2.9.0",
     "@x402/evm": "^2.9.0",
     "better-sqlite3": "^11.0.0",
+    "bitcoinjs-lib": "7.0.5",
     "cosmjs-types": "^0.11.0",
     "decimal.js": "^10.6.0",
     "marked": "^17.0.5",

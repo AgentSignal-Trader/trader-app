@@ -28,9 +28,12 @@ import * as senders from "./senders.mjs";
 import { uniswapProvider } from "./providers/uniswap.mjs";
 import { swapkitProvider } from "./providers/swapkit.mjs";
 import { osmosisProvider } from "./providers/osmosis.mjs";
+import { thorchainProvider } from "./providers/thorchain.mjs";
 
 /** Every backend the page can use. Add a provider here and it is quoted automatically. */
-export const PROVIDERS = [uniswapProvider, swapkitProvider, osmosisProvider];
+export const PROVIDERS = [uniswapProvider, swapkitProvider, thorchainProvider, osmosisProvider];
+/** Share of the input that does not arrive (fees and price impact): the page warns from the first, and a swap needs the owner's tick from the second. */
+export const FEE_WARN_PCT = 10, FEE_CONSENT_PCT = 30;
 const QUOTE_TIMEOUT_MS = 12_000, QUOTE_TTL_MS = 5 * 60_000;
 const DOLLARS = new Set(["USDC", "USDT", "USDG", "DAI"]);
 const PENDING_FILE = () => resolve(DATA_DIR, "swap-pending.json");
@@ -63,10 +66,11 @@ export async function config(deps = {}) {
   for (const c of CHAINS) {
     if (c.kind === "evm") own[c.key] = list.evm.map(s => ({ name: s.name, address: s.address }));
     if (c.kind === "cosmos") own[c.key] = list.cosmos.map(s => ({ name: s.name, address: senders.senderAddress(s, c.key) })).filter(s => s.address);
+    if (c.key === "bitcoin") own[c.key] = (list.bitcoin ?? []).map(s => ({ name: s.name, address: s.address }));
   }
   return {
     chains: CHAINS.map(publicChain), assets: ASSETS.map(publicAsset), senders: list, own,
-    fee_bips: SWAP_FEE_BIPS, dry_run: process.env.TRADER_DRY_RUN === "1",
+    fee_bips: SWAP_FEE_BIPS, fee_warn_pct: FEE_WARN_PCT, fee_consent_pct: FEE_CONSENT_PCT, dry_run: process.env.TRADER_DRY_RUN === "1",
     pending: publicPending(loadPending(deps)),
   };
 }
@@ -85,6 +89,8 @@ const publicRoute = (r, i, to) => ({
   steps: r.steps.map(s => ({ label: s.label, amount_out: s.amountOut != null && s.asset ? `${fmtAmount(s.amountOut, s.asset.decimals)} ${s.asset.symbol}` : null })),
   gas_usd: r.gasUsd ?? null, price_impact_pct: r.priceImpactPct ?? null,
   our_fee: r.ourFee ? `${fmtAmount(r.ourFee.amount, r.ourFee.asset.decimals)} ${r.ourFee.asset.symbol}` : null,
+  fee_pct: r.feePct != null && Number.isFinite(r.feePct) ? Math.round(r.feePct * 10) / 10 : null,
+  payout_fee: r.payoutFee ? `${fmtAmount(r.payoutFee.amount, r.payoutFee.asset.decimals)} ${r.payoutFee.asset.symbol}` : null,
   eta_seconds: r.etaSeconds, needs: r.needs.map(n => (n.kind === "gas" ? { kind: "gas", chain: getChain(n.chain).name } : n)),
 });
 
@@ -218,7 +224,7 @@ const signing = () => [...jobs.values()].find(j => j.status === "running" && !j.
 
 /**
  * Start a quoted swap.
- *   { quote_id, index, wallet, password, remember, destination, source_address, confirm: "SWAP" }
+ *   { quote_id, index, wallet, password, remember, destination, source_address, fee_ok, confirm: "SWAP" }
  * → the job, to be followed with getJob.
  */
 export async function start(body, deps = {}) {
@@ -229,6 +235,8 @@ export async function start(body, deps = {}) {
   const route = q.routes[Number(body.index)], req = q.req;
   if (!route) throw new Error("That route is not in the quote.");
   const provider = (deps.providers ?? PROVIDERS).find(p => p.id === route.provider);
+  // A swap that loses this much to fees goes ahead only when the owner has said so for this route.
+  if (route.feePct >= FEE_CONSENT_PCT && body.fee_ok !== true) throw new Error(`Fees take about ${Math.round(route.feePct)}% of this swap. Tick the box to go ahead anyway.`);
   if (signing()) throw new Error("Another swap is still running. Wait for it to finish, or stop it first.");
   const fromChain = getChain(req.from.chain), toChain = getChain(req.to.chain);
   const list = await (deps.listSenders ?? senders.listSenders)(deps);
@@ -237,7 +245,7 @@ export async function start(body, deps = {}) {
 
   let selfDest = null;                                    // the paying wallet's own address on the receiving chain, when it has one
   const ctx = {
-    signal: job.abort.signal, slippagePct: req.slippagePct, evm: null,
+    signal: job.abort.signal, slippagePct: req.slippagePct, evm: null, bitcoin: null,
     cosmos: () => { throw new Error("Choose a Cosmos wallet to pay from first."); },
     destinationAddress: null, sourceAddress: null,
     record: row => recordRow(row, deps),
@@ -245,7 +253,19 @@ export async function start(body, deps = {}) {
     clearPending: () => clearPending(deps),
   };
 
-  if (fromChain.signs === "evm") {
+  if (route.needs.some(n => n.kind === "bitcoin-wallet")) {
+    // A payment with a memo, which only a wallet in the app can make (a deposit from outside cannot carry one)
+    const pick = (list.bitcoin ?? []).find(s => s.id === body.wallet);
+    if (!pick) fail("Choose a Bitcoin wallet in this app to pay from. Add one in Settings → Wallets.");
+    if (pick.kind !== "key" && !job.vaults) job.vaults = await import("../vaults.mjs");
+    const needsPw = pick.kind === "fast_vault" || (pick.kind === "secure_vault" && pick.encrypted);
+    if (needsPw && !body.password && !pick.remembered) fail(pick.kind === "fast_vault" ? "Enter the vault password." : "This share is encrypted. Enter its password.");
+    try { ctx.bitcoin = await (deps.bitcoinSender ?? senders.bitcoinSender)(pick.id, { password: body.password || "", remember: !!body.remember, signal: job.abort.signal, onVaultJob: id => { job.vault_job_id = id; } }, deps); }
+    catch (e) { fail(firstLine(e)); }
+    job.signer = { kind: pick.kind, name: pick.name, other: pick.other ?? null, mine: pick.mine ?? null };
+    const held = await (deps.balanceOf ?? senders.balanceOf)(req.from, pick.address).catch(() => null);
+    if (held != null && held < req.amount) fail(`${pick.name} holds ${fmtAmount(held, req.from.decimals)} ${req.from.symbol} in confirmed coins, less than this swap needs. Nothing was sent.`);
+  } else if (fromChain.signs === "evm") {
     const pick = list.evm.find(s => s.id === body.wallet);
     if (!pick) fail("Choose a wallet to pay from.");
     if (!pick.chains.includes(fromChain.key)) fail(`${pick.name} cannot sign on ${fromChain.name}.`);
@@ -274,8 +294,8 @@ export async function start(body, deps = {}) {
   if (body.destination) {
     const dest = String(body.destination).trim();
     if (!validAddress(toChain, dest)) fail(`That is not a ${toChain.name} address.`);
-    // Only SwapKit sends anywhere but the paying wallet; the others would ignore the field, which must not pass silently.
-    if (route.provider !== "swapkit" && dest.toLowerCase() !== String(selfDest ?? "").toLowerCase()) fail("This route pays the wallet that sends. To receive at another address, send it on afterwards.");
+    // Only SwapKit and THORChain send anywhere but the paying wallet; the others would ignore the field, which must not pass silently.
+    if (!provider.paysElsewhere && dest.toLowerCase() !== String(selfDest ?? "").toLowerCase()) fail("This route pays the wallet that sends. To receive at another address, send it on afterwards.");
     ctx.destinationAddress = dest;
   }
   if (route.needs.some(n => n.kind === "recipient") && !ctx.destinationAddress) fail(`Enter the ${toChain.name} address to receive ${req.to.symbol}.`);
@@ -304,7 +324,7 @@ export async function balance({ asset, wallet }, deps = {}) {
   const a = assetFrom(asset);
   if (!a) throw new Error("Unknown token.");
   const chain = getChain(a.chain), list = await (deps.listSenders ?? senders.listSenders)(deps);
-  const pick = (chain.kind === "evm" ? list.evm : chain.kind === "cosmos" ? list.cosmos : []).find(s => s.id === wallet);
+  const pick = (chain.kind === "evm" ? list.evm : chain.kind === "cosmos" ? list.cosmos : chain.key === "bitcoin" ? list.bitcoin ?? [] : []).find(s => s.id === wallet);
   if (!pick) return { balance: null };
   const raw = await (deps.balanceOf ?? senders.balanceOf)(a, senders.senderAddress(pick, chain.key));
   return raw == null ? { balance: null } : { balance: fromUnits(raw, a.decimals), raw: String(raw) };

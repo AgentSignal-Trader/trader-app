@@ -9,6 +9,7 @@
  * site's own routes, which hold the keys on the server:
  *   /api/uniswap/trade/{quote,approval,swap}     Uniswap's Trading API
  *   /api/swap/swapkit/{quote,swap,track}         SwapKit
+ *   /api/swap/thorchain/{quote,track}            THORChain direct (no key; the site sets the affiliate)
  *   /api/swap/tokens                             the token search
  * This app's shapes were ported from those routes, so the answers are the same. On the Uniswap
  * routes the site sets who is paid the fee; this app only says how much (`feeBips`).
@@ -148,6 +149,7 @@ export async function swapkitQuote({ sellAsset, buyAsset, sellAmount, slippagePc
     routeId: r.routeId, providers: r.providers ?? [], expectedBuyAmount: r.expectedBuyAmount,
     fees: (r.fees ?? []).map(f => ({ type: f.type, amount: f.amount, amountBps: f.amountBps, asset: f.asset })),
     estimatedTime: { total: r.estimatedTime?.total }, txHint: r.txHint, tags: r.meta?.tags ?? [],
+    totalSlippageBps: typeof r.totalSlippageBps === "number" ? r.totalSlippageBps : undefined,
   }));
   // Why each provider that offered nothing declined (amount too small, no liquidity…).
   const declined = [...new Set((data.providerErrors ?? []).map(e => (typeof e?.message === "string" ? e.message : "")).filter(Boolean))];
@@ -171,6 +173,22 @@ export async function swapkitSwap({ routeId, sourceAddress, destinationAddress, 
     txType: data.txType, tx: data.tx ?? null, approvalTx: data.approvalTx ?? null, expectedBuyAmount: data.expectedBuyAmount,
     targetAddress: data.targetAddress, depositChannelId: data.meta?.providerDepositChannelId, depositChannelExpiration: data.meta?.depositChannelExpiration,
   };
+}
+
+/**
+ * A direct THORChain quote from the site (toknwrks lib/thorchain/swap.ts). Amounts are in THORChain's 1e8 units
+ * whatever the asset's decimals. With `destination` the answer also carries inboundAddress, memo and expiry.
+ * → { expectedAmountOut, affiliateFee, slippageBps, etaSeconds, totalFees, outboundFee, minAmountIn, inboundAddress?, memo?, expiry? }
+ */
+export async function thorQuote(ask, deps = {}) {
+  const d = await site("POST", "/api/swap/thorchain/quote", ask, deps);
+  if (!/^\d+$/.test(String(d.expectedAmountOut ?? ""))) throw new ApiError("THORChain returned no amount.", 502);
+  return d;
+}
+/** Where a direct THORChain swap stands, by its source transaction. → { status: pending | completed | refunded, observed } */
+export async function thorTrack({ hash }, deps = {}) {
+  const d = await site("POST", "/api/swap/thorchain/track", { hash }, deps);
+  return { status: d.status, observed: !!d.observed };
 }
 
 /** Status of a swap by its source-chain transaction ({ hash, chainId }) or its deposit channel ({ depositChannelId }). */

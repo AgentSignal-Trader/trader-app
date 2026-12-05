@@ -102,7 +102,7 @@ function swapPageClient() {
   const s = { from: null, to: null, amount: "", wallet: "", sourceAddress: "", dest: "", destCustom: false, slip: "1", quote: null, routeIndex: 0, quoting: false, quoteError: "", balance: null, seq: 0 };
   const chain = key => cfg.chains.find(c => c.key === key);
   const assetsOn = key => cfg.assets.filter(a => a.chain === key);
-  const sendersFor = c => (c.signs === "evm" ? cfg.senders.evm : c.signs === "cosmos" ? cfg.senders.cosmos : []).filter(w => w.chains.indexOf(c.key) >= 0);
+  const sendersFor = c => (c.signs === "evm" ? cfg.senders.evm : c.signs === "cosmos" ? cfg.senders.cosmos : c.key === "bitcoin" ? cfg.senders.bitcoin || [] : []).filter(w => w.chains.indexOf(c.key) >= 0);
   const sender = () => { const c = chain(s.from.chain); return sendersFor(c).find(w => w.id === s.wallet) || null; };
   const save = () => { try { localStorage.setItem("swapPair", JSON.stringify({ from: s.from, to: s.to, wallet: s.wallet, slip: s.slip })); } catch (e) {} };
 
@@ -120,12 +120,15 @@ function swapPageClient() {
     return own.length ? own[0].address : "";
   }
 
+  const needsBtcWallet = r => !!r && r.needs.some(n => n.kind === "bitcoin-wallet");
   function draw() {
     const fc = chain(s.from.chain), tc = chain(s.to.chain), wallets = sendersFor(fc), w = sender();
     const q = s.quote, route = q && q.routes[s.routeIndex];
     const own = cfg.own[tc.key] || [];
     if (!s.destCustom) s.dest = defaultDest();
-    const walletHtml = fc.signs === "deposit"
+    // Bitcoin: a wallet in the app pays THORChain routes (with the memo); without one, only a deposit from outside
+    if (fc.key === "bitcoin" && w) s.sourceAddress = w.address;
+    const walletHtml = fc.signs === "deposit" && !wallets.length
       ? '<input class="sw-text" id="swSource" placeholder="Your own ' + esc(fc.name) + ' address (refunds go there)" value="' + esc(s.sourceAddress) + '">'
       : fc.signs === "none" ? '<div class="sw-note warn" style="margin-top:0.45rem">The app holds no ' + esc(fc.name) + " wallet. " + esc(s.from.symbol) + " can be received here, not paid from here.</div>"
       : wallets.length ? '<button type="button" class="sw-sel" id="swWalletBtn">' + (w ? esc(w.name) + " · " + esc(short(w.address)) : "Choose a wallet") + " ▾</button>"
@@ -144,6 +147,7 @@ function swapPageClient() {
         + (r.gas_usd != null ? "<span>network fee about $" + Number(r.gas_usd).toFixed(2) + "</span>" : "")
         + (r.price_impact_pct != null ? "<span" + (r.price_impact_pct > 2 ? ' class="sw-warn"' : "") + ">price impact " + Number(r.price_impact_pct).toFixed(2) + "%</span>" : "")
         + (r.our_fee ? "<span>fee " + esc(r.our_fee) + "</span>" : "")
+        + (r.fee_pct != null && r.fee_pct >= cfg.fee_warn_pct ? '<span class="sw-warn">fees take about ' + Math.round(r.fee_pct) + "%</span>" : "")
         + r.needs.filter(n => n.kind === "gas").map(n => '<span class="sw-warn">needs gas on ' + esc(n.chain) + "</span>").join("")
         + "</div></button>").join("")
         + q.errors.map(e => '<div class="sw-note ' + (q.routes.length ? "info" : "warn") + '">' + esc(e.provider) + ": " + esc(e.message) + "</div>").join("");
@@ -153,7 +157,7 @@ function swapPageClient() {
     let why = "";
     if (cfg.dry_run) why = "Dry-run mode: nothing is signed";
     else if (!route) why = s.amount ? (s.quoting ? "Getting quotes…" : "No route") : "Enter an amount";
-    else if (fc.signs === "evm" || fc.signs === "cosmos") { if (!w) why = "No wallet to pay from"; else if (over) why = "More than the wallet holds"; }
+    else if (fc.signs === "evm" || fc.signs === "cosmos" || needsBtcWallet(route)) { if (!w) why = needsBtcWallet(route) ? "This route needs a Bitcoin wallet in the app" : "No wallet to pay from"; else if (over) why = "More than the wallet holds"; }
     if (!why && route && route.needs.some(n => n.kind === "recipient") && !s.dest) why = "Enter where to receive";
 
     $("swCard").innerHTML =
@@ -255,7 +259,7 @@ function swapPageClient() {
       + own.map((o, i) => '<button type="button" class="sw-tok' + (!s.destCustom && o.address === s.dest ? " on" : "") + '" data-i="' + i + '"><span class="sw-dot">' + esc(o.name.slice(0, 1).toUpperCase()) + "</span><span>" + esc(o.name) + "<small>" + esc(short(o.address)) + "</small></span></button>").join("")
       + '<p style="margin:0.9rem 0 0">Another ' + esc(tc.name) + ' address</p><input class="sw-text" id="swDestIn" autocomplete="off" spellcheck="false" placeholder="' + esc(tc.name) + ' address" value="' + esc(s.destCustom ? s.dest : "") + '">'
       + '<p id="swDestErr" class="sw-bad" style="display:none;margin:0.4rem 0 0"></p>'
-      + '<p style="margin:0.6rem 0 0;font-size:0.74rem;color:rgba(255,255,255,0.45)">Only routes through SwapKit can pay an address other than the wallet that sends. A wrong address cannot be undone.</p>',
+      + '<p style="margin:0.6rem 0 0;font-size:0.74rem;color:rgba(255,255,255,0.45)">Only routes through SwapKit or THORChain can pay an address other than the wallet that sends. A wrong address cannot be undone.</p>',
       closeBtn() + goBtn("swDestUse", "Use this address"));
     b.querySelectorAll("[data-i]").forEach(el => el.addEventListener("click", () => { s.dest = own[Number(el.getAttribute("data-i"))].address; s.destCustom = false; close(); draw(); }));
     const use = () => {
@@ -297,31 +301,36 @@ function swapPageClient() {
 
   function review() {
     const q = s.quote, route = q.routes[s.routeIndex], fc = chain(s.from.chain), tc = chain(s.to.chain), w = sender();
-    if (fc.signs === "deposit" && !new RegExp(fc.addressPattern).test(s.sourceAddress)) { box("Your " + fc.name + " address", "<p>Enter your own " + esc(fc.name) + " address under From first. If the swap cannot complete, the refund goes there.</p>", closeBtn("Close")); return; }
-    const vault = w && (w.kind === "fast_vault" || w.kind === "secure_vault");
+    const byDeposit = fc.signs === "deposit" && !needsBtcWallet(route);
+    if (byDeposit && !new RegExp(fc.addressPattern).test(s.sourceAddress)) { box("Your " + fc.name + " address", "<p>Enter your own " + esc(fc.name) + " address under From first. If the swap cannot complete, the refund goes there.</p>", closeBtn("Close")); return; }
+    const vault = !byDeposit && w && (w.kind === "fast_vault" || w.kind === "secure_vault");
     const needsPw = vault && (w.kind === "fast_vault" || w.encrypted) && !(w.remembered > 0);
     const signs = route.steps.length;
+    const heavy = route.fee_pct != null && route.fee_pct >= cfg.fee_warn_pct, consent = heavy && route.fee_pct >= cfg.fee_consent_pct;
     const b = box("Review swap", "<dl>"
       + "<dt>Pay</dt><dd>" + esc(q.amount) + " " + esc(q.from.symbol) + " on " + esc(fc.name) + "</dd>"
       + "<dt>Receive about</dt><dd>" + esc(route.amount_out_text) + " " + esc(q.to.symbol) + " on " + esc(tc.name) + "</dd>"
       + "<dt>Through</dt><dd>" + esc(route.via.filter((v, k, a) => a.indexOf(v) === k).join(" + ")) + "</dd>"
-      + "<dt>From</dt><dd>" + (fc.signs === "deposit" ? "your own wallet, by paying a deposit address" : esc(w.name) + " · " + esc(short(w.address))) + "</dd>"
+      + "<dt>From</dt><dd>" + (byDeposit ? "your own wallet, by paying a deposit address" : esc(w.name) + " · " + esc(short(w.address))) + "</dd>"
       + (s.dest ? "<dt>Receive at</dt><dd>" + esc(s.dest) + "</dd>" : "")
       + (route.our_fee ? "<dt>Fee</dt><dd>" + esc(route.our_fee) + "</dd>" : "")
       + "<dt>Limit</dt><dd>" + esc(s.slip) + "%</dd></dl>"
       + (route.steps.length > 1 ? "<p>" + signs + " steps, each its own transaction, each sized by what the one before delivered:</p><ol style=\"margin:0 0 0.8rem 1.1rem;padding:0\">" + route.steps.map(st => "<li>" + esc(st.label) + "</li>").join("") + "</ol>" : "")
       + "<p>The price is asked again when each step is signed. An allowance, where one is needed, is for this amount only and is one more transaction.</p>"
-      + (fc.signs === "deposit" ? '<p class="sw-warn">Next you are shown an address and an exact amount to pay from your own wallet. Nothing leaves this app.</p>' : "")
+      + (heavy ? '<p class="sw-warn"><strong>Fees take about ' + Math.round(route.fee_pct) + "% of this swap.</strong>" + (route.payout_fee ? " " + esc(route.payout_fee) + " of that is a flat network fee for paying out on " + esc(tc.name) + ", the same whatever the size: a larger swap loses a smaller share." : "") + "</p>" : "")
+      + (consent ? '<label style="display:flex;align-items:flex-start;gap:0.45rem;font-size:0.78rem;color:#d9fbfd;cursor:pointer;margin-bottom:0.7rem"><input type="checkbox" id="swFeeOk" style="accent-color:#A8F1F7;margin-top:0.15rem">I understand that about ' + Math.round(route.fee_pct) + "% of this swap goes to fees, and want to go ahead.</label>" : "")
+      + (byDeposit ? '<p class="sw-warn">Next you are shown an address and an exact amount to pay from your own wallet. Nothing leaves this app.</p>' : "")
       + (w && w.kind === "secure_vault" ? '<p class="sw-warn">Each transaction is approved on ' + esc(w.other || "the vault's other device") + ", which shows it, co-signs it and sends it. A QR code appears here for each one." + (signs > 1 ? "" : "") + "</p>" : "")
       + (needsPw ? '<label style="display:block;font-size:0.75rem;color:rgba(255,255,255,0.55)">' + (w.kind === "fast_vault" ? "Vault password" : "Password of this share") + '<input type="password" class="sw-search" id="swPw" autocomplete="off" style="margin-top:0.25rem"></label><label style="display:flex;align-items:center;gap:0.4rem;font-size:0.74rem;color:rgba(255,255,255,0.55);cursor:pointer"><input type="checkbox" id="swKeep"> Remember it for 10 minutes. Kept in this app\'s memory only, never saved.</label>' : "")
       + '<p id="swErr" class="sw-bad" style="display:none"></p>',
-      closeBtn() + goBtn("swConfirm", fc.signs === "deposit" ? "Open deposit address" : "Swap"));
-    const go = b.querySelector("#swConfirm");
+      closeBtn() + goBtn("swConfirm", byDeposit ? "Open deposit address" : "Swap"));
+    const go = b.querySelector("#swConfirm"), feeOk = b.querySelector("#swFeeOk");
+    if (feeOk) { go.disabled = true; feeOk.addEventListener("change", () => { go.disabled = !feeOk.checked; }); }
     go.addEventListener("click", async () => {
       go.disabled = true; go.textContent = "Starting…";
       const pw = b.querySelector("#swPw"), keep = b.querySelector("#swKeep");
-      const r = await post("/api/swap/start", { quote_id: q.quote_id, index: route.index, wallet: s.wallet, password: pw ? pw.value : "", remember: !!(keep && keep.checked), destination: s.dest || "", source_address: s.sourceAddress, confirm: "SWAP" });
-      if (!r.ok) { go.disabled = false; go.textContent = fc.signs === "deposit" ? "Open deposit address" : "Swap"; const e = b.querySelector("#swErr"); e.style.display = "block"; e.textContent = r.error || "Could not start"; return; }
+      const r = await post("/api/swap/start", { quote_id: q.quote_id, index: route.index, wallet: s.wallet, password: pw ? pw.value : "", remember: !!(keep && keep.checked), destination: s.dest || "", source_address: s.sourceAddress, fee_ok: !!(feeOk && feeOk.checked), confirm: "SWAP" });
+      if (!r.ok) { go.disabled = false; go.textContent = byDeposit ? "Open deposit address" : "Swap"; const e = b.querySelector("#swErr"); e.style.display = "block"; e.textContent = r.error || "Could not start"; return; }
       s.quote = null; follow(r.job);
     });
     const pw = b.querySelector("#swPw"); if (pw) pw.focus();

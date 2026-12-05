@@ -113,6 +113,7 @@ export function makeSwapkitProvider(deps = {}) {
   return {
     id: "swapkit",
     label: "SwapKit",
+    paysElsewhere: true,
     supports: (from, to) => !!from.swapkit && !!to.swapkit && from.id !== to.id && getChain(from.chain).signs !== "none",
 
     async quote(req) {
@@ -132,11 +133,15 @@ export function makeSwapkitProvider(deps = {}) {
         const via = [...new Set(r.providers.map(p => PROVIDER_LABEL[p] ?? p))];
         const affiliate = r.fees.find(f => f.type === "affiliate" && Number(f.amount) > 0);
         const feeAsset = affiliate && findAssetBySwapkit(affiliate.asset);
+        const outbound = r.fees.find(x => x.type === "outbound" && Number(x.amount) > 0), outboundAsset = outbound && findAssetBySwapkit(outbound.asset);
         return {
           provider: "swapkit", via,
           amountOut: toBase(r.expectedBuyAmount, req.to.decimals),
           steps: [{ label: `${signs === "deposit" ? "Send" : "Swap"} ${req.from.symbol} to ${req.to.symbol} through ${via.join(" + ")}` }],
           ourFee: affiliate && feeAsset ? { amount: toBase(affiliate.amount, feeAsset.decimals), asset: feeAsset, bips: affiliate.amountBps ?? 0 } : undefined,
+          // Everything that does not arrive, fees and price impact together, as SwapKit reports it (negative = a loss).
+          feePct: typeof r.totalSlippageBps === "number" && r.totalSlippageBps < 0 ? -r.totalSlippageBps / 100 : undefined,
+          payoutFee: outbound && outboundAsset ? { amount: toBase(outbound.amount, outboundAsset.decimals), asset: outboundAsset } : undefined,
           etaSeconds: Math.round(r.estimatedTime?.total ?? 60),
           needs: [wallet, { kind: "recipient" }],
           raw: { routeId: r.routeId },

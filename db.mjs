@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "fs";
 import { resolve } from "path";
 import { DATA_DIR } from "./paths.mjs";
-import { getSecret, setSecret, deleteSecret, walletSecret, cosmosSecret, secretStoreKind } from "./secrets.mjs";
+import { getSecret, setSecret, deleteSecret, walletSecret, cosmosSecret, bitcoinSecret, secretStoreKind } from "./secrets.mjs";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -613,7 +613,9 @@ export const KEY_VAULT = "vault";
 // name and is never returned by anything here: a Cosmos key handed to code that
 // signs EVM transactions would sign them, from an address its owner never used.
 export const KEY_COSMOS = "cosmos-key";
-const NO_KEY_SQL = `('${KEY_NONE}', '${KEY_VAULT}', '${KEY_COSMOS}')`;
+// A Bitcoin key wallet (bitcoin/keys.mjs): the same rule, for the same reason.
+export const KEY_BITCOIN = "bitcoin-key";
+const NO_KEY_SQL = `('${KEY_NONE}', '${KEY_VAULT}', '${KEY_COSMOS}', '${KEY_BITCOIN}')`;
 //   sort_order  the owner's order for the list (drag to reorder); NULL = after the ordered ones, oldest first
 for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT", "sort_order INTEGER"]) {
   try { db.exec(`ALTER TABLE wallets ADD COLUMN ${col}`); } catch {}
@@ -627,7 +629,7 @@ export function listWalletRowsRaw() {
 /** Every row, watched ones included, with the key column left out. For the wallet list. */
 export function listWalletBookRows() {
   return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at, daily_buy_limit_usd,
-                            (key NOT IN ${NO_KEY_SQL}) AS has_key, (key = '${KEY_VAULT}') AS is_vault, (key = '${KEY_COSMOS}') AS is_cosmos_key
+                            (key NOT IN ${NO_KEY_SQL}) AS has_key, (key = '${KEY_VAULT}') AS is_vault, (key = '${KEY_COSMOS}') AS is_cosmos_key, (key = '${KEY_BITCOIN}') AS is_bitcoin_key
                      FROM wallets ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC`).all();
 }
 
@@ -662,6 +664,17 @@ export function insertCosmosKeyWallet({ id, name, address }) {
 }
 export function getCosmosKeyRow(id) {
   return db.prepare(`SELECT id, name, address FROM wallets WHERE id = ? AND key = '${KEY_COSMOS}'`).get(id) ?? null;
+}
+
+/** A Bitcoin key wallet. The key itself goes to the Keychain (bitcoin/keys.mjs), not here. The address keeps its case. */
+export function insertBitcoinKeyWallet({ id, name, address }) {
+  db.prepare(`
+    INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address)
+    VALUES (?, ?, ?, 0, 1, 0, 'bitcoin_key', 'manual', ?)
+  `).run(id, name, KEY_BITCOIN, String(address));
+}
+export function getBitcoinKeyRow(id) {
+  return db.prepare(`SELECT id, name, address FROM wallets WHERE id = ? AND key = '${KEY_BITCOIN}'`).get(id) ?? null;
 }
 
 /** Record what the wallet list worked out or the owner chose. Only the given fields change. */
@@ -721,6 +734,7 @@ export function getWallet(id) {
   if (row?.key === KEY_NONE) return { ...row, key: null, watch_only: true };
   if (row?.key === KEY_VAULT) return { ...row, key: null, vault: true };
   if (row?.key === KEY_COSMOS) return { ...row, key: null, cosmos_key: true };
+  if (row?.key === KEY_BITCOIN) return { ...row, key: null, bitcoin_key: true };
   return withKey(row);
 }
 
@@ -728,6 +742,7 @@ export function deleteWallet(id) {
   db.prepare("DELETE FROM wallets WHERE id = ?").run(id);
   try { deleteSecret(walletSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for wallet ${id}: ${e.message}`); }
   try { deleteSecret(cosmosSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for Cosmos wallet ${id}: ${e.message}`); }
+  try { deleteSecret(bitcoinSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for Bitcoin wallet ${id}: ${e.message}`); }
 }
 
 export function updateWalletFlags(id, flags) {
@@ -745,6 +760,7 @@ export function setTradingWallet(id) {
   const row = db.prepare("SELECT key FROM wallets WHERE id = ?").get(id);
   if (row?.key === KEY_NONE) throw new Error("A watched address has no key, so it cannot be the trading wallet.");
   if (row?.key === KEY_VAULT) throw new Error("This vault needs its other device for every signature, so strategies cannot trade with it unattended.");
+  if (row?.key === KEY_BITCOIN) throw new Error("A Bitcoin wallet cannot be the trading wallet: strategies trade on Hyperliquid and the exchanges, not on Bitcoin.");
   if (row?.key === KEY_COSMOS) throw new Error("A Cosmos wallet cannot be the trading wallet: strategies trade on Hyperliquid and the exchanges, not on Cosmos.");
   db.prepare("UPDATE wallets SET use_for_trading = 0").run();
   db.prepare("UPDATE wallets SET use_for_trading = 1 WHERE id = ?").run(id);

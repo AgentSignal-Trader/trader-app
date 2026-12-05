@@ -9,6 +9,8 @@
  *                 and the vault password, then sent by this app.
  *   secure_vault  a Secure Vault share: the owner's other device shows the transaction,
  *                 co-signs it and SENDS it (see vaults.mjs). One approval per transaction.
+ * Bitcoin wallets (2026-12-05): Bitcoin key wallets (bitcoin/keys.mjs) and vault shares that have a Bitcoin
+ * address. They pay a THORChain swap: one payment with the memo (bitcoin/memo-payment.mjs, bitcoin/vault-pay.mjs).
  * Cosmos wallets: Keplr-key wallets, and the older Vultisig vault (id "vultisig") on the
  * chains its SDK derives a key for. Vault shares do not sign on Cosmos here.
  *
@@ -48,7 +50,7 @@ export async function listSenders(deps = {}) {
   const vaults = deps.vaults ?? await import("../vaults.mjs");
   const env = deps.env ?? process.env;
   const evmKeys = CHAINS.filter(c => c.kind === "evm").map(c => c.key);
-  const evm = [], cosmos = [];
+  const evm = [], cosmos = [], bitcoin = [];
   for (const w of db.listWallets()) {
     if (w.hl_account || !w.key) continue;                              // a Hyperliquid trading-only key holds nothing on chain
     try { evm.push({ id: w.id, name: w.name, address: privateKeyToAccount(w.key).address.toLowerCase(), kind: "key", chains: evmKeys }); } catch { /* not an EVM key */ }
@@ -63,11 +65,13 @@ export async function listSenders(deps = {}) {
         mine: info.localPartyId ?? "", other: (info.signers ?? []).filter(s => s !== info.localPartyId).join(", "),
         chains: CHAINS.filter(c => c.kind === "evm" && c.vault).map(c => c.key),
       });
+      if (info.btc_address) bitcoin.push({ ...evm[evm.length - 1], address: info.btc_address, chains: ["bitcoin"] });
     }
+    if (r.is_bitcoin_key) bitcoin.push({ id: r.id, name: r.name, address: r.address, kind: "key", chains: ["bitcoin"] });
     if (r.is_cosmos_key) cosmos.push({ id: r.id, name: r.name, address: r.address, kind: "key", chains: ["cosmoshub", "osmosis"] });
   }
   if (env.VAULT_COSMOS_ADDRESS && env.VULT_FILE_PATH) cosmos.push({ id: "vultisig", name: "Vultisig vault", address: env.VAULT_COSMOS_ADDRESS, kind: "vault", chains: ["cosmoshub", "osmosis"] });
-  return { evm, cosmos };
+  return { evm, cosmos, bitcoin };
 }
 
 /** The address a sender pays from on a chain (a Cosmos account has one per chain). */
@@ -75,6 +79,7 @@ export function senderAddress(sender, chainKey) {
   const chain = getChain(chainKey);
   if (chain.kind === "evm") return sender.address;
   if (chain.kind === "cosmos") return cosmosAddressFor(sender.address, chain.key === "cosmoshub" ? "cosmos" : "osmo");
+  if (chain.key === "bitcoin") return sender.address;
   return null;
 }
 
@@ -226,6 +231,40 @@ export async function evmSender(walletId, ctx = {}, deps = {}) {
   };
 }
 
+/**
+ * Something that pays from one Bitcoin wallet.
+ * → { id, name, address, kind, pay({ to, amount (sats), memo, minFeeRate, label }) → { txid } }   throws; InFlightError when it may still land
+ */
+export async function bitcoinSender(walletId, ctx = {}, deps = {}) {
+  const pick = (await (deps.listSenders ?? listSenders)(deps)).bitcoin.find(s => s.id === String(walletId));
+  if (!pick) throw new Error("That wallet cannot pay on Bitcoin.");
+  const base = { id: pick.id, name: pick.name, address: pick.address, kind: pick.kind };
+  if (pick.kind === "key") {
+    const signer = await (deps.bitcoinKeys ?? await import("../bitcoin/keys.mjs")).bitcoinSigner(pick.id);
+    const { payWithMemo } = deps.memoPayment ?? await import("../bitcoin/memo-payment.mjs");
+    return { ...base, pay: async p => ({ txid: (await payWithMemo({ from: signer.address, to: p.to, amount: p.amount, memo: p.memo, minFeeRate: p.minFeeRate }, signer.signPsbt, deps)).txid }) };
+  }
+  const vaults = deps.vaults ?? await import("../vaults.mjs");
+  const { bitcoinVaultRun } = deps.vaultPay ?? await import("../bitcoin/vault-pay.mjs");
+  return {
+    ...base,
+    async pay(p) {
+      const pub = vaults.startSigning({ id: pick.id, password: ctx.password || "", remember: !!ctx.remember, purpose: p.label, run: bitcoinVaultRun({ from: pick.address, to: p.to, amount: p.amount, memo: p.memo, minFeeRate: p.minFeeRate }, deps) });
+      ctx.onVaultJob?.(pub.id);
+      try {
+        for (;;) {
+          const j = vaults.getJob(pub.id);
+          if (!j) throw new InFlightError("The signing request was lost. Check the vault's activity before trying again.");
+          if (j.status === "done") { if (j.result.seen) return { txid: j.result.txid }; throw new InFlightError(j.result.note, j.result.txid ?? null); }
+          if (j.status === "failed" || j.status === "cancelled") throw new Error(j.error || (j.status === "cancelled" ? "Cancelled. Nothing was signed." : "The vault did not sign."));
+          if (ctx.signal?.aborted && !j.stage) vaults.cancelJob(pub.id);
+          await wait(deps.pollMs ?? 700);
+        }
+      } finally { ctx.onVaultJob?.(null); }
+    },
+  };
+}
+
 /** A Cosmos signer (cosmos/tx.mjs shape) for a wallet on Cosmos Hub or Osmosis. */
 export async function cosmosSender(walletId, chainKey, deps = {}) {
   const key = getChain(chainKey).cosmosKey;
@@ -250,6 +289,7 @@ export const approveRaw = (token, spender, amount, label) => ({ to: token, value
 /** Balance of an asset for an address. EVM and Cosmos only; null where the app has no reader (Solana, Bitcoin…). */
 export async function balanceOf(asset, owner, deps = {}) {
   const chain = getChain(asset.chain);
+  if (chain.key === "bitcoin") return BigInt((await (deps.bitcoinChain ?? await import("../bitcoin/chain.mjs")).getBalance(owner, deps)).confirmed);
   if (chain.kind === "evm") {
     const client = deps.client ?? evmClient(chain.key);
     return asset.evm.address === "0x0000000000000000000000000000000000000000" ? client.getBalance({ address: owner }) : client.readContract({ address: asset.evm.address, abi: ERC20, functionName: "balanceOf", args: [owner] });

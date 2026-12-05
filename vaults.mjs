@@ -91,6 +91,7 @@ export async function inspectShare({ content, password }) {
     address: (await vault.address(Chain.Hyperliquid)).toLowerCase(),      // the same derivation the signer uses (vultisig-account.mjs)
     cosmos_address: await vault.address(Chain.Cosmos).catch(() => null),   // the same account on Osmosis and Akash
     thor_address: await vault.address(Chain.THORChain).catch(() => null),
+    btc_address: await vault.address(Chain.Bitcoin).catch(() => null),          // native segwit (bc1q)
   };
 }
 
@@ -123,7 +124,7 @@ export async function addShare({ content, password, name }, { inspect = inspectS
   mkdirSync(VAULTS_DIR, { recursive: true });
   writeFileSync(shareFile(id), content, { encoding: "utf8", mode: 0o600 });
   const label = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || p.name;
-  const info = { type: p.type, kind: p.kind, localPartyId: p.localPartyId, signers: p.signers, threshold: p.threshold, encrypted: p.encrypted, address: p.address, cosmos_address: p.cosmos_address ?? null, thor_address: p.thor_address ?? null, added_at: new Date().toISOString() };
+  const info = { type: p.type, kind: p.kind, localPartyId: p.localPartyId, signers: p.signers, threshold: p.threshold, encrypted: p.encrypted, address: p.address, cosmos_address: p.cosmos_address ?? null, thor_address: p.thor_address ?? null, btc_address: p.btc_address ?? null, added_at: new Date().toISOString() };
   writeFileSync(infoFile(id), JSON.stringify(info, null, 2), { encoding: "utf8", mode: 0o600 });
   try { insertVaultWallet({ id, name: label, address: p.address, kind: p.kind }); }
   catch (e) { try { unlinkSync(shareFile(id)); unlinkSync(infoFile(id)); } catch {} throw e; }
@@ -147,15 +148,16 @@ export async function readCosmosAddress({ id, password }, { inspect = inspectSha
   if (got.address !== info.address) throw new Error("The share file is not the one that was added. Nothing was changed.");
   if (!got.cosmos_address) throw new Error("This share gave no Cosmos address.");
   const { id: _id, file_present: _there, ...kept } = info;
-  writeFileSync(infoFile(id), JSON.stringify({ ...kept, cosmos_address: got.cosmos_address, thor_address: got.thor_address ?? null }, null, 2), { encoding: "utf8", mode: 0o600 });
-  return { id, cosmos_address: got.cosmos_address, thor_address: got.thor_address ?? null };
+  writeFileSync(infoFile(id), JSON.stringify({ ...kept, cosmos_address: got.cosmos_address, thor_address: got.thor_address ?? null, btc_address: got.btc_address ?? null }, null, 2), { encoding: "utf8", mode: 0o600 });
+  return { id, cosmos_address: got.cosmos_address, thor_address: got.thor_address ?? null, btc_address: got.btc_address ?? null };
 }
 
 /** Read the Cosmos address of every share that needs no password for it. A failure is logged and tried again later. */
 export async function fillCosmosAddresses(deps = {}) {
   for (const s of listShares()) {
     // thor_address undefined: never asked (shares added before 2026-12-04); null: asked, the share gave none
-    if ((s.cosmos_address && s.thor_address !== undefined) || !s.file_present || (s.encrypted && !s.unattended)) continue;
+    // btc_address the same, for shares added before 2026-12-05
+    if ((s.cosmos_address && s.thor_address !== undefined && s.btc_address !== undefined) || !s.file_present || (s.encrypted && !s.unattended)) continue;
     try { await readCosmosAddress({ id: s.id }, deps); } catch (e) { console.error(`[vault] ${s.name}: Cosmos address: ${e.message}`); }
   }
 }

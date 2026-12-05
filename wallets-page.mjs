@@ -26,10 +26,10 @@ const amount = v => v == null ? "—" : Number(v) >= 1000 ? Number(v).toLocaleSt
 const price = v => v == null ? "—" : v >= 1 ? usd(v) : "$" + Number(v).toPrecision(3);
 
 const CHAIN = new Map(EVM_CHAINS.map(c => [c.id, c]));
-const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", cosmos: "Cosmos Hub", akash: "Akash" };
+const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", 931000: "THORChain", cosmos: "Cosmos Hub", akash: "Akash" };
 const chainName = id => CHAIN.get(id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? OTHER_CHAIN[id] ?? `Chain ${id}`;
-const READ_ON = `${EVM_CHAINS.map(c => c.name).join(", ")}, and ${COSMOS_CHAINS.length} Cosmos chains for a Cosmos address`;
-const KIND = { native: "Native", token: "Token", vault: "Vault", staked: "Staked", bonded: "Bonded", "lp-v2": "LP V2", "lp-v3": "LP V3", "lp-v4": "LP V4" };
+const READ_ON = `${EVM_CHAINS.map(c => c.name).join(", ")}, and ${COSMOS_CHAINS.length} Cosmos chains for a Cosmos address, and THORChain`;
+const KIND = { native: "Native", token: "Token", vault: "Vault", staked: "Staked", bonded: "Bonded", "lp-v2": "LP V2", "lp-v3": "LP V3", "lp-v4": "LP V4", "lp-cl": "LP CL", "lp-thor": "LP" };
 const ROLE = { watch: ["Watch", "rgba(255,255,255,0.5)"], manual: ["Manual", "#d9fbfd"], automated: ["Automated", "#4ade80"] };
 
 export const WALLETS_CSS = `
@@ -134,7 +134,7 @@ export function poolRows(cards, extra = []) {
       for (const x of ch.holdings) {
         if (!String(x.kind).startsWith("lp")) continue;
         rows.push({
-          pool: x.symbol, version: x.kind.slice(3).toUpperCase(), chain: chainName(ch.chainId), wallet: c.e.name,
+          pool: x.symbol, version: x.kind === "lp-thor" ? "LP" : x.kind.slice(3).toUpperCase(), chain: chainName(ch.chainId), wallet: c.e.name,
           range: x.range ?? null, value: x.usdValue, title: x.name && x.name !== x.symbol ? x.name : "", note: x.note ?? "",
           parts: (x.parts ?? []).map(p => `${amount(p.amount)} ${p.symbol}`).join(" + "),
         });
@@ -215,6 +215,9 @@ export function renderWalletsPane({ cards, error = null }) {
   const unpriced = cards.reduce((s, c) => s + (c.h?.data?.chains ?? []).reduce((t, x) => t + (x.unpricedHidden ?? 0), 0), 0);
   const warnings = cards.flatMap(c => (c.h?.data?.chains ?? []).flatMap(x => [...(x.error ? [`${c.e.name}, ${chainName(x.chainId)}: ${x.error}`] : []), ...(x.warnings ?? []).map(w => `${c.e.name}, ${chainName(x.chainId)}: ${w}`)]));
 
+  // Tokens left out on purpose are not a failed read: they are said quietly, apart from real problems
+  const omitted = warnings.filter(w => /(not shown|not valued yet)$/.test(w)), problems = warnings.filter(w => !omitted.includes(w));
+
   const view = (id, label, total) => `<button type="button" class="wl-view${id === "wallet" ? " on" : ""}" data-view="${id}">${label}${total != null && total > 0 ? `<span class="wl-view-sum">${usd(total)}</span>` : ""}</button>`;
   const html = `
     ${error ? `<p class="hint" style="color:#f87171;margin:0 0 0.8rem">Some wallets could not be read: ${esc(error)}.</p>` : ""}
@@ -227,7 +230,8 @@ export function renderWalletsPane({ cards, error = null }) {
     <div data-pane="pools" class="wl-panel" style="display:none">${holdingsTable(merged.pools, { merged: true, nameOf, pillOf, empty: "No liquidity pool positions found in these wallets." })}</div>
     <div data-pane="staking" class="wl-panel" style="display:none">${holdingsTable(merged.staking, { merged: true, nameOf, pillOf, empty: "No staked or bonded positions found in these wallets." })}</div>
     ${dust || unpriced ? `<p class="wl-foot">Left out: ${dust} holding${dust === 1 ? "" : "s"} under $0.25${unpriced ? ` and ${unpriced} token${unpriced === 1 ? "" : "s"} with no known price (mostly airdropped spam)` : ""}. Read on ${READ_ON}. Add or remove wallets in Settings → Wallets.</p>` : `<p class="wl-foot">Read on ${READ_ON}. Add or remove wallets in Settings → Wallets.</p>`}
-    ${warnings.length ? `<div class="wl-warn"><b>Some data could not be loaded</b>${warnings.map(esc).join("<br>")}</div>` : ""}`;
+    ${omitted.length ? `<p class="wl-foot">Not listed, because there is no name or price to show them by: ${omitted.map(esc).join("; ")}.</p>` : ""}
+    ${problems.length ? `<div class="wl-warn"><b>Some data could not be loaded</b>${problems.map(esc).join("<br>")}</div>` : ""}`;
   return { html, script: `(${walletsPaneClient.toString()})(document.getElementById("ppane-wal"));` };
 }
 

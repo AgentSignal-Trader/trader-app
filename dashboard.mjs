@@ -87,6 +87,8 @@ import { VAULT_DIALOG_CSS, vaultDialogScript } from "./vault-dialog.mjs";
 import { LP_PAGE_CSS, lpPageScript } from "./lp-page.mjs";
 import { SWAP_CSS, renderSwapPage } from "./swap-page.mjs";
 import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
+import { TOKEN_ICON_CSS, tokenIconScript, tokenIcon } from "./token-icons.mjs";
+import { poolsScript } from "./pools-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
@@ -120,6 +122,7 @@ import { tradeVenue, triggerCloses } from "./trade-history.mjs";
 import { getV3Positions, getV4Positions, getPnl, collectAndSwap, getV3PositionsForChain } from "./uniswap-api.mjs";
 import { SchwabClient } from "./exchanges/schwab.mjs";
 import { walletBook } from "./wallet-book.mjs";
+import { fetchThorAssetSide } from "./thorchain/portfolio.mjs";
 
 // ── x402 network config ───────────────────────────────────────────────────────
 
@@ -378,6 +381,9 @@ tbody tr:last-child td { border-bottom: 0; }
 tr:hover td { background: rgba(255,255,255,0.03); }
 th:first-child, td:first-child { padding-left: 0.25rem; }
 th:last-child, td:last-child { padding-right: 0.25rem; }
+/* The Premium Fade table fills its card edge to edge, so its outer cells bring their own space */
+#fadeTableWrap th:first-child, #fadeTableWrap td:first-child { padding-left: 1.25rem; }
+#fadeTableWrap th:last-child, #fadeTableWrap td:last-child { padding-right: 1.25rem; }
 th.num, td.num { text-align: right; }
 td.dim { color: rgba(255,255,255,0.5); }
 
@@ -1361,6 +1367,7 @@ async function portfolioPage() {
   try {
     const { walletBook, portfolioEntries, readEntries, countedUsd } = await import("./wallet-book.mjs");
     await (await import("./vaults.mjs")).fillCosmosAddresses();   // shares added before the app read their Cosmos account
+    await fillVaultThorAddress();
     const book = walletBook();
     // The Vultisig vault is a wallet like the others (until 2026-11-28 it had a tab of its own that
     // listed only tokens typed in by hand). It leads the list.
@@ -1368,7 +1375,7 @@ async function portfolioPage() {
     if (shown.length) {
       // EVM addresses, Cosmos addresses, and for the vault both plus the networks neither reader
       // covers (Arbitrum, BNB Chain), in one portfolio per entry
-      const got = await readEntries(shown, { vaultBalances: vaultChainBalances });
+      const got = await readEntries(shown, { vaultBalances: vaultChainBalances, thorSide: fetchThorAssetSide });
       walletCards = shown.map(e => {
         const h = got.get(e.id);
         // A listed wallet's liquidity is counted here, with the rest of what it holds (see above).
@@ -2366,6 +2373,17 @@ async function signalSpendHtml() {
     ${networkUsdc !== null && networkUsdc < 0.05 ? `<p style="font-size:0.78rem;color:#f87171;margin-bottom:1.5rem">Low ${payNetworkLabel} USDC — top up to continue fetching signals.</p>` : ""}`;
 }
 
+// The older vault's THORChain address, read once for installs that imported it before the app asked for it
+let thorAddressTried = false;
+async function fillVaultThorAddress() {
+  if (thorAddressTried || getEnvValue("VAULT_THOR_ADDRESS") || !getEnvValue("VAULT_ADDRESS") || !vaultPassword()) return;
+  thorAddressTried = true;
+  try {
+    const st = await (await import("./vultisig-vault.mjs")).vaultStatus(vaultPassword());
+    if (st.thorAddress && st.address?.toLowerCase() === getEnvValue("VAULT_ADDRESS").toLowerCase()) writeEnvValues({ VAULT_THOR_ADDRESS: st.thorAddress });
+  } catch (e) { console.error("[dashboard] vault THORChain address:", e.message); }
+}
+
 async function strategiesPage() {
   const user = await getAgentSignalUser();
   const isAlpha = user?.valid && user.tier === "alpha";
@@ -3210,7 +3228,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see on the Dashboard without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain, and a Cosmos address on twelve Cosmos chains.</p>
     ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
-      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, or Cosmos (cosmos1…, osmo1…)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
+      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, Cosmos (cosmos1…, osmo1…) or THORChain (thor1…, as Keplr shows it)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
       <input id="watchLabel" placeholder="Name (optional)" maxlength="40" style="flex:1;min-width:9rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-size:0.78rem;padding:0.45rem 0.6rem" />
       <button type="button" class="btn btn-cyan" onclick="addWatched(this)">Watch</button>
     </div>
@@ -5132,6 +5150,7 @@ ${RANGE_GAUGE_CSS}.uni-badge-closed { background: rgba(255,255,255,0.05); color:
 ${VAULT_DIALOG_CSS}
 ${LP_PAGE_CSS}
 ${STAKING_CSS}
+${TOKEN_ICON_CSS}
 ${COSMOS_ACTIONS_CSS}
 </style>
 
@@ -5191,7 +5210,9 @@ ${COSMOS_ACTIONS_CSS}
   </div>
 </details>
 <div id="yOtherChains"></div>
+<div id="yCosmosPools"></div>
 
+<script>${tokenIconScript()}</script>
 <script>${vaultDialogScript()}</script>
 <script>${lpPageScript()}</script>
 <script>
@@ -5342,8 +5363,6 @@ function renderUniTable(positions, tbodyId) {
     return;
   }
   tbody.innerHTML = positions.map((p, idx) => {
-    const avatarBg0 = ['#17808f','#17808f','#1f9fb0','#17808f','#1f9fb0'][idx % 5];
-    const avatarBg1 = ['#17808f','#1f9fb0','#17808f','#1f9fb0','#17808f'][(idx + 2) % 5];
     const liqVal = p.totalLiquidityUsd !== null ? uFmt(p.totalLiquidityUsd) : '—';
     const liqSub = p.totalLiquidityUsd !== null && (p.amount0 > 0 || p.amount1 > 0)
       ? '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35);margin-top:0.1rem">' +
@@ -5357,10 +5376,7 @@ function renderUniTable(positions, tbodyId) {
 
     return '<tr id="urow-' + p.uid + '" data-id="' + p.uid + '" onclick="toggleUniRow(this.dataset.id)">' +
       '<td><div style="display:flex;align-items:center;gap:0.6rem">' +
-      '<div style="display:flex;margin-right:2px">' +
-      '<div class="pos-avatar" style="background:' + avatarBg0 + ';margin-right:-4px;z-index:1">' + p.token0.symbol.slice(0,2).toUpperCase() + '</div>' +
-      '<div class="pos-avatar" style="background:' + avatarBg1 + '">' + p.token1.symbol.slice(0,2).toUpperCase() + '</div>' +
-      '</div>' +
+      tokPair(p.chain, [[p.token0.symbol, p.token0.address], [p.token1.symbol, p.token1.address]]) +
       '<div><div style="font-weight:600;color:#fafafa">' + p.token0.symbol + '/' + p.token1.symbol + uVersionBadge(p.version) + '</div>' +
       '<div style="font-size:0.68rem;color:rgba(255,255,255,0.35)">' + p.feeDisplay + ' · #' + p.tokenId + uWallet(p.walletAddress) + '</div></div>' +
       '</div></td>' +
@@ -5644,12 +5660,13 @@ loadPositions();
 <div style="margin-top:2.5rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
     <p class="section-label">Staking <span id="stakingNote" style="text-transform:none;letter-spacing:0;color:rgba(255,255,255,0.4);margin-left:0.5rem"></span></p>
-    <button onclick="loadStaking(true)" style="font-size:0.75rem;padding:0.3rem 0.75rem;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:transparent;color:rgba(255,255,255,0.6);cursor:pointer" title="Read the staked balances again" aria-label="Refresh">↻</button>
+    <button onclick="loadStaking(true); loadPools(true)" style="font-size:0.75rem;padding:0.3rem 0.75rem;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:transparent;color:rgba(255,255,255,0.6);cursor:pointer" title="Read the staked balances again" aria-label="Refresh">↻</button>
   </div>
   <div id="stakingChains"></div>
 </div>
 <script>${cosmosActionsScript()}</script>
 <script>${stakingScript()}</script>
+<script>${poolsScript()}</script>
 
 <!-- ── Staking Contracts ──────────────────────────────────────────────────── -->
 <div style="margin-top:2.5rem">
@@ -5772,10 +5789,13 @@ async function loadStakingBalances() {
 
 // The "Total Staked" and "Claimable Rewards" tiles at the top: staking contracts plus Cosmos chains.
 // Cosmos totals arrive from staking-page.mjs when its read finishes; either may come first.
-let _cosmosStakeTotals = null;
+let _cosmosStakeTotals = null, _thorStakeTotals = null;
+function yThorStake(totals) { _thorStakeTotals = totals; yStakeTiles(); }
 function yStakeTiles(cosmos) {
   if (cosmos !== undefined) _cosmosStakeTotals = cosmos;
-  const c = _cosmosStakeTotals;
+  // Cosmos chains and THORChain together
+  const added = [_cosmosStakeTotals, _thorStakeTotals].filter(Boolean);
+  const c = added.length ? { staked_usd: added.reduce((s, v) => s + (v.staked_usd ?? 0), 0), rewards_usd: added.reduce((s, v) => s + (v.rewards_usd ?? 0), 0) } : null;
   const contracts = Object.values(_stakingTotals);
   if (!contracts.some(v => v.stakedUsd !== null) && !c) return;
   const staked = contracts.reduce((s, v) => s + (v.stakedUsd ?? 0), 0) + (c ? c.staked_usd ?? 0 : 0);
@@ -5937,7 +5957,7 @@ const server = createServer(async (req, res) => {
           const r = getActiveChange(strategy.id);
           return r ? { review_id: r.id, at: r.applied.at, changes: r.applied.changes } : null;
         })(),
-        reviewerOn: skillEnabled("strategy_reviewer"), claudeFound: claudeStatus().found, builderUrl,
+        reviewerOn: skillEnabled("strategy_reviewer"), claudeFound: claudeStatus().found, siteSummary: !!process.env.AGENT_API_KEY?.trim(), builderUrl,
       }), "strategies"));
     }
 
@@ -6146,7 +6166,7 @@ const server = createServer(async (req, res) => {
         const { verifyVaultFinish, VAULT_PATH } = await import("./vultisig-vault.mjs");
         const r = await verifyVaultFinish({ code });
         // Persist so the trader (separate PM2 process) can load + sign unattended.
-        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, ...(saveVaultPassword(password) === "env" ? { VULTISIG_PASS: password } : {}), VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}) });
+        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, ...(saveVaultPassword(password) === "env" ? { VULTISIG_PASS: password } : {}), VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}), ...(r.thorAddress ? { VAULT_THOR_ADDRESS: r.thorAddress } : {}) });
         return json({ ok: true, ...r });
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
@@ -6156,7 +6176,7 @@ const server = createServer(async (req, res) => {
         const { content, password } = JSON.parse(body);
         const { importVaultFile, VAULT_PATH } = await import("./vultisig-vault.mjs");
         const r = await importVaultFile({ content, password });
-        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, ...(saveVaultPassword(password) === "env" ? { VULTISIG_PASS: password } : {}), VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}) });
+        writeEnvValues({ VULT_FILE_PATH: VAULT_PATH, ...(saveVaultPassword(password) === "env" ? { VULTISIG_PASS: password } : {}), VAULT_ADDRESS: r.address, ...(r.cosmosAddress ? { VAULT_COSMOS_ADDRESS: r.cosmosAddress } : {}), ...(r.akashAddress ? { VAULT_AKASH_ADDRESS: r.akashAddress } : {}), ...(r.thorAddress ? { VAULT_THOR_ADDRESS: r.thorAddress } : {}) });
         return json({ ok: true, ...r });
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
@@ -6167,7 +6187,7 @@ const server = createServer(async (req, res) => {
         if (!st.exists) return json({ ok: false, error: "no vault on disk — create or import one first" });
         if (st.error) return json({ ok: false, error: "vault failed to load: " + st.error });
         if (!st.isDeviceShare) return json({ ok: false, error: "this is a server share — cannot co-sign" });
-        writeEnvValues({ VAULT_ACTIVE: "true", VAULT_ADDRESS: st.address, ...(st.cosmosAddress ? { VAULT_COSMOS_ADDRESS: st.cosmosAddress } : {}), ...(st.akashAddress ? { VAULT_AKASH_ADDRESS: st.akashAddress } : {}) });
+        writeEnvValues({ VAULT_ACTIVE: "true", VAULT_ADDRESS: st.address, ...(st.cosmosAddress ? { VAULT_COSMOS_ADDRESS: st.cosmosAddress } : {}), ...(st.akashAddress ? { VAULT_AKASH_ADDRESS: st.akashAddress } : {}), ...(st.thorAddress ? { VAULT_THOR_ADDRESS: st.thorAddress } : {}) });
         clearTradingWallet(); // vault is now the signer — no raw-key wallet trades
         return json({ ok: true, address: st.address });
       } catch (e) { return json({ ok: false, error: e.message }); }
@@ -7121,6 +7141,23 @@ const server = createServer(async (req, res) => {
     }
 
     // What every listed wallet has staked on Cosmos chains, chain by chain. Read only.
+    if ((url === "/api/yield/pools" || url.startsWith("/api/yield/pools?")) && method === "GET") {
+      try {
+        await (await import("./vaults.mjs")).fillCosmosAddresses();
+        await fillVaultThorAddress();
+        const [{ walletBook }, pv] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/pools-view.mjs")]);
+        return json({ ok: true, ...(await pv.poolsView(walletBook(), { fresh: url.includes("fresh=1") })) });
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
+    // A token's logo for the Yield page (token-icons.mjs): a redirect, or 404 and the initials stay
+    if (url.startsWith("/api/token-icon?") && method === "GET") {
+      const q = new URL(url, "http://local").searchParams;
+      const logo = await tokenIcon({ chain: q.get("chain") ?? "", symbol: q.get("symbol") ?? "", address: q.get("address") ?? "" });
+      res.writeHead(logo ? 302 : 404, { ...(logo ? { Location: logo } : {}), "Cache-Control": "private, max-age=86400" });
+      return res.end();
+    }
+
     if (url.startsWith("/api/yield/staking") && method === "GET") {
       try {
         const [{ walletBook }, sv] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs")]);

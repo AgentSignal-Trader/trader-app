@@ -402,10 +402,16 @@ export function toSiteStrategy(def) {
   return s;
 }
 
+// The account's API key, so an alpha plan gets its own hourly allowance on the site. Sent to the site only.
+export const siteHeaders = () => {
+  const key = process.env.AGENT_API_KEY?.trim();
+  return { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) };
+};
+
 async function fetchSiteCheck(siteStrategy, baseUrl) {
   const res = await fetch(`${baseUrl}/api/scalper/check`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: siteHeaders(),
     body: JSON.stringify({ strategy: siteStrategy, variations: true }),
     signal: AbortSignal.timeout(75_000),
   });

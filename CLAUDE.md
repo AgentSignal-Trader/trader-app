@@ -278,6 +278,7 @@ Rules for this feature (do not regress):
   - *Watch.* `watchVariation()` follows a variation on live prices without applying it; each review simulates it next to the trading rules from the day the watch began. It is void if the rules are changed some other way. It can be applied later from its own record (`index: "watch"`).
   - *Held-back period.* The site's verdict chooses on the first two periods and only checks on the third (`failed_check` when the chosen row loses there).
   - Not built: loss limits / auto-pause, a scorecard across changes, live paper fills (the watch is a simulation on closes).
+- **Who pays for what (2026-12-05).** The figures are free for everyone. The summary is written by the owner's own Claude Code when Strategy reviewer is on; otherwise, with `AGENT_API_KEY` set, `summariseReview` asks the site (`POST /api/review/summarise`), which answers for an **alpha plan only**, with the site's Claude key, 20 a day per account; `strategy_reviews.summary_by` says which wrote it. That path sends the review's figures to the site, and the page says so. The instructions live on the site, never in the request. Scheduled reviews are summarised only by the owner's own Claude Code. The site allows 6 reviews an hour per IP (variation test or comparison), 40 for an alpha account; the app sends its key with those calls (`siteHeaders` in `review.mjs`). **Site side not deployed or run live yet.**
 - New top-level modules must be added to `scripts/stage-app.mjs` or they are missing from the built app; `test/stage.test.mjs` checks this.
 - Reviews read fills only from Hyperliquid so far (`exchange.getFills`). Other exchanges get a review without positions.
 
@@ -381,6 +382,13 @@ A key exported from Keplr can be added in Settings → Wallets → "Cosmos walle
 - Fee: OSMO when the wallet has enough; otherwise from the token being sold when Osmosis takes fees in it and it has a dollar price (base fee ×2 ÷ Osmosis' own spot price for it). `estimate()` in tx.mjs takes a `feeToken` for this. Moving a token home from Osmosis (ibc.mjs) still needs OSMO.
 - Routes `POST /api/cosmos/{swap-preview,swap}` (confirm "SWAP"). History row SWAP TO USDC. Works with a key wallet or the vault (wallet id `vultisig`).
 - **Not run for real yet**: no swap has been signed and sent. Not built: sending the USDC on to an exchange, split routes, tokens other than USDC as the output.
+
+## Osmosis concentrated positions and THORChain (2026-12-04, **read only**)
+- `cosmos/cl-positions.mjs`: positions, spread rewards, incentives; kind `lp-cl`. Osmosis ticks are not Uniswap's (`tickToPrice`); the gauge gets the price restated as 1.0001 ticks. Classic pool shares are still not valued (owner holds concentrated ones only).
+- `thorchain/` (chain id 931000, not in `cosmos/chains.mjs`: another key): RUNE, TCY, RUJI, staking, bonds, LP (`lp-thor`), RUNEPool; for EVM addresses also LP, savers and unclaimed TCY recorded under them. THORNode and Midgard through gateway.liquify.com. Only a "no record" answer is nothing; any other failure is the chain's `error`.
+- Where `thor1` comes from: Vultisig vault (`VAULT_THOR_ADDRESS`) and shares (`thor_address`); a Keplr wallet's must be pasted as a watched address (the stored Cosmos key cannot give it).
+- Yield page: `cosmos/pools-view.mjs`, `pools-page.mjs`, `GET /api/yield/pools`. No actions. Positions known only by a non-EVM address are not found.
+- Not seen with the owner's own wallets or vault yet. Tests: `test/cosmos-thor.test.mjs`.
 
 ## Yield page: Cosmos staking, one accordion per chain (2026-11-30, branch `lp-tools`)
 - The owner asked for the Portfolio's wallet cards to be **view only**. The Cosmos buttons (claim, move, swap) that used to sit under a card are now on the Yield page; do not put actions back on the cards without asking.

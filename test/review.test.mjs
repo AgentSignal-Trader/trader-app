@@ -374,7 +374,23 @@ test("the reviewer skill summarises a saved review, within the daily cap", async
     findings: [{ level: "problem", code: "exit_never_true", message: "Your sell rule was never true." }] });
 
   process.env.CLAUDE_SKILL_REVIEWER = "false";
+  delete process.env.AGENT_API_KEY;
   await assert.rejects(() => analyst.summariseReview(id), /switched off/);
+
+  // No Claude Code, but an account key: agentsignal.app is asked, and answers for an alpha plan only
+  process.env.AGENT_API_KEY = "a307_test";
+  const answer = (status, body) => async (url, opts) => { asked = { url, opts }; return { ok: status === 200, status, json: async () => body }; };
+  let asked = null;
+  await assert.rejects(() => analyst.summariseReview(id, { fetcher: answer(403, { error: "no" }) }), /alpha plan/);
+  assert.equal(db.getReview(id).summary, null);
+  const viaSite = db.insertReview({ strategy_id: s.id, window_days: 30, facts: { strategy: { name: "NEAR" } }, findings: [{ level: "problem", message: "Sell rule never true." }], snapshot: null });
+  assert.equal(await analyst.summariseReview(viaSite, { fetcher: answer(200, { summary: "What happened: site." }) }), "What happened: site.");
+  assert.match(asked.url, /\/api\/review\/summarise$/);
+  assert.equal(asked.opts.headers.Authorization, "Bearer a307_test");
+  assert.match(asked.opts.body, /Sell rule never true/);
+  assert.ok(!("system" in JSON.parse(asked.opts.body)) && !asked.opts.body.includes("strategy reviewer inside"));   // the instructions live on the site
+  assert.equal(db.getReview(viaSite).summary_by, "site");
+  delete process.env.AGENT_API_KEY;
 
   Object.assign(process.env, { CLAUDE_SKILL_REVIEWER: "true", CLAUDE_ANALYST_DAILY_CAP: "500" });
   let seen = null;
@@ -423,6 +439,10 @@ test("the review page escapes what it shows and offers the right next step", () 
   assert.match(off, /Turn on/);
   assert.match(off, /No leverage \(now 5x\)/);
   assert.match(off, /still open/);
+  const alpha = renderReviewBody({ strategy, review, claudeFound: false, reviewerOn: false, siteSummary: true, builderUrl: "x" });
+  assert.match(alpha, /onclick="summarise\(this, 7\)"/);
+  assert.match(alpha, /alpha plan/);
+  assert.match(renderReviewBody({ strategy, review: { ...review, summary: "x", summary_by: "site" }, builderUrl: "x" }), /Claude on agentsignal\.app/);
   const on = renderReviewBody({ strategy, review, claudeFound: true, reviewerOn: true, builderUrl: "x" });
   assert.match(on, /onclick="summarise\(this, 7\)"/);
   const done = renderReviewBody({ strategy, review: { ...review, summary: "What happened: <stops>." }, reviewerOn: true, builderUrl: "x" });

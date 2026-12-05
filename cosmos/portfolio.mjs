@@ -14,11 +14,13 @@
  * Prices: Osmosis pool price first (the price a swap would get), CoinGecko as
  * the fallback for a chain token Osmosis has no quote for.
  *
- * Not read yet: Osmosis pool positions (shares and concentrated positions),
- * and tokens other than the native one on chains other than Osmosis.
+ * On Osmosis also the concentrated-liquidity positions (cl-positions.mjs).
+ *
+ * Not read yet: Osmosis classic pool shares, and tokens other than the native one on chains other than Osmosis.
  */
 import { COSMOS_CHAINS, OSMOSIS } from "./chains.mjs";
 import { cosmosAddressFor } from "./address.mjs";
+import { fetchClPositions } from "./cl-positions.mjs";
 
 export const DUST_USD = 0.01;
 const SQS_PRICES = "https://sqs.osmosis.zone/tokens/prices";
@@ -72,7 +74,9 @@ async function osmosisAssets(fetcher, now) {
 }
 
 const sumDenom = (coins, denom) => (coins ?? []).filter(c => c.denom === denom).reduce((s, c) => s + Number(c.amount), 0);
-const isPoolShare = denom => denom.startsWith("gamm/pool/") || denom.startsWith("cl/pool/");
+const isPoolShare = denom => denom.startsWith("gamm/pool/");
+// A full-range concentrated position also shows as a coin; the position itself is what is counted
+const isClShare = denom => denom.startsWith("cl/pool/");
 
 async function fetchChain(chain, address, { fetcher, prices, cg, now }) {
   const unit = 10 ** chain.decimals;
@@ -114,11 +118,11 @@ async function fetchChain(chain, address, { fetcher, prices, cg, now }) {
     });
   }
 
-  let poolShares = 0, unknown = 0;
+  let poolShares = 0, unknown = 0, error;
   if (chain.key === "osmosis") {
     const others = (bank.balances ?? []).filter(c => c.denom !== chain.denom && Number(c.amount) > 0);
     poolShares = others.filter(c => isPoolShare(c.denom)).length;
-    const tokens = others.filter(c => !isPoolShare(c.denom));
+    const tokens = others.filter(c => !isPoolShare(c.denom) && !isClShare(c.denom));
     if (tokens.length) {
       const [list, tokenPrices] = await Promise.all([
         osmosisAssets(fetcher, now).catch(e => { warnings.push(`token names: ${message(e)}`); return new Map(); }),
@@ -132,6 +136,14 @@ async function fetchChain(chain, address, { fetcher, prices, cg, now }) {
         holdings.push({ ...base, id: `${chain.id}:token:${c.denom}`, kind: "token", symbol: info.symbol, name: info.name, amount, priceUsd: p, usdValue: value(amount, p) });
       }
     }
+    // A failed read is the chain's error: a total without the positions must not pass as complete
+    try {
+      holdings.push(...await fetchClPositions(address, {
+        chainId: chain.id, get,
+        assets: () => osmosisAssets(fetcher, now),
+        prices: denoms => osmosisPrices(denoms, { fetcher }),
+      }));
+    } catch (e) { error = `pool positions: ${message(e)}`; }
   } else {
     unknown = (bank.balances ?? []).filter(c => c.denom !== chain.denom && Number(c.amount) > 0).length;
   }
@@ -140,7 +152,15 @@ async function fetchChain(chain, address, { fetcher, prices, cg, now }) {
   kept.sort((a, b) => (b.usdValue ?? -1) - (a.usdValue ?? -1));
   if (poolShares) warnings.push(`${poolShares} pool share${poolShares === 1 ? "" : "s"} not valued yet`);
   if (unknown) warnings.push(`${unknown} other token${unknown === 1 ? "" : "s"} not shown`);
-  return { chainId: chain.id, address, holdings: kept, totalUsd: kept.reduce((s, h) => s + (h.usdValue ?? 0), 0), dustHidden: holdings.length - kept.length, unpricedHidden: poolShares + unknown, warnings };
+  return { chainId: chain.id, address, holdings: kept, totalUsd: kept.reduce((s, h) => s + (h.usdValue ?? 0), 0), dustHidden: holdings.length - kept.length, unpricedHidden: poolShares + unknown, warnings, ...(error ? { error } : {}) };
+}
+
+/** Only the concentrated-liquidity positions of an Osmosis address (the Yield page). */
+export function fetchOsmosisPositions(address, { fetcher = fetch, now = Date.now() } = {}) {
+  return fetchClPositions(address, {
+    chainId: OSMOSIS.id, get: path => getJson(fetcher, OSMOSIS.rest + path),
+    assets: () => osmosisAssets(fetcher, now), prices: denoms => osmosisPrices(denoms, { fetcher }),
+  });
 }
 
 /** Every chain `address` exists on: all shared-key chains for one of those, else only its own. */

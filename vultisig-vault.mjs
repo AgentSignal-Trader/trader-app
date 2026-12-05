@@ -87,7 +87,8 @@ export async function verifyVaultFinish({ code }) {
   const address = (await vault.address(Chain.Hyperliquid)).toLowerCase();
   const cosmosAddress = await vault.address(Chain.Cosmos).catch(() => null);
   const akashAddress  = await vault.address(Chain.Akash).catch(() => null);
-  return { address, cosmosAddress, akashAddress, localPartyId, path: VAULT_PATH };
+  const thorAddress   = await vault.address(Chain.THORChain).catch(() => null);
+  return { address, cosmosAddress, akashAddress, thorAddress, localPartyId, path: VAULT_PATH };
 }
 
 /**
@@ -119,7 +120,8 @@ export async function importVaultFile({ content, password }) {
   const address = (await vault.address(Chain.Hyperliquid)).toLowerCase();
   const cosmosAddress = await vault.address(Chain.Cosmos).catch(() => null);
   const akashAddress  = await vault.address(Chain.Akash).catch(() => null);
-  return { address, cosmosAddress, akashAddress, localPartyId, path: VAULT_PATH };
+  const thorAddress   = await vault.address(Chain.THORChain).catch(() => null);
+  return { address, cosmosAddress, akashAddress, thorAddress, localPartyId, path: VAULT_PATH };
 }
 
 /**
@@ -137,11 +139,13 @@ export async function vaultStatus(password) {
     const { Chain } = await import("@vultisig/sdk");
     const cosmosAddress = await acct.vault.address(Chain.Cosmos).catch(() => null);
     const akashAddress  = await acct.vault.address(Chain.Akash).catch(() => null);
+    const thorAddress   = await acct.vault.address(Chain.THORChain).catch(() => null);
     return {
       exists: true,
       address: acct.address,
       cosmosAddress,
       akashAddress,
+      thorAddress,
       localPartyId,
       isDeviceShare: !/^Server-/i.test(localPartyId),
     };

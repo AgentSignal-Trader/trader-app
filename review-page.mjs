@@ -196,10 +196,11 @@ function variationsHtml(site, builderUrl, { reviewId = null, canApply = false, c
  * @param {object[]} o.history       earlier reviews, newest first
  * @param {boolean} o.reviewerOn     strategy reviewer skill switched on
  * @param {boolean} o.claudeFound    Claude Code installed
+ * @param {boolean} o.siteSummary    an agentsignal.app API key is set, so the site can be asked (alpha plan)
  * @param {string} o.builderUrl      where this strategy's rules are edited
  * @param {boolean} o.isLatest       this is the newest review of the strategy
  */
-export function renderReviewBody({ strategy, review, history = [], reviewerOn = false, claudeFound = false, builderUrl, isLatest = true, outdated = false, activeChange }) {
+export function renderReviewBody({ strategy, review, history = [], reviewerOn = false, claudeFound = false, siteSummary = false, builderUrl, isLatest = true, outdated = false, activeChange }) {
   const id = esc(strategy.id);
   const runBtn = `<button class="btn btn-cyan" id="runReviewBtn" onclick="runReview('${id}')">${review ? "Review again" : "Run review"}</button>`;
   const header = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem">
@@ -382,12 +383,15 @@ export function renderReviewBody({ strategy, review, history = [], reviewerOn = 
     : "";
   const summary = review.summary
     ? `<div class="card" style="border-left:2px solid #A8F1F7;border-radius:0 12px 12px 0">
-         <p class="section-label">Summary, written by your Claude Code from the figures below</p>
+         <p class="section-label">Summary, written by ${review.summary_by === "site" ? "Claude on agentsignal.app (alpha plan)" : "your Claude Code"} from the figures below</p>
          <div style="font-size:0.88rem;line-height:1.6;color:rgba(255,255,255,0.88);white-space:pre-wrap">${esc(review.summary)}</div>
        </div>`
     : reviewerOn
       ? `<div style="margin-bottom:1.25rem"><button class="btn btn-cyan" onclick="summarise(this, ${Number(review.id)})">Summarise with Claude</button>
            <span style="font-size:0.76rem;${muted};margin-left:0.6rem">Your Claude Code reads the figures below and writes a short summary. It cannot trade or change anything.</span></div>`
+      : siteSummary
+      ? `<div style="margin-bottom:1.25rem"><button class="btn btn-cyan" onclick="summarise(this, ${Number(review.id)})">Summarise with Claude</button>
+           <span style="font-size:0.76rem;${muted};margin-left:0.6rem">On an alpha plan agentsignal.app writes it: the figures below are sent there. Free on any plan with your own Claude Code (<a href="/settings" style="color:#A8F1F7">Settings → Claude Code</a>).</span></div>`
       : `<div style="font-size:0.78rem;${muted};margin-bottom:1.25rem">${claudeFound
           ? `Want this in a few plain sentences? Turn on <a href="/settings" style="color:#A8F1F7">Strategy reviewer</a> under Settings → Claude Code.`
           : `A plain-language summary is available if Claude Code is installed on this Mac (Settings → Claude Code).`}</div>`;

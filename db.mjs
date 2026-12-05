@@ -1235,8 +1235,10 @@ export function listReviews(strategy_id, limit = 20) {
   `).all(strategy_id, limit).map(r => ({ ...r, findings: JSON.parse(r.findings) }));
 }
 
-export function setReviewSummary(id, summary) {
-  db.prepare("UPDATE strategy_reviews SET summary = ?, summary_at = datetime('now') WHERE id = ?").run(summary, id);
+// Who wrote the summary: "claude_code" (the owner's own) or "site" (agentsignal.app, alpha plan). Empty on older rows: Claude Code.
+try { db.exec("ALTER TABLE strategy_reviews ADD COLUMN summary_by TEXT"); } catch {}
+export function setReviewSummary(id, summary, by = "claude_code") {
+  db.prepare("UPDATE strategy_reviews SET summary = ?, summary_at = datetime('now'), summary_by = ? WHERE id = ?").run(summary, by, id);
 }
 
 // ── Trade journal (see journal.mjs) ──────────────────────────────────────────

@@ -78,6 +78,10 @@ export function stepFor(source, item) {
   }
   // On chain
   if (who === "elsewhere") base.flags.push("Watched only: the app holds no key for this wallet, so this has to be done in its own wallet app");
+  if (item.type === "lp" && (item.kind === "lp-cl" || item.kind === "lp-thor")) {
+    return { ...base, action: "Remove the liquidity, then swap both tokens to USDC", cost_usd: cost(COST.lp), note: `Removing it is not built: use ${item.kind === "lp-cl" ? "Osmosis" : "THORChain"}'s own app`, flags: [...base.flags, ...(item.thin ? ["One side is thinly traded: its price impact is not estimated"] : [])] };
+  }
+  if (item.kind === "bonded" && item.chain === "THORChain") return { ...base, action: `Unbond ${sym} from the node, then swap to USDC`, cost_usd: cost(COST.swap), note: "Not built: unbonding depends on the node's own timing", flags: [...base.flags, "Bonded: it cannot be taken out whenever you like"] };
   if (item.type === "lp") {
     return { ...base, action: "Remove the liquidity, then swap both tokens to USDC", cost_usd: cost(COST.lp), note: "Removing the liquidity is built (Yield, Manage position). Swapping the two tokens to USDC is not built yet", flags: [...base.flags, ...(item.thin ? ["One side is thinly traded: its price impact is not estimated"] : [])] };
   }
@@ -243,11 +247,11 @@ export async function gatherSources({ env = process.env } = {}) {
   const wallets = book.filter(e => e.address && e.kind !== "hl_agent" && e.kind !== "exchange" && e.show_on_portfolio);
   if (wallets.length) {
     let got = new Map(), readError = null;
-    try { got = await readEntries(wallets, { env }); }
+    try { got = await readEntries(wallets, { env, thorSide: (await import("./thorchain/portfolio.mjs")).fetchThorAssetSide }); }
     catch (e) { readError = String(e.message).slice(0, 200); }
     const { EVM_CHAINS } = await import("./evm/chains.mjs");
     const { COSMOS_CHAIN_BY_ID } = await import("./cosmos/chains.mjs");
-    const chainName = id => EVM_CHAINS.find(c => c.id === id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? `chain ${id}`;
+    const chainName = id => (id === 931000 ? "THORChain" : null) ?? EVM_CHAINS.find(c => c.id === id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? `chain ${id}`;
     for (const w of wallets) {
       const h = got.get(w.id);
       const src = {
@@ -261,7 +265,7 @@ export async function gatherSources({ env = process.env } = {}) {
           const sym = String(x.symbol).toUpperCase();
           const type = x.kind.startsWith("lp") ? "lp" : x.kind === "staked" || x.kind === "bonded" ? "staked" : x.kind === "vault" ? "vault" : CASH_SYMBOLS.has(sym) ? "cash" : x.kind === "native" ? "native" : "spot";
           const thin = type === "lp" && (x.parts ?? []).some(p => !DEEP.has(String(p.symbol).toUpperCase()) && !CASH_SYMBOLS.has(String(p.symbol).toUpperCase()) && (p.usdValue ?? 0) >= THIN_FLAG_USD);
-          src.items.push({ asset: x.symbol, amount: x.amount, value_usd: x.usdValue, type, chain: chainName(c.chainId), thin, unbonding_days: x.unbondingDays ?? null, detail: type === "lp" ? (x.parts ?? []).map(p => `${+Number(p.amount).toPrecision(4)} ${p.symbol}`).join(" + ") : null });
+          src.items.push({ asset: x.symbol, amount: x.amount, value_usd: x.usdValue, type, kind: x.kind, chain: chainName(c.chainId), thin, unbonding_days: x.unbondingDays ?? null, detail: type === "lp" ? (x.parts ?? []).map(p => `${+Number(p.amount).toPrecision(4)} ${p.symbol}`).join(" + ") : null });
         }
       }
       sources.push(src);

@@ -56,7 +56,7 @@ function stakingClient() {
     const meta = [staking ? staking + " wallet" + (staking > 1 ? "s" : "") : "Nothing staked", c.validators ? c.validators + " validator" + (c.validators > 1 ? "s" : "") : "", c.unbonding_days ? c.unbonding_days + " days to unstake" : ""].filter(Boolean).join(" · ");
     const zero = !(c.value_usd > 0);
     return '<details class="yl-chain" id="stchain-' + esc(c.key) + '"' + (open ? " open" : "") + ">"
-      + '<summary><span class="yl-chev">▶</span><span class="yl-name">' + esc(c.name) + '</span><span class="yl-meta">' + esc(meta) + "</span>"
+      + '<summary><span class="yl-chev">▶</span>' + tokIcon("cosmos", c.symbol) + '<span class="yl-name">' + esc(c.name) + '</span><span class="yl-meta">' + esc(meta) + "</span>"
       + '<span class="yl-fees">' + (c.rewards > 0 ? "+" + (c.rewards_usd != null && c.rewards_usd >= 0.01 ? usd(c.rewards_usd) : amt(c.rewards) + " " + esc(c.symbol)) + " rewards" : "") + "</span>"
       + '<span class="yl-total' + (zero ? " zero" : "") + '">' + (c.value_usd != null ? usd(c.value_usd) : amt(c.staked) + " " + esc(c.symbol)) + "</span></summary>"
       // A wallet with nothing staked here has no line; what it can move or swap is in the buttons underneath.

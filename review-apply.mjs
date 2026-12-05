@@ -21,7 +21,7 @@ import {
   getStrategy, getReview, getLatestReview, upsertStrategy, setReviewApplied, getTradingWallet,
   setReviewWatching, getActiveChange, getActiveWatch,
 } from "./db.mjs";
-import { toSiteStrategy, replayRule, patchOf, sameData } from "./review.mjs";
+import { toSiteStrategy, replayRule, patchOf, sameData, siteHeaders } from "./review.mjs";
 
 export { patchOf };
 
@@ -359,7 +359,7 @@ async function siteCompare(entries, fromDay, deps = {}) {
   if (deps.siteCompare) return deps.siteCompare(entries, fromDay);
   const res = await fetch(`${await siteUrl()}/api/scalper/check`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: siteHeaders(),
     body: JSON.stringify({ compare: { from: fromDay, strategies: entries } }),
     signal: AbortSignal.timeout(60_000),
   });

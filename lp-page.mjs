@@ -111,7 +111,7 @@ function lpPageClient() {
             + '<span class="lp-sub">' + (o.custom ? "for a one-token range keep Fit to range: a swap would sell all you enter" : "a range needs both tokens in a set mix") + '</span></div>') + limit(o); } };
 
   // ── Pools the owner added (lp/pools.mjs): a row under the chain's positions, with "Open position" ──
-  const poolRow = p => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_pct) + "% pool · " + esc(p.version) + (p.hooks ? " · hook " + short(p.hooks) : "") + " · "
+  const poolRow = p => '<div class="lp-pool"><div>' + tokPair(p.chain, (p.symbols || []).map((n, i) => [n, (p.tokens || [])[i]])) + '<strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_pct) + "% pool · " + esc(p.version) + (p.hooks ? " · hook " + short(p.hooks) : "") + " · "
     + (p.explorer ? '<a href="' + esc(p.explorer) + '" target="_blank" rel="noopener noreferrer" style="color:inherit">' + short(p.address) + " ↗</a>" : short(p.address))
     + (p.price ? " · " + esc(p.price) + " " + esc(p.price_unit) : " · price not read") + "</span></div>"
     + '<div><button type="button" class="lp-manage-btn" data-open-pool="' + esc(p.id) + '">Open position</button> <button type="button" class="lp-pool-x" data-drop-pool="' + esc(p.id) + '" title="Take this pool off the list. Positions are not touched.">×</button></div></div>';

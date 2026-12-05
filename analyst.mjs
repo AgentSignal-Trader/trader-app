@@ -380,16 +380,44 @@ export function reviewPromptFacts(review) {
   };
 }
 
+/** Can agentsignal.app be asked for a summary? Only an account's API key gets an answer there. */
+export const siteSummaryPossible = () => !!process.env.AGENT_API_KEY?.trim();
+
+/** The summary written by agentsignal.app with its own Claude: alpha plan only. Sends the review's figures to the site. */
+async function siteSummary(facts, fetcher = fetch) {
+  const base = process.env.AGENT_SIGNAL_URL ?? "https://agentsignal.app";
+  const res = await fetcher(`${base}/api/review/summarise`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.AGENT_API_KEY.trim()}` },
+    body: JSON.stringify({ facts }),
+    redirect: "error",
+    signal: AbortSignal.timeout(90_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 || res.status === 403) throw new Error("A summary is free with your own Claude Code (turn on Strategy reviewer under Settings → Claude Code), or written by agentsignal.app on an alpha plan. This account is not on one.");
+  if (!res.ok || !data.summary) throw new Error(data.error ?? `agentsignal.app answered ${res.status}`);
+  return String(data.summary);
+}
+
 /**
  * Write the plain-language summary for a saved review and store it on the review.
- * Throws with a readable message when the skill is off, over the daily cap, or
- * Claude Code is missing or fails. `deps.run` replaces the Claude call in tests.
+ * With the strategy reviewer switched on it is the owner's own Claude Code; otherwise
+ * agentsignal.app is asked, which answers for an alpha plan only.
+ * Throws with a readable message when neither can, over the daily cap, or
+ * Claude fails. `deps.run` replaces the Claude Code call in tests, `deps.fetcher` the site.
  */
 export async function summariseReview(reviewId, deps = {}) {
-  if (!skillEnabled("strategy_reviewer")) throw new Error("The strategy reviewer is switched off (Settings → Claude Code)");
+  const own = skillEnabled("strategy_reviewer");
+  if (!own && !siteSummaryPossible()) throw new Error("The strategy reviewer is switched off (Settings → Claude Code)");
   const review = getReview(reviewId);
   if (!review) throw new Error("Review not found");
   if (review.summary && !deps.fresh) return review.summary;
+
+  if (!own) {
+    const text = await siteSummary(reviewPromptFacts(review), deps.fetcher);
+    setReviewSummary(review.id, text, "site");
+    return text;
+  }
 
   const cfg = analystConfig();
   const used = countAnalystCallsToday();

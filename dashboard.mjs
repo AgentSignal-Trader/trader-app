@@ -6296,9 +6296,16 @@ const server = createServer(async (req, res) => {
             const { privateKeyToAccount } = await import("viem/accounts");
             const account = privateKeyToAccount(PRIVATE_KEY);
             const adjustUrl = getSignalUrl() + '/api/strategy/' + s.id + '/subscription/adjust';
+            // The site needs proof of the wallet here (a bare address is public).
+            const adjustMessage = 'AgentSignal API request|wallet:' + account.address + '|ts:' + Date.now();
             const r = await fetch(adjustUrl, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'X-Wallet-Address': account.address },
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Wallet-Address': account.address,
+                'X-Wallet-Message': adjustMessage,
+                'X-Wallet-Signature': await account.signMessage({ message: adjustMessage }),
+              },
               body: JSON.stringify({ new_interval_minutes: s.interval_minutes }),
             });
             const adj = await r.json();

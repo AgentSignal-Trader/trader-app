@@ -513,7 +513,12 @@ export async function getPaymentAccount() {
   if (process.env.VAULT_ACTIVE === "true") {
     try {
       const vault = await getVaultSigner();
-      return { address: vault.address, isVault: true, makeSigner: () => vault };
+      return {
+        address: vault.address,
+        isVault: true,
+        makeSigner: () => vault,
+        signMessage: typeof vault.signMessage === "function" ? (message) => vault.signMessage({ message }) : null,
+      };
     } catch (e) {
       console.warn(`[trader] Vault unavailable for x402 payment: ${e.message} — trying raw key`);
     }
@@ -528,7 +533,28 @@ export async function getPaymentAccount() {
     isVault: false,
     makeSigner: (chain, rpc) =>
       Object.assign(createWalletClient({ account, chain, transport: http(rpc) }), { address: account.address }),
+    signMessage: (message) => account.signMessage({ message }),
   };
+}
+
+/**
+ * Headers that PROVE this wallet to AgentSignal. A bare X-Wallet-Address is public, so the site
+ * no longer lets it unlock a per-strategy subscription (2026-12-05): the signal and adjust routes
+ * need the address, a message carrying "ts:<unix_ms>" and its signature. The signature costs
+ * nothing and authorises nothing but this request. If the account cannot sign, only the address
+ * is sent and the site will charge by x402.
+ */
+export async function signedWalletHeaders(account) {
+  const headers = { "X-Wallet-Address": account.address };
+  if (typeof account.signMessage !== "function") return headers;
+  try {
+    const message = `AgentSignal API request|wallet:${account.address}|ts:${Date.now()}`;
+    headers["X-Wallet-Message"] = message;
+    headers["X-Wallet-Signature"] = await account.signMessage(message);
+  } catch {
+    delete headers["X-Wallet-Message"];
+  }
+  return headers;
 }
 
 // ── Subscribe strategy (lump-sum x402) ───────────────────────────────────────
@@ -672,7 +698,7 @@ export async function fetchSignal(strategy) {
     const client = new x402Client();
 
     // Step 1: probe — send API key header so AgentSignal can bypass x402 for paid subscribers
-    const probeHeaders = { "X-Wallet-Address": account.address };
+    const probeHeaders = await signedWalletHeaders(account);
     if (AGENT_API_KEY) probeHeaders["Authorization"] = "Bearer " + AGENT_API_KEY;
     const probe = await fetch(url, { headers: probeHeaders });
     if (probe.ok) {
@@ -696,7 +722,7 @@ export async function fetchSignal(strategy) {
         // Record expiry locally so we don't try again until it actually expires
         if (subResult?.expires_at) setSubscriptionExpiry(strategyId, subResult.expires_at);
         // Retry — subscription now active
-        const retried = await fetch(url, { headers: { "X-Wallet-Address": account.address } });
+        const retried = await fetch(url, { headers: await signedWalletHeaders(account) });
         if (retried.ok) {
           const data = await retried.json();
           console.log(`[trader] Signal fetched for ${strategyId} (auto-renewed ${subPeriod}): ${data.signal}`);

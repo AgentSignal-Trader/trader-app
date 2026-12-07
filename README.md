@@ -23,8 +23,8 @@ Navigator                Local dashboard at localhost:4100
 ## Setup
 
 ```bash
-git clone https://github.com/hoolibear/trader
-cd trader
+git clone https://github.com/AgentSignal-Trader/trader-app
+cd trader-app
 npm install
 npm run setup
 ```

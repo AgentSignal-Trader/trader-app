@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "fs";
 import { resolve } from "path";
 import { DATA_DIR } from "./paths.mjs";
-import { getSecret, setSecret, deleteSecret, walletSecret, cosmosSecret, bitcoinSecret, secretStoreKind } from "./secrets.mjs";
+import { getSecret, setSecret, deleteSecret, walletSecret, cosmosSecret, bitcoinSecret, solanaSecret, secretStoreKind } from "./secrets.mjs";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -615,7 +615,9 @@ export const KEY_VAULT = "vault";
 export const KEY_COSMOS = "cosmos-key";
 // A Bitcoin key wallet (bitcoin/keys.mjs): the same rule, for the same reason.
 export const KEY_BITCOIN = "bitcoin-key";
-const NO_KEY_SQL = `('${KEY_NONE}', '${KEY_VAULT}', '${KEY_COSMOS}', '${KEY_BITCOIN}')`;
+// A Solana key wallet (solana/keys.mjs): the same rule.
+export const KEY_SOLANA = "solana-key";
+const NO_KEY_SQL = `('${KEY_NONE}', '${KEY_VAULT}', '${KEY_COSMOS}', '${KEY_BITCOIN}', '${KEY_SOLANA}')`;
 //   sort_order  the owner's order for the list (drag to reorder); NULL = after the ordered ones, oldest first
 for (const col of ["kind TEXT", "role TEXT", "address TEXT", "controller TEXT", "sort_order INTEGER"]) {
   try { db.exec(`ALTER TABLE wallets ADD COLUMN ${col}`); } catch {}
@@ -629,7 +631,7 @@ export function listWalletRowsRaw() {
 /** Every row, watched ones included, with the key column left out. For the wallet list. */
 export function listWalletBookRows() {
   return db.prepare(`SELECT id, name, kind, role, address, controller, hl_account, use_for_trading, show_on_portfolio, show_on_uniswap, created_at, daily_buy_limit_usd,
-                            (key NOT IN ${NO_KEY_SQL}) AS has_key, (key = '${KEY_VAULT}') AS is_vault, (key = '${KEY_COSMOS}') AS is_cosmos_key, (key = '${KEY_BITCOIN}') AS is_bitcoin_key
+                            (key NOT IN ${NO_KEY_SQL}) AS has_key, (key = '${KEY_VAULT}') AS is_vault, (key = '${KEY_COSMOS}') AS is_cosmos_key, (key = '${KEY_BITCOIN}') AS is_bitcoin_key, (key = '${KEY_SOLANA}') AS is_solana_key
                      FROM wallets ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC`).all();
 }
 
@@ -640,11 +642,12 @@ export function setWalletOrder(ids) {
 }
 
 /** An address the app only watches. No key is stored for it. */
+// A Solana address is case-sensitive; every other kind is stored in lower case.
 export function insertWatchWallet({ id, name, address, kind = "address", controller = null }) {
   db.prepare(`
     INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address, controller)
     VALUES (?, ?, ?, 0, 1, 1, ?, 'watch', ?, ?)
-  `).run(id, name, KEY_NONE, kind, String(address).toLowerCase(), controller ? String(controller).toLowerCase() : null);
+  `).run(id, name, KEY_NONE, kind, kind === "solana" ? String(address) : String(address).toLowerCase(), controller ? String(controller).toLowerCase() : null);
 }
 
 /** A vault share the app holds. `kind` is "secure_vault" or "fast_vault". Always Manual: every signature needs the other party. */
@@ -672,6 +675,16 @@ export function insertBitcoinKeyWallet({ id, name, address }) {
     INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address)
     VALUES (?, ?, ?, 0, 1, 0, 'bitcoin_key', 'manual', ?)
   `).run(id, name, KEY_BITCOIN, String(address));
+}
+/** A Solana key wallet. The key itself goes to the Keychain (solana/keys.mjs), not here. The address keeps its case. */
+export function insertSolanaKeyWallet({ id, name, address }) {
+  db.prepare(`
+    INSERT INTO wallets (id, name, key, use_for_trading, show_on_portfolio, show_on_uniswap, kind, role, address)
+    VALUES (?, ?, ?, 0, 1, 0, 'solana_key', 'manual', ?)
+  `).run(id, name, KEY_SOLANA, String(address));
+}
+export function getSolanaKeyRow(id) {
+  return db.prepare(`SELECT id, name, address FROM wallets WHERE id = ? AND key = '${KEY_SOLANA}'`).get(id) ?? null;
 }
 export function getBitcoinKeyRow(id) {
   return db.prepare(`SELECT id, name, address FROM wallets WHERE id = ? AND key = '${KEY_BITCOIN}'`).get(id) ?? null;
@@ -735,6 +748,7 @@ export function getWallet(id) {
   if (row?.key === KEY_VAULT) return { ...row, key: null, vault: true };
   if (row?.key === KEY_COSMOS) return { ...row, key: null, cosmos_key: true };
   if (row?.key === KEY_BITCOIN) return { ...row, key: null, bitcoin_key: true };
+  if (row?.key === KEY_SOLANA) return { ...row, key: null, solana_key: true };
   return withKey(row);
 }
 
@@ -742,6 +756,7 @@ export function deleteWallet(id) {
   db.prepare("DELETE FROM wallets WHERE id = ?").run(id);
   try { deleteSecret(walletSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for wallet ${id}: ${e.message}`); }
   try { deleteSecret(cosmosSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for Cosmos wallet ${id}: ${e.message}`); }
+  try { deleteSecret(solanaSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for Solana wallet ${id}: ${e.message}`); }
   try { deleteSecret(bitcoinSecret(id)); } catch (e) { console.warn(`[db] could not remove the Keychain item for Bitcoin wallet ${id}: ${e.message}`); }
 }
 
@@ -760,6 +775,7 @@ export function setTradingWallet(id) {
   const row = db.prepare("SELECT key FROM wallets WHERE id = ?").get(id);
   if (row?.key === KEY_NONE) throw new Error("A watched address has no key, so it cannot be the trading wallet.");
   if (row?.key === KEY_VAULT) throw new Error("This vault needs its other device for every signature, so strategies cannot trade with it unattended.");
+  if (row?.key === KEY_SOLANA) throw new Error("A Solana wallet cannot be the trading wallet: strategies trade on Hyperliquid and the exchanges, not on Solana.");
   if (row?.key === KEY_BITCOIN) throw new Error("A Bitcoin wallet cannot be the trading wallet: strategies trade on Hyperliquid and the exchanges, not on Bitcoin.");
   if (row?.key === KEY_COSMOS) throw new Error("A Cosmos wallet cannot be the trading wallet: strategies trade on Hyperliquid and the exchanges, not on Cosmos.");
   db.prepare("UPDATE wallets SET use_for_trading = 0").run();

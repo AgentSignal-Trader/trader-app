@@ -24,12 +24,12 @@ const ROOT  = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STAGE = resolve(ROOT, ".app-stage");
 
 const SOURCE_FILES = [
-  "analyst.mjs", "dashboard.mjs", "db.mjs", "execution.mjs", "hyperliquid.mjs", "markets.mjs", "paths.mjs",
-  "review.mjs", "review-page.mjs", "review-apply.mjs", "journal.mjs", "secrets.mjs", "schwab-signin.mjs", "schwab-expiry.mjs", "agent-wallet.mjs", "manual-orders.mjs", "exchange-orders.mjs", "dashboard-access.mjs", "key-migration.mjs", "wallet-book.mjs", "wallets-page.mjs", "vaults.mjs", "vaults-page.mjs", "vault-actions.mjs", "vault-dialog.mjs", "cash-plan.mjs", "lp-page.mjs", "swap-page.mjs", "staking-page.mjs", "portfolio-overview.mjs", "market-signals.mjs", "hl-account.mjs", "cosmos-page.mjs", "trade-history.mjs", "trade-import.mjs", "history-import-page.mjs", "fifo.mjs", "money-summary.mjs", "holdings-pnl.mjs", "onboarding.mjs", "loading-page.mjs", "schwab-orders.mjs", "schwab-page.mjs", "range-gauge.mjs", "pools-page.mjs", "token-icons.mjs", "bitcoin-page.mjs", "import-settings.mjs",
+  "analyst.mjs", "fees.mjs", "dashboard.mjs", "db.mjs", "execution.mjs", "hyperliquid.mjs", "markets.mjs", "paths.mjs",
+  "review.mjs", "review-page.mjs", "review-apply.mjs", "journal.mjs", "secrets.mjs", "schwab-signin.mjs", "schwab-expiry.mjs", "agent-wallet.mjs", "manual-orders.mjs", "exchange-orders.mjs", "dashboard-access.mjs", "key-migration.mjs", "wallet-book.mjs", "wallets-page.mjs", "vaults.mjs", "vaults-page.mjs", "vault-actions.mjs", "vault-dialog.mjs", "cash-plan.mjs", "lp-page.mjs", "swap-page.mjs", "staking-page.mjs", "portfolio-overview.mjs", "market-signals.mjs", "hl-account.mjs", "cosmos-page.mjs", "trade-history.mjs", "trade-import.mjs", "history-import-page.mjs", "fifo.mjs", "money-summary.mjs", "holdings-pnl.mjs", "onboarding.mjs", "loading-page.mjs", "schwab-orders.mjs", "schwab-page.mjs", "range-gauge.mjs", "pools-page.mjs", "token-icons.mjs", "bitcoin-page.mjs", "solana-page.mjs", "raydium-page.mjs", "import-settings.mjs",
   "runlock.mjs", "scheduler.mjs", "accumulate.mjs", "uniswap-api.mjs", "vultisig-account.mjs", "vultisig-vault.mjs",
   "ecosystem.config.cjs",
 ];
-const SOURCE_DIRS = ["exchanges", "evm", "cosmos", "thorchain", "bitcoin", "lp", "swap", "public", "electron"];
+const SOURCE_DIRS = ["exchanges", "evm", "cosmos", "thorchain", "bitcoin", "solana", "raydium", "lp", "swap", "public", "electron"];
 
 const rootPkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
 const electronVersion = JSON.parse(

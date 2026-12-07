@@ -67,7 +67,7 @@ export function makeOsmosisProvider(deps = {}) {
         if (r.impact != null && r.impact > MAX_PRICE_IMPACT) throw new Error(`This swap would move the price ${(r.impact * 100).toFixed(1)}%, above the ${MAX_PRICE_IMPACT * 100}% the app accepts. Nothing was sent.`);
         const minOut = r.out * BigInt(Math.round((100 - req.slippagePct) * 1000)) / 100_000n;
         const messages = [swapMessage({ sender: signer.address, pools: r.pools, tokenIn: { denom: req.from.denom, amount: swapIn }, minOut })];
-        if (fee > 0n) messages.push({ typeUrl: "/cosmos.bank.v1beta1.MsgSend", value: MsgSend.encode(MsgSend.fromPartial({ fromAddress: signer.address, toAddress: FEE_RECIPIENT.osmosis, amount: [{ denom: req.from.denom, amount: String(fee) }] })).finish() });
+        if (fee > 0n) messages.push({ typeUrl: "/cosmos.bank.v1beta1.MsgSend", value: MsgSend.encode(MsgSend.fromPartial({ fromAddress: signer.address, toAddress: req.feeTo ?? FEE_RECIPIENT.osmosis, amount: [{ denom: req.from.denom, amount: String(fee) }] })).finish() });
         const est = await C.estimate(signer, messages, { fetcher, memo: "Swap via AgentSignal Trader" });
         const need = BigInt(est.feeUnits) + (req.from.denom === OSMO.denom ? req.amount : 0n);
         if (osmo < need) throw new Error(`The wallet needs ${est.fee.toFixed(4)} OSMO for the network fee and holds ${fmtAmount(osmo, 6)}. Nothing was sent.`);

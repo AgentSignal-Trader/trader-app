@@ -11,6 +11,7 @@
  *                 co-signs it and SENDS it (see vaults.mjs). One approval per transaction.
  * Bitcoin wallets (2026-12-05): Bitcoin key wallets (bitcoin/keys.mjs) and vault shares that have a Bitcoin
  * address. They pay a THORChain swap: one payment with the memo (bitcoin/memo-payment.mjs, bitcoin/vault-pay.mjs).
+ * Solana wallets (2026-12-06): Solana key wallets and vault shares that have a Solana address (solana/send.mjs).
  * Cosmos wallets: Keplr-key wallets, and the older Vultisig vault (id "vultisig") on the
  * chains its SDK derives a key for. Vault shares do not sign on Cosmos here.
  *
@@ -71,7 +72,8 @@ export async function listSenders(deps = {}) {
     if (r.is_cosmos_key) cosmos.push({ id: r.id, name: r.name, address: r.address, kind: "key", chains: ["cosmoshub", "osmosis"] });
   }
   if (env.VAULT_COSMOS_ADDRESS && env.VULT_FILE_PATH) cosmos.push({ id: "vultisig", name: "Vultisig vault", address: env.VAULT_COSMOS_ADDRESS, kind: "vault", chains: ["cosmoshub", "osmosis"] });
-  return { evm, cosmos, bitcoin };
+  const solana = await (deps.listSolanaSenders ?? (await import("../solana/send.mjs")).listSolanaSenders)({ ...deps, db, vaults });
+  return { evm, cosmos, bitcoin, solana };
 }
 
 /** The address a sender pays from on a chain (a Cosmos account has one per chain). */
@@ -79,7 +81,7 @@ export function senderAddress(sender, chainKey) {
   const chain = getChain(chainKey);
   if (chain.kind === "evm") return sender.address;
   if (chain.kind === "cosmos") return cosmosAddressFor(sender.address, chain.key === "cosmoshub" ? "cosmos" : "osmo");
-  if (chain.key === "bitcoin") return sender.address;
+  if (chain.key === "bitcoin" || chain.kind === "solana") return sender.address;
   return null;
 }
 
@@ -289,6 +291,7 @@ export const approveRaw = (token, spender, amount, label) => ({ to: token, value
 /** Balance of an asset for an address. EVM and Cosmos only; null where the app has no reader (Solana, Bitcoin…). */
 export async function balanceOf(asset, owner, deps = {}) {
   const chain = getChain(asset.chain);
+  if (chain.kind === "solana") return (deps.solanaTokens ?? await import("../solana/tokens.mjs")).solanaBalance(owner, asset.mint ?? null, deps);
   if (chain.key === "bitcoin") return BigInt((await (deps.bitcoinChain ?? await import("../bitcoin/chain.mjs")).getBalance(owner, deps)).confirmed);
   if (chain.kind === "evm") {
     const client = deps.client ?? evmClient(chain.key);

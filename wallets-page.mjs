@@ -26,7 +26,7 @@ const amount = v => v == null ? "—" : Number(v) >= 1000 ? Number(v).toLocaleSt
 const price = v => v == null ? "—" : v >= 1 ? usd(v) : "$" + Number(v).toPrecision(3);
 
 const CHAIN = new Map(EVM_CHAINS.map(c => [c.id, c]));
-const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", 931000: "THORChain", 8333000: "Bitcoin", cosmos: "Cosmos Hub", akash: "Akash" };
+const OTHER_CHAIN = { 42161: "Arbitrum", 56: "BNB Chain", 931000: "THORChain", 8333000: "Bitcoin", 501: "Solana", cosmos: "Cosmos Hub", akash: "Akash" };
 const chainName = id => CHAIN.get(id)?.name ?? COSMOS_CHAIN_BY_ID.get(id)?.name ?? OTHER_CHAIN[id] ?? `Chain ${id}`;
 const READ_ON = `${EVM_CHAINS.map(c => c.name).join(", ")}, and ${COSMOS_CHAINS.length} Cosmos chains for a Cosmos address, and THORChain`;
 const KIND = { native: "Native", token: "Token", vault: "Vault", staked: "Staked", bonded: "Bonded", "lp-v2": "LP V2", "lp-v3": "LP V3", "lp-v4": "LP V4", "lp-cl": "LP CL", "lp-thor": "LP" };

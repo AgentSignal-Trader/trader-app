@@ -143,6 +143,7 @@ export function deleteSecret(name) {
 export const walletSecret = walletId => `wallet:${walletId}`;
 export const cosmosSecret = walletId => `cosmos:${walletId}`;
 export const bitcoinSecret = walletId => `bitcoin:${walletId}`;
+export const solanaSecret = walletId => `solana:${walletId}`;
 /** A Fast Vault's password, kept only when the owner allowed unattended signing with that vault (vaults.mjs). */
 export const vaultSecret = vaultId => `vault-pass:${vaultId}`;
 export const VAULT_PASSWORD = "vultisig-pass";

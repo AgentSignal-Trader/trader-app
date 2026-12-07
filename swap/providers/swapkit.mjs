@@ -42,7 +42,7 @@ export const toBase = (decimal, decimals) => { const [i, f = ""] = String(decima
 function signable(from, route) {
   const signs = getChain(from.chain).signs;
   if (signs === "evm") return route.txHint === "simpleTransfer" || route.txHint === "contractCall";
-  if (signs === "cosmos") return route.txHint === "simpleTransfer" || route.txHint === "transferWithMemo";
+  if (signs === "cosmos" || signs === "solana") return route.txHint === "simpleTransfer" || route.txHint === "transferWithMemo";
   // Paid from an outside wallet, which can make a plain send but not attach a swap memo.
   return signs === "deposit" && route.txHint === "simpleTransfer";
 }
@@ -119,7 +119,7 @@ export function makeSwapkitProvider(deps = {}) {
     async quote(req) {
       const { routes, declined = [] } = await A.swapkitQuote({ sellAsset: req.from.swapkit, buyAsset: req.to.swapkit, sellAmount: fromUnits(req.amount, req.from.decimals), slippagePct: req.slippagePct, feeBips: req.feeBips }, { signal: req.signal, ...deps });
       const signs = getChain(req.from.chain).signs;
-      const wallet = signs === "evm" ? { kind: "evm-wallet" } : signs === "cosmos" ? { kind: "cosmos-wallet" } : { kind: "source-address" };
+      const wallet = signs === "evm" ? { kind: "evm-wallet" } : signs === "cosmos" ? { kind: "cosmos-wallet" } : signs === "solana" ? { kind: "solana-wallet" } : { kind: "source-address" };
       // SwapKit answers 200 with no routes when every provider declined, usually over the amount.
       if (!routes.length) {
         if (declined.some(m => /too small/i.test(m))) throw new Error(`${fromUnits(req.amount, req.from.decimals)} ${req.from.symbol} is too small for this pair. Try a larger amount.`);
@@ -157,7 +157,8 @@ export function makeSwapkitProvider(deps = {}) {
         if (!ctx.destinationAddress) throw new Error(`Enter the ${getChain(req.to.chain).name} address to receive ${req.to.symbol}.`);
         const byDeposit = chain.signs === "deposit";
         const cosmos = chain.signs === "cosmos" ? await ctx.cosmos(chain.key) : null;
-        const source = byDeposit ? ctx.sourceAddress : cosmos ? cosmos.address : ctx.evm ? senderAddress(ctx.evm, chain.key) : null;
+        const solana = chain.signs === "solana" ? ctx.solana : null;
+        const source = byDeposit ? ctx.sourceAddress : solana ? solana.address : cosmos ? cosmos.address : ctx.evm ? senderAddress(ctx.evm, chain.key) : null;
         if (!source) throw new Error(byDeposit ? `Enter your ${chain.name} address first. Refunds go there.` : "Choose a wallet to pay from first.");
 
         yield at(byDeposit ? "Opening deposit address…" : "Building transaction…");
@@ -201,9 +202,19 @@ export function makeSwapkitProvider(deps = {}) {
           hash = sent.hash;
           links.push({ label: "Source transaction", href: txUrl(chain, hash) });
           if (sent.confirmed && !sent.ok) throw new Error(`${chain.name} refused the transaction: ${sent.error}`);
+        } else if (built.txType === "SERIALIZED_BASE64" && solana) {
+          if (typeof built.tx !== "string" || !built.targetAddress) throw new Error("SwapKit did not return a usable Solana transaction. Nothing was signed.");
+          // The payment and nothing else: read instruction by instruction, then run read-only as the wallet
+          await (deps.checkSolanaTx ?? (await import("../../solana/swap-tx.mjs")).checkSwapTransaction)(built.tx, { owner: solana.address, target: built.targetAddress, mint: req.from.mint, amount: req.amount, decimals: req.from.decimals });
+          const S = deps.solanaSend ?? await import("../../solana/send.mjs");
+          await S.simulate(built.tx, solana.address, [], deps);
+          yield at("Signing…");
+          const sent = await solana.send(built.tx, { label: route.steps[0].label });
+          hash = sent.signature;
+          links.push({ label: "Source transaction", href: txUrl(chain, hash) });
         } else throw new Error(`This route needs a ${built.txType} transaction, which the app cannot sign yet. Nothing was sent.`);
 
-        ctx.record?.({ kind: "swap", chain: chain.key, hash, spent: req.amount, spentToken: req.from, received: route.amountOut, receivedToken: req.to, arrived: false, wallet: (ctx.evm ?? cosmos)?.name, via: route.via.join(" + "), to: ctx.destinationAddress });
+        ctx.record?.({ kind: "swap", chain: chain.key, hash, spent: req.amount, spentToken: req.from, received: route.amountOut, receivedToken: req.to, arrived: false, wallet: (solana ?? ctx.evm ?? cosmos)?.name, via: route.via.join(" + "), to: ctx.destinationAddress });
         links.push({ label: "Track", href: `https://track.swapkit.dev/?hash=${hash}` });
         // From here the swap runs without the wallet, so it can be followed again after a restart.
         const pending = { kind: "track", savedAt: now(), provider: "swapkit", fromId: req.from.id, toId: req.to.id, amount: String(req.amount), amountOut: String(route.amountOut), hash, links, etaSeconds: route.etaSeconds };

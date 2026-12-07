@@ -25,6 +25,8 @@
     "@cosmjs/crypto": "^0.39.0",
     "@cosmjs/proto-signing": "^0.39.0",
     "@nktkas/hyperliquid": "^0.32.2",
+    "@raydium-io/raydium-sdk-v2": "0.2.87-alpha",
+    "@solana/web3.js": "1.98.4",
     "@vultisig/sdk": "^11.1.0",
     "@x402/core": "^2.9.0",
     "@x402/evm": "^2.9.0",

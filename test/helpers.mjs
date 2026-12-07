@@ -13,6 +13,8 @@ delete process.env.VAULT_ACTIVE;
 delete process.env.AGENT_API_KEY;
 // Tests never touch the real Keychain: secrets.mjs keeps them in memory.
 process.env.TRADER_SECRET_STORE = "memory";
+// Tests never ask agentsignal.app for the fee settings: fees.mjs uses its built-in figures.
+process.env.TRADER_FEES = "built-in";
 
 export async function loadEngine() {
   const db     = await import("../db.mjs");

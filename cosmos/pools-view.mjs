@@ -9,6 +9,7 @@ import { cosmosEntries } from "./staking-view.mjs";
 import { fetchOsmosisPositions } from "./portfolio.mjs";
 import { fetchThorchainPortfolio, fetchThorAssetSide } from "../thorchain/portfolio.mjs";
 import { isThorAddress } from "../thorchain/address.mjs";
+import { isSolanaAddress } from "../solana/address.mjs";
 
 const TTL_MS = 3 * 60_000;
 const cache = new Map();
@@ -31,6 +32,8 @@ export function poolAddresses(book) {
     osmosis: once(cosmosEntries(book).flatMap(e => { const address = cosmosAddressFor(e.address, "osmo"); return address ? [{ name: e.name, address }] : []; })),
     thor: once(listed.flatMap(e => [e.address, e.thor_address].filter(a => a && isThorAddress(a)).map(address => ({ name: e.name, address })))),
     evm: once(listed.filter(e => e.address?.startsWith("0x")).map(e => ({ name: e.name, address: e.address }))),
+    // Solana: a watched address, a key wallet, or a vault share's Solana account. `signs`: the app can act for it.
+    solana: once(listed.flatMap(e => [e.kind === "solana" || e.kind === "solana_key" ? e.address : null, e.sol_address].filter(a => a && isSolanaAddress(a)).map(address => ({ name: e.name, address, id: e.id, kind: e.kind === "solana_key" ? "key" : e.kind, signs: e.kind === "solana_key" || !!e.is_vault })))),
   };
 }
 
@@ -40,9 +43,11 @@ const row = (h, name) => ({
   parts: (h.parts ?? []).map(p => ({ symbol: p.symbol, amount: p.amount, value_usd: p.usdValue })),
 });
 
-export async function poolsView(book, { osmosis = fetchOsmosisPositions, thor = fetchThorchainPortfolio, side = fetchThorAssetSide, now = Date.now(), fresh = false } = {}) {
+const raydiumRead = async address => (await import("../raydium/positions.mjs")).raydiumHoldings(address);
+
+export async function poolsView(book, { osmosis = fetchOsmosisPositions, thor = fetchThorchainPortfolio, side = fetchThorAssetSide, raydium = raydiumRead, now = Date.now(), fresh = false } = {}) {
   if (fresh) cache.clear();
-  const who = poolAddresses(book), failed = [], osmo = [], thorRows = [];
+  const who = poolAddresses(book), failed = [], osmo = [], thorRows = [], solRows = [];
   const attempt = async (name, where, work) => {
     try { await work(); } catch (e) { failed.push({ wallet: name, where, error: String(e?.message ?? e).split("\n")[0].slice(0, 140) }); }
   };
@@ -55,6 +60,9 @@ export async function poolsView(book, { osmosis = fetchOsmosisPositions, thor = 
   };
   await Promise.all(who.osmosis.map(w => attempt(w.name, "Osmosis", async () => {
     for (const h of await cached("osmo:" + w.address, () => osmosis(w.address), now)) osmo.push(row(h, w.name));
+  })));
+  await Promise.all(who.solana.map(w => attempt(w.name, "Raydium", async () => {
+    for (const h of await cached("ray:" + w.address, () => raydium(w.address), now)) solRows.push({ ...row(h, w.name), nft: h.nftMint, pool: h.pool, wallet_id: w.id, wallet_address: w.address, wallet_kind: w.kind, can_manage: w.signs });
   })));
   // thor1 accounts first, so a position found from both sides is listed under the THORChain one
   for (const [list, read, key] of [[who.thor, thor, "thor:"], [who.evm, side, "l1:"]]) {
@@ -69,5 +77,6 @@ export async function poolsView(book, { osmosis = fetchOsmosisPositions, thor = 
     for (const { w, data } of got) if (data) addThor(data, w.name);
   }
   const byValue = (a, b) => (b.value_usd ?? -1) - (a.value_usd ?? -1);
-  return { osmosis: osmo.sort(byValue), thorchain: thorRows.sort(byValue), failed, asked: { osmosis: who.osmosis.length, thorchain: who.thor.length, evm: who.evm.length } };
+  return { osmosis: osmo.sort(byValue), thorchain: thorRows.sort(byValue), raydium: solRows.sort(byValue), failed, can_open_raydium: who.solana.some(w => w.signs),
+    asked: { osmosis: who.osmosis.length, thorchain: who.thor.length, evm: who.evm.length, solana: who.solana.length } };
 }

@@ -20,7 +20,8 @@ const EVM_ADDRESS = "^0x[0-9a-fA-F]{40}$";
 const ICONS = "https://raw.githubusercontent.com/0xsquid/assets/main/images/webp128/chains";
 const SK_LOGOS = "https://tokens.swapkit.dev/images";
 
-// The three chains Uniswap's Trading API serves come from lp/chains.mjs (same RPC, same vault name).
+// The chains Uniswap's Trading API serves for us come from lp/chains.mjs (same RPC, same vault name). Arbitrum since
+// 2026-12-07 (it was SwapKit's alone): the fee then goes to the owner's own address, with the other Uniswap chains.
 const uni = (key, code, icon) => {
   const c = LP_CHAINS[key];
   return { key, name: c.name, kind: "evm", signs: "evm", evmChainId: c.id, vault: c.vault, swapkitChainId: String(c.id), swapkitCode: code, uniswap: true, native: "ETH", icon: `${ICONS}/${icon}.webp`, explorer: c.explorer, addressPattern: EVM_ADDRESS };
@@ -40,7 +41,7 @@ export const CHAINS = [
   uni("ethereum", "ETH", "ethereum"),
   uni("base", "BASE", "base"),
   uni("robinhood", "HOOD", "robinhood"),
-  sk("arbitrum", "Arbitrum", 42161, "ARB", "ETH", "Ethereum", "arbitrum", "https://arbiscan.io", "arb-mainnet", "https://arb1.arbitrum.io/rpc", "Arbitrum"),
+  uni("arbitrum", "ARB", "arbitrum"),
   sk("optimism", "Optimism", 10, "OP", "ETH", "Ethereum", "optimism", "https://optimistic.etherscan.io", "opt-mainnet", "https://mainnet.optimism.io", "Optimism"),
   sk("polygon", "Polygon", 137, "POL", "POL", "Polygon", "polygon", "https://polygonscan.com", "polygon-mainnet", "https://polygon-bor-rpc.publicnode.com", "Polygon"),
   sk("bsc", "BNB Chain", 56, "BSC", "BNB", "BNB", "binance", "https://bscscan.com", "bnb-mainnet", "https://bsc-rpc.publicnode.com", "BSC"),
@@ -48,7 +49,7 @@ export const CHAINS = [
   cosmos("cosmos", "GAIA", "^cosmos1[02-9ac-hj-np-z]{38}$", "cosmos"),
   { ...cosmos("osmosis", null, "^osmo1[02-9ac-hj-np-z]{38}$", "osmosis"), swapkitChainId: null, swapkitCode: null },
   utxo("bitcoin", "Bitcoin", "BTC", "^([13][1-9A-HJ-NP-Za-km-z]{25,34}|bc1[02-9ac-hj-np-z]{11,71})$", "https://mempool.space/tx/", `${ICONS}/bitcoin.webp`),
-  { key: "solana", name: "Solana", kind: "solana", signs: "none", swapkitChainId: "solana", swapkitCode: "SOL", icon: `${ICONS}/solana.webp`, explorerTx: "https://solscan.io/tx/", addressPattern: "^[1-9A-HJ-NP-Za-km-z]{32,44}$" },
+  { key: "solana", name: "Solana", kind: "solana", signs: "solana", swapkitChainId: "solana", swapkitCode: "SOL", icon: `${ICONS}/solana.webp`, explorerTx: "https://solscan.io/tx/", addressPattern: "^[1-9A-HJ-NP-Za-km-z]{32,44}$" },
   utxo("dogecoin", "Dogecoin", "DOGE", "^[DA9][1-9A-HJ-NP-Za-km-z]{33}$", "https://dogechain.info/tx/", `${SK_LOGOS}/doge.doge.png`),
   utxo("litecoin", "Litecoin", "LTC", "^([LM3][1-9A-HJ-NP-Za-km-z]{26,33}|ltc1[02-9ac-hj-np-z]{11,71})$", "https://litecoinspace.org/tx/", `${SK_LOGOS}/ltc.ltc.png`),
   utxo("bitcoincash", "Bitcoin Cash", "BCH", "^((bitcoincash:)?[qp][02-9ac-hj-np-z]{41}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$", "https://blockchair.com/bitcoin-cash/transaction/", `${SK_LOGOS}/bch.bch.png`),

@@ -81,7 +81,7 @@ export function renderSwapPage() {
   <div class="sw-card" id="swCard"><p style="color:rgba(255,255,255,0.4);font-size:0.82rem;margin:0">Loading…</p></div>
   <p style="font-size:0.7rem;color:rgba(255,255,255,0.35);line-height:1.5;margin-top:0.8rem">
     Routes come from Uniswap, SwapKit and Osmosis and are priced again at the moment of signing. A swap starts only when you confirm it here.
-    A fee of <span id="swFee">0.1</span>% is taken once per swap.
+    A fee of <span id="swFee">0.25</span>% is taken once per swap.
   </p>
 </div>
 <script>${swapPageScript()}</script>`;
@@ -102,7 +102,7 @@ function swapPageClient() {
   const s = { from: null, to: null, amount: "", wallet: "", sourceAddress: "", dest: "", destCustom: false, slip: "1", quote: null, routeIndex: 0, quoting: false, quoteError: "", balance: null, seq: 0 };
   const chain = key => cfg.chains.find(c => c.key === key);
   const assetsOn = key => cfg.assets.filter(a => a.chain === key);
-  const sendersFor = c => (c.signs === "evm" ? cfg.senders.evm : c.signs === "cosmos" ? cfg.senders.cosmos : c.key === "bitcoin" ? cfg.senders.bitcoin || [] : []).filter(w => w.chains.indexOf(c.key) >= 0);
+  const sendersFor = c => (c.signs === "evm" ? cfg.senders.evm : c.signs === "cosmos" ? cfg.senders.cosmos : c.key === "bitcoin" ? cfg.senders.bitcoin || [] : c.signs === "solana" ? cfg.senders.solana || [] : []).filter(w => w.chains.indexOf(c.key) >= 0);
   const sender = () => { const c = chain(s.from.chain); return sendersFor(c).find(w => w.id === s.wallet) || null; };
   const save = () => { try { localStorage.setItem("swapPair", JSON.stringify({ from: s.from, to: s.to, wallet: s.wallet, slip: s.slip })); } catch (e) {} };
 
@@ -157,7 +157,7 @@ function swapPageClient() {
     let why = "";
     if (cfg.dry_run) why = "Dry-run mode: nothing is signed";
     else if (!route) why = s.amount ? (s.quoting ? "Getting quotes…" : "No route") : "Enter an amount";
-    else if (fc.signs === "evm" || fc.signs === "cosmos" || needsBtcWallet(route)) { if (!w) why = needsBtcWallet(route) ? "This route needs a Bitcoin wallet in the app" : "No wallet to pay from"; else if (over) why = "More than the wallet holds"; }
+    else if (fc.signs === "evm" || fc.signs === "cosmos" || fc.signs === "solana" || needsBtcWallet(route)) { if (!w) why = needsBtcWallet(route) ? "This route needs a Bitcoin wallet in the app" : "No wallet to pay from"; else if (over) why = "More than the wallet holds"; }
     if (!why && route && route.needs.some(n => n.kind === "recipient") && !s.dest) why = "Enter where to receive";
 
     $("swCard").innerHTML =
@@ -387,7 +387,7 @@ function swapPageClient() {
     if (p && p.kind === "continue" && p.held) notes.push('<div class="sw-note warn">A swap from ' + esc(p.from.symbol) + " to " + esc(p.to.symbol) + " stopped partway. The wallet " + (p.held.arriving ? "should receive about " : "holds ") + esc(p.held.amount) + " " + esc(p.held.asset.symbol) + '. <button type="button" class="sw-link" id="swFinish">Finish from there</button> · <button type="button" class="sw-link" id="swDismiss">Dismiss</button></div>');
     if (p && p.kind !== "continue") notes.push('<div class="sw-note warn">A swap of ' + esc(p.amount) + " " + esc(p.from.symbol) + " to " + esc(p.to.symbol) + (p.kind === "deposit" ? " is waiting for your payment" : " is on its way") + '. <button type="button" class="sw-link" id="swResume">Show it</button> · <button type="button" class="sw-link" id="swDismiss">Stop watching</button></div>');
     $("swTop").innerHTML = notes.join("");
-    $("swFee").textContent = (cfg.fee_bips / 100).toString();
+    $("swFee").textContent = (cfg.fee_varies ? "up to " : "") + (cfg.fee_bips / 100).toString();
     const on = (id, f) => { const el = $(id); if (el) el.addEventListener("click", f); };
     on("swFinish", () => { s.from = p.held.asset; s.to = p.to; s.amount = p.held.amount; if (p.held.wallet) s.wallet = p.held.wallet; pickWallet(); loadBalance(); requote(0); draw(); });
     on("swDismiss", async () => { await post("/api/swap/dismiss"); refresh(); });

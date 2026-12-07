@@ -89,6 +89,7 @@ import { SWAP_CSS, renderSwapPage } from "./swap-page.mjs";
 import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
 import { TOKEN_ICON_CSS, tokenIconScript, tokenIcon } from "./token-icons.mjs";
 import { poolsScript } from "./pools-page.mjs";
+import { RAYDIUM_CSS, raydiumScript } from "./raydium-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
@@ -3228,7 +3229,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     <p style="font-size:0.75rem;color:rgba(255,255,255,0.4);margin-bottom:0.7rem">Wallets you want to see on the Dashboard without giving the app a key: cold wallets, vaults signed on another device, smart contract wallets. Read on Ethereum, Base and Robinhood Chain, and a Cosmos address on twelve Cosmos chains.</p>
     ${watchedRows || `<p style="font-size:0.78rem;color:rgba(255,255,255,0.3);margin-bottom:0.6rem">None yet.</p>`}
     <div style="display:flex;gap:0.5rem;align-items:flex-start;margin-top:0.6rem;flex-wrap:wrap">
-      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, Cosmos (cosmos1…, osmo1…) THORChain (thor1…, as Keplr shows it) or Bitcoin (bc1…)" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
+      <textarea id="watchAddrs" rows="2" placeholder="Paste one or more addresses: 0x…, Cosmos (cosmos1…, osmo1…) THORChain (thor1…, as Keplr shows it), Bitcoin (bc1…) or Solana" style="flex:2;min-width:16rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-family:monospace;font-size:0.75rem;padding:0.45rem 0.6rem"></textarea>
       <input id="watchLabel" placeholder="Name (optional)" maxlength="40" style="flex:1;min-width:9rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:7px;color:#fff;font-size:0.78rem;padding:0.45rem 0.6rem" />
       <button type="button" class="btn btn-cyan" onclick="addWatched(this)">Watch</button>
     </div>
@@ -3252,6 +3253,15 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
   } catch (e) {
     console.error("[dashboard] bitcoin wallets:", e.message);
     bitcoinSection = { html: `<p class="hint" style="color:#f87171">Bitcoin wallets could not be listed: ${escHtml(e.message)}</p>`, script: "" };
+  }
+
+  let solanaSection = { html: "", script: "" };
+  try {
+    const { secretStoreKind } = await import("./secrets.mjs");
+    solanaSection = (await import("./solana-page.mjs")).renderSolanaKeysSection(book.filter(b => b.kind === "solana_key"), { keychain: secretStoreKind() !== "none" });
+  } catch (e) {
+    console.error("[dashboard] solana wallets:", e.message);
+    solanaSection = { html: `<p class="hint" style="color:#f87171">Solana wallets could not be listed: ${escHtml(e.message)}</p>`, script: "" };
   }
 
   // Vault shares signed with another device (vaults.mjs, vaults-page.mjs)
@@ -3491,10 +3501,12 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       ${vaultsSection.html}
       ${cosmosSection.html}
       ${bitcoinSection.html}
+      ${solanaSection.html}
       ${watchedSection}
       ${vaultsSection.script ? `<script>${vaultsSection.script}</script>` : ""}
       ${cosmosSection.script ? `<script>${cosmosSection.script}</script>` : ""}
       ${bitcoinSection.script ? `<script>${bitcoinSection.script}</script>` : ""}
+      ${solanaSection.script ? `<script>${solanaSection.script}</script>` : ""}
       <button type="button" onclick="toggleAddWallet()" style="margin-top:0.5rem;background:transparent;border:1px solid rgba(168,241,247,0.25);color:#A8F1F7;border-radius:7px;padding:0.4rem 0.9rem;font-size:0.78rem;cursor:pointer">+ Add Wallet</button>
       <div id="addWalletForm" style="display:none;margin-top:1rem;padding:1rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;display:flex;flex-direction:column;gap:0.65rem">
         <div>
@@ -5162,6 +5174,7 @@ ${VAULT_DIALOG_CSS}
 ${LP_PAGE_CSS}
 ${STAKING_CSS}
 ${TOKEN_ICON_CSS}
+${RAYDIUM_CSS}
 ${COSMOS_ACTIONS_CSS}
 </style>
 
@@ -5677,6 +5690,7 @@ loadPositions();
 </div>
 <script>${cosmosActionsScript()}</script>
 <script>${stakingScript()}</script>
+<script>${raydiumScript()}</script>
 <script>${poolsScript()}</script>
 
 <!-- ── Staking Contracts ──────────────────────────────────────────────────── -->
@@ -6540,6 +6554,28 @@ const server = createServer(async (req, res) => {
       } catch (e) { return json({ ok: false, error: e.message }); }
     }
 
+    // ── Solana key wallets (solana/keys.mjs). Started by the owner from Settings. ──
+    if (url.startsWith("/api/solana/key-") && method === "POST") {
+      try {
+        const body = JSON.parse((await readBody()) || "{}");
+        const keys = await import("./solana/keys.mjs");
+        if (url === "/api/solana/key-preview") return json({ ok: true, ...(await keys.previewSolanaKey(body.key, { account: body.account ?? 0 })) });
+        if (url === "/api/solana/key-add") {
+          const wb = await import("./wallet-book.mjs");
+          return json({ ok: true, ...(await keys.addSolanaKey({ name: body.name, key: body.key, account: body.account ?? 0, known: wb.walletBook().map(e => e.address).filter(Boolean) })) });
+        }
+        if (url === "/api/solana/key-remove") {
+          if (body.confirm !== "REMOVE") return json({ ok: false, error: "Not confirmed." });
+          const { getSolanaKeyRow, deleteWallet: del, compactDatabase } = await import("./db.mjs");
+          if (!getSolanaKeyRow(String(body.id))) return json({ ok: false, error: "No Solana key wallet with that id." });
+          del(String(body.id));
+          compactDatabase();
+          return json({ ok: true });
+        }
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
     // ── Bitcoin key wallets (bitcoin/keys.mjs). Started by the owner from Settings. ──
     if (url.startsWith("/api/bitcoin/key-") && method === "POST") {
       try {
@@ -7188,6 +7224,28 @@ const server = createServer(async (req, res) => {
         const [{ walletBook }, pv] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/pools-view.mjs")]);
         return json({ ok: true, ...(await pv.poolsView(walletBook(), { fresh: url.includes("fresh=1") })) });
       } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+
+    // ── Raydium positions on Solana (raydium/actions.mjs). Started by the owner from the Yield page. ──
+    if (url.startsWith("/api/raydium/")) {
+      try {
+        const ray = await import("./raydium/actions.mjs");
+        const q = new URL(url, "http://local").searchParams, path = url.split("?")[0];
+        if (method === "GET" && path === "/api/raydium/wallets") { await (await import("./vaults.mjs")).fillCosmosAddresses(); return json({ ok: true, wallets: await ray.wallets() }); }
+        if (method === "GET" && path === "/api/raydium/pool") return json(await ray.info({ wallet: q.get("wallet"), nft: q.get("nft") || null, pool: q.get("address") || null }));
+        if (method === "GET" && path === "/api/raydium/job") return json({ ok: true, job: ray.getJob(q.get("id")) });
+        if (method === "POST") {
+          const body = JSON.parse((await readBody()) || "{}");
+          if (path === "/api/raydium/preview") return json(await ray.preview(body));
+          if (path === "/api/raydium/start") {
+            const job = await ray.start(body);
+            try { (await import("./cosmos/pools-view.mjs"))._clearPoolsCache(); } catch {}
+            return json({ ok: true, job });
+          }
+          if (path === "/api/raydium/cancel") return json({ ok: true, job: ray.cancelJob(body.id) });
+        }
+        return json({ ok: false, error: "Not found" }, 404);
+      } catch (e) { return json({ ok: false, error: String(e.message).split("\n")[0] }); }
     }
 
     // A token's logo for the Yield page (token-icons.mjs): a redirect, or 404 and the initials stay

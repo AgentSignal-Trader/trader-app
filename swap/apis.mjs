@@ -5,9 +5,10 @@
  *
  * There is ONE key for each service, the owner's, and neither is in this app (owner, 2026-12-03:
  * the SwapKit commission comes from its key, and a user cannot be asked to get a developer key
- * of their own; the repo is public, so no key can ship in it). Every call goes to the toknwrks
- * site's own routes, which hold the keys on the server:
+ * of their own; the repo is public, so no key can ship in it). Uniswap calls go to agentsignal.app
+ * (since 2026-12-07, seen live that day):
  *   /api/uniswap/trade/{quote,approval,swap}     Uniswap's Trading API
+ * and every other call to the toknwrks site's own routes, which hold the keys on the server:
  *   /api/swap/swapkit/{quote,swap,track}         SwapKit
  *   /api/swap/thorchain/{quote,track}            THORChain direct (no key; the site sets the affiliate)
  *   /api/swap/tokens                             the token search
@@ -27,6 +28,8 @@ const TRADE_API = "https://trade-api.gateway.uniswap.org/v1";
 const SWAPKIT_API = "https://api.swapkit.dev";
 /** The site that holds the SwapKit key. `www.` matters: the bare name answers a POST with a redirect. */
 export const swapService = (env = process.env) => String(env.SWAP_SERVICE_URL || "https://www.toknwrks.com").replace(/\/+$/, "");
+/** The site that holds the Uniswap key and names the Uniswap fee's recipient: agentsignal.app (`UNISWAP_SERVICE_URL` points it elsewhere). */
+export const uniswapService = (env = process.env) => String(env.UNISWAP_SERVICE_URL || env.AGENT_SIGNAL_URL || "https://agentsignal.app").replace(/\/+$/, "");
 /** Routes that settle as one wallet transaction. UniswapX orders (DUTCH_*, PRIORITY) are not wired. */
 export const SUPPORTED_ROUTINGS = ["CLASSIC", "WRAP", "UNWRAP", "BRIDGE"];
 // Quotes need some swapper; this one holds nothing and can sign nothing.
@@ -62,7 +65,7 @@ export async function uniswapQuote({ tokenIn, tokenOut, tokenInChainId, tokenOut
   if (!(slippagePct >= 0.05 && slippagePct <= 5)) throw new Error("The limit must be between 0.05% and 5%.");
   if (!uniswapDirect(deps.env)) {
     // The site clamps the limit and the fee, fixes the fee's recipient, and works out amountOut net of the fee.
-    const d = await site("POST", "/api/uniswap/trade/quote", { tokenIn, tokenOut, tokenInChainId, tokenOutChainId, amount: String(amount), ...(swapper ? { swapper } : {}), slippage: slippagePct, feeBips }, deps);
+    const d = await uniSite("/api/uniswap/trade/quote", { tokenIn, tokenOut, tokenInChainId, tokenOutChainId, amount: String(amount), ...(swapper ? { swapper } : {}), slippage: slippagePct, feeBips }, deps);
     if (!SUPPORTED_ROUTINGS.includes(d.routing) || !d.quote) throw new Error(`Route type ${d.routing} is not supported here.`);
     return { routing: d.routing, quote: d.quote, permitData: d.permitData ?? null, amountOut: BigInt(d.amountOut ?? "0"), feeAmount: BigInt(d.feeAmount ?? "0") };
   }
@@ -89,7 +92,7 @@ export async function uniswapQuote({ tokenIn, tokenOut, tokenInChainId, tokenOut
 /** The approve transaction a wallet still has to send before a leg, if any. → { approval, cancel } (each a transaction or null) */
 export async function uniswapApproval({ walletAddress, token, amount, chainId, tokenOut, tokenOutChainId, quote }, deps = {}) {
   const ask = { walletAddress, token, amount: String(amount), chainId, tokenOut, tokenOutChainId, ...(quote ? { quote } : {}) };
-  const r = uniswapDirect(deps.env) ? await tradeApiPost("/check_approval", ask, deps) : await site("POST", "/api/uniswap/trade/approval", ask, deps);
+  const r = uniswapDirect(deps.env) ? await tradeApiPost("/check_approval", ask, deps) : await uniSite("/api/uniswap/trade/approval", ask, deps);
   return { approval: r.approval ?? null, cancel: r.cancel ?? null };
 }
 
@@ -97,7 +100,7 @@ export async function uniswapApproval({ walletAddress, token, amount, chainId, t
 export async function uniswapSwapTx({ quote, signature, permitData }, deps = {}) {
   if (!!signature !== !!permitData) throw new Error("A permit and its signature go together.");
   const ask = { quote, ...(signature ? { signature, permitData } : {}) };
-  const r = uniswapDirect(deps.env) ? await tradeApiPost("/swap", { ...ask, refreshGasPrice: true }, deps) : await site("POST", "/api/uniswap/trade/swap", ask, deps);
+  const r = uniswapDirect(deps.env) ? await tradeApiPost("/swap", { ...ask, refreshGasPrice: true }, deps) : await uniSite("/api/uniswap/trade/swap", ask, deps);
   if (!r.swap) throw new Error("Uniswap returned no transaction.");
   return r.swap;
 }
@@ -117,10 +120,13 @@ async function swapkit(method, path, body, { fetcher = fetch, env = process.env,
 export const swapkitGet = (path, deps) => swapkit("GET", path, null, { timeoutMs: 40_000, ...deps });
 
 /** One of the site's swap routes. Errors arrive as { error }. Nothing but the request itself is sent: no key, no account. */
-async function site(method, path, body, { fetcher = fetch, env = process.env, signal, timeoutMs = 35_000 } = {}) {
+/** A Uniswap call: agentsignal.app holds the key and names the fee's recipient (owner, 2026-12-07: the app's Uniswap fees are tracked apart from toknwrks'). Seen live that day. */
+const uniSite = (path, body, deps = {}) => site("POST", path, body, { ...deps, base: uniswapService(deps.env) });
+
+async function site(method, path, body, { fetcher = fetch, env = process.env, signal, timeoutMs = 35_000, base = swapService(env) } = {}) {
   let res;
   try {
-    res = await fetcher(`${swapService(env)}${path}`, {
+    res = await fetcher(`${base}${path}`, {
       method, redirect: "error",
       headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -128,7 +134,7 @@ async function site(method, path, body, { fetcher = fetch, env = process.env, si
     });
   } catch (e) {
     if (e?.name === "AbortError") throw e;
-    throw new ApiError(`The swap service (${swapService(env).replace(/^https?:\/\//, "")}) could not be reached.`, 0);
+    throw new ApiError(`The swap service (${base.replace(/^https?:\/\//, "")}) could not be reached.`, 0);
   }
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(typeof json?.error === "string" ? json.error : `The swap service responded ${res.status}`, res.status);

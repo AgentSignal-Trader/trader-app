@@ -36,7 +36,7 @@ const fakeSender = (over = {}) => {
 test("every listed asset sits on a listed chain and is found by its id", () => {
   for (const a of assets.ASSETS) { assert.ok(getChain(a.chain)); assert.equal(assets.findAsset(a.id), a); }
   assert.equal(new Set(assets.ASSETS.map(a => a.id)).size, assets.ASSETS.length);
-  assert.equal(assets.SWAP_FEE_BIPS, 10);
+  assert.equal(assets.SWAP_FEE_BIPS, 25);
 });
 
 test("the legs of an EVM trade: one swap, a bridge, or swap-bridge-swap, with the fee on the first swap only", () => {
@@ -81,7 +81,7 @@ test("addresses are checked per chain", () => {
   assert.ok(validAddress("bitcoin", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"));
   assert.ok(!validAddress("bitcoin", OWNER));
   assert.ok(!validAddress("osmosis", "cosmos1vj0h76hp378ufnypjv2234m23q2g7pj98r7dgq"));
-  assert.equal(CHAINS.find(c => c.key === "solana").signs, "none");
+  assert.equal(CHAINS.find(c => c.key === "solana").signs, "solana");
 });
 
 // ── Uniswap provider ──────────────────────────────────────────────────────────────────
@@ -239,9 +239,9 @@ test("SwapKit: a Cosmos route must be exactly one send of the quoted amount from
   assert.throws(() => checkCosmosTx(tx, ATOM, 1_000_000n, "cosmos1someoneelse"));
 });
 
-test("SwapKit: Solana can be received, not paid from", () => {
+test("SwapKit: Solana can be received and paid from", () => {
   const p = makeSwapkitProvider({});
-  assert.equal(p.supports(SOL, ETH_MAIN), false);
+  assert.equal(p.supports(SOL, ETH_MAIN), true);
   assert.equal(p.supports(ETH_MAIN, SOL), true);
   assert.equal(p.supports(OSMO, ETH_MAIN), false);        // Osmosis tokens carry no SwapKit id
 });
@@ -509,16 +509,24 @@ test("SwapKit calls go to the toknwrks site with no key; a key set here goes str
   const uni = [];
   const uniFetch = async (url, init) => { uni.push({ url: String(url), body: JSON.parse(init.body), headers: init.headers }); return { ok: true, status: 200, json: async () => (String(url).endsWith("/quote") ? { routing: "CLASSIC", quote: { output: { amount: "1000" } }, permitData: null, amountOut: "999", feeAmount: "1" } : String(url).endsWith("/approval") ? { approval: null, cancel: null } : { swap: { to: ROUTER, from: OWNER, data: "0x12", value: "0", chainId: 8453 } }) }; };
   const q = await apis.uniswapQuote({ tokenIn: USDC_BASE.evm.address, tokenOut: assets.NATIVE_TOKEN, tokenInChainId: 8453, tokenOutChainId: 8453, amount: 20_000_000n, swapper: OWNER, slippagePct: 1, feeBips: 10 }, { fetcher: uniFetch, env: {} });
-  assert.equal(uni[0].url, "https://www.toknwrks.com/api/uniswap/trade/quote");
+  assert.equal(uni[0].url, "https://agentsignal.app/api/uniswap/trade/quote");
   assert.deepEqual(uni[0].body, { tokenIn: USDC_BASE.evm.address, tokenOut: assets.NATIVE_TOKEN, tokenInChainId: 8453, tokenOutChainId: 8453, amount: "20000000", swapper: OWNER, slippage: 1, feeBips: 10 });
   assert.ok(!("x-api-key" in uni[0].headers) && !("integratorFees" in uni[0].body), "no key, and the fee's recipient is the site's to set");
   assert.deepEqual([q.amountOut, q.feeAmount], [999n, 1n]);
   await apis.uniswapApproval({ walletAddress: OWNER, token: USDC_BASE.evm.address, amount: 5n, chainId: 8453, tokenOut: assets.NATIVE_TOKEN, tokenOutChainId: 8453 }, { fetcher: uniFetch, env: {} });
-  assert.equal(uni[1].url, "https://www.toknwrks.com/api/uniswap/trade/approval");
+  assert.equal(uni[1].url, "https://agentsignal.app/api/uniswap/trade/approval");
   const tx = await apis.uniswapSwapTx({ quote: q.quote }, { fetcher: uniFetch, env: {} });
-  assert.equal(uni[2].url, "https://www.toknwrks.com/api/uniswap/trade/swap");
+  assert.equal(uni[2].url, "https://agentsignal.app/api/uniswap/trade/swap");
   assert.deepEqual(uni[2].body, { quote: q.quote });
   assert.equal(tx.to, ROUTER);
+  // The toknwrks site is not asked for a Uniswap route, even when agentsignal.app is down
+  uni.length = 0;
+  const gone = async url => { uni.push({ url: String(url) }); return { ok: false, status: 404, json: async () => null }; };
+  await assert.rejects(apis.uniswapQuote({ tokenIn: USDC_BASE.evm.address, tokenOut: assets.NATIVE_TOKEN, tokenInChainId: 8453, tokenOutChainId: 8453, amount: 1n, slippagePct: 1, feeBips: 25 }, { fetcher: gone, env: {} }), /responded 404/);
+  assert.deepEqual(uni.map(u => u.url), ["https://agentsignal.app/api/uniswap/trade/quote"]);
+  const limited = async () => ({ ok: false, status: 429, json: async () => ({ error: "Too many swap requests. Wait a minute and try again." }) });
+  await assert.rejects(apis.uniswapQuote({ tokenIn: USDC_BASE.evm.address, tokenOut: assets.NATIVE_TOKEN, tokenInChainId: 8453, tokenOutChainId: 8453, amount: 1n, slippagePct: 1, feeBips: 25 }, { fetcher: limited, env: {} }), /Too many swap requests/);
+  assert.equal(apis.uniswapService({ AGENT_SIGNAL_URL: "http://localhost:3001/" }), "http://localhost:3001");
   uni.length = 0;
   await apis.uniswapQuote({ tokenIn: USDC_BASE.evm.address, tokenOut: assets.NATIVE_TOKEN, tokenInChainId: 8453, tokenOutChainId: 8453, amount: 1n, slippagePct: 1, feeBips: 10 }, { fetcher: uniFetch, env: { UNISWAP_API_KEY: "own" } });
   assert.match(uni[0].url, /^https:\/\/trade-api\.gateway\.uniswap\.org\/v1\/quote$/);

@@ -15,10 +15,10 @@ import { CHAINS, getChain } from "./chains.mjs";
 
 export const NATIVE_TOKEN = "0x0000000000000000000000000000000000000000";
 
-/** The owner's choice (2026-12-03): 0.1% on every swap, charged once per trade. */
-export const SWAP_FEE_BIPS = 10;
+/** The owner's choice (2026-12-03): 0.25% on every swap (0.1% until 2026-12-07), charged once per trade. */
+export const SWAP_FEE_BIPS = 25;
 /** Where the fee goes. EVM: Uniswap's integrator fee. Osmosis: a send in the swap's transaction. SwapKit pays whoever its API key names. */
-export const FEE_RECIPIENT = { evm: "0x843bc7b6e3de3b2a8e47ad0d7afcec7e5f118ea6", osmosis: "osmo1vj0h76hp378ufnypjv2234m23q2g7pj90cda7j" };
+export const FEE_RECIPIENT = { evm: "0xad7c24dd1b018507f64032e917d683ca299de973", osmosis: "osmo1z0alvng32gen32s64dhd7da0ju342t2pf9hcma", solana: "62MH6ZgdvukevhJeSjWquaeevnn8hBkYwwwRAw7cis9m" };
 
 const SQUID = "https://raw.githubusercontent.com/0xsquid/assets/main/images";
 const SK_LOGOS = "https://tokens.swapkit.dev/images";
@@ -56,6 +56,13 @@ export const SWAP_TOKENS = [
   token(8453, "USDT", "Tether", "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2", 6),
   token(8453, "WETH", "Wrapped Ether", "0x4200000000000000000000000000000000000006", 18),
   token(8453, "cbBTC", "Coinbase Wrapped BTC", "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", 8),
+  eth(42161),
+  token(42161, "USDC", "USD Coin", "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", 6, { bridgeAs: "usd" }),
+  // Calls itself "USD₮0" on chain; shown as USDT.
+  token(42161, "USDT", "Tether", "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", 6),
+  token(42161, "WETH", "Wrapped Ether", "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", 18),
+  token(42161, "WBTC", "Wrapped Bitcoin", "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f", 8),
+  token(42161, "ARB", "Arbitrum", "0x912CE59144191C1204E64559FE8253a0e49E6548", 18),
   eth(4663),
   // Robinhood Chain's dollar is USDG (Global Dollar), not USDC.
   token(4663, "USDG", "Global Dollar", "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", 6, { bridgeAs: "usd" }),

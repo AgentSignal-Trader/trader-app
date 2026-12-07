@@ -504,6 +504,15 @@ export async function tryLocalEval(strategy, def, exchangeIn) {
   }
 }
 
+/** The most this app pays for one signal, in dollars (SIGNAL_MAX_USD in .env; 0.10 unless set). */
+export const maxSignalUsd = (env = process.env) => { const n = Number(env.SIGNAL_MAX_USD); return n > 0 ? n : 0.10; };
+/** Dollars a 402 answer asks for (USDC, 6 decimals). NaN when it does not say, which is refused. */
+export function signalPriceUsd(paymentRequired) {
+  const a = Array.isArray(paymentRequired?.accepts) ? paymentRequired.accepts[0] : paymentRequired?.accepts;
+  const raw = a?.amount ?? a?.maxAmountRequired;
+  return /^\d+$/.test(String(raw ?? "")) ? Number(raw) / 1e6 : NaN;
+}
+
 // ── x402 payer ────────────────────────────────────────────────────────────────
 // The wallet that pays for signals is the wallet that trades: the Vultisig
 // vault when it is active, else the db trading wallet, else AGENT_PRIVATE_KEY.
@@ -750,6 +759,11 @@ export async function fetchSignal(strategy) {
     const rawHeader = probe.headers.get("payment-required") ?? probe.headers.get("X-PAYMENT-REQUIRED");
     if (!rawHeader) throw new Error("No payment-required header in 402 response");
     const paymentRequired = decodePaymentRequiredHeader(rawHeader);
+
+    // The site names the price, and since 2026-12-07 the owner can change it there. This runs unattended,
+    // so the app holds its own ceiling: a signal priced above it is not paid for.
+    const asked = signalPriceUsd(paymentRequired);
+    if (!(asked <= maxSignalUsd())) throw new Error(`The site asks $${Number.isFinite(asked) ? asked : "?"} for this signal, above the $${maxSignalUsd()} this app pays for one. Nothing was paid.`);
 
     // Step 3: resolve network from the server's requirement (not from local settings)
     const serverNetwork = paymentRequired.accepts?.[0]?.network ?? paymentRequired.accepts?.network;

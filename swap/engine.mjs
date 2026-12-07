@@ -110,7 +110,19 @@ export async function quote({ from, to, amount, slippagePct = 1, wallet = null }
   if (wallet && getChain(f.chain).signs === "evm") evmAddress = (await (deps.listSenders ?? senders.listSenders)(deps)).evm.find(s => s.id === wallet)?.address;
   const req = { from: f, to: t, amount: units, slippagePct: slip, feeBips: SWAP_FEE_BIPS, evmAddress };
   const providers = deps.providers ?? PROVIDERS;
-  const { routes, errors, asked } = await quoteAll(req, providers);
+  let { routes, errors, asked } = await quoteAll(req, providers);
+  // SwapKit is the fallback (owner, 2026-12-05): when THORChain itself quotes the pair, its route is the one
+  // offered, and SwapKit's routes and messages (its $1,000 cap) are left out. A THORChain route from Bitcoin
+  // needs a Bitcoin wallet in the app; with none, SwapKit's deposit route is the only way and stays.
+  const direct = routes.filter(r => r.provider === "thorchain");
+  if (direct.length) {
+    const usable = !direct.some(r => r.needs.some(n => n.kind === "bitcoin-wallet")) || ((await (deps.listSenders ?? senders.listSenders)(deps)).bitcoin ?? []).length > 0;
+    const drop = usable ? "swapkit" : "thorchain";
+    routes = routes.filter(r => r.provider !== drop);
+    errors = errors.filter(e => e.provider !== (providers.find(p => p.id === drop)?.label ?? drop));
+  }
+  // THORChain's own refusal (a halted chain) is worth reading only when nothing else quoted
+  else if (routes.length) errors = errors.filter(e => e.provider !== (providers.find(p => p.id === "thorchain")?.label ?? "thorchain"));
   if (!asked) errors.push({ provider: "Swap", message: getChain(f.chain).signs === "none" ? `The app holds no ${getChain(f.chain).name} wallet, so ${f.symbol} can be received here but not paid from here.` : "No backend here trades this pair." });
   const id = randomBytes(8).toString("hex");
   quotes.set(id, { at: Date.now(), req, routes });

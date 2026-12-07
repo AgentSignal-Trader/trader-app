@@ -11,7 +11,9 @@
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export const VAULTS_CSS = `
-.vs-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(255,255,255,0.045); margin-bottom: 0.45rem; }
+.vs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(255,255,255,0.045); margin-bottom: 0.45rem; }
+.vs-text { flex: 1 1 100%; min-width: 0; }
+.vs-addr { overflow-wrap: anywhere; }
 .vs-name { font-size: 0.84rem; font-weight: 600; color: #fafafa; }
 .vs-addr { font-family: ui-monospace, monospace; font-size: 0.72rem; color: rgba(255,255,255,0.38); margin-top: 0.1rem; }
 .vs-sub { font-size: 0.71rem; color: rgba(255,255,255,0.5); margin-top: 0.2rem; line-height: 1.45; }
@@ -42,7 +44,7 @@ export function renderVaultsSection(shares) {
       ? "Fast Vault. Signs with Vultisig's server and the vault password."
       : `Secure Vault${s.signers?.length ? `, ${s.threshold ?? s.signers.length} of ${s.signers.length}` : ""}. Signs with ${others.length ? esc(others.join(", ")) : "its other device"}: scan a QR code in the Vultisig app.`;
     return `<div class="vs-row">
-        <div style="flex:1;min-width:0">
+        <div class="vs-text">
           <div class="vs-name">${esc(s.name)}</div>
           <div class="vs-addr">${esc(s.address)}</div>
           <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.unattended ? ` <strong style="color:#4ade80">Strategies may sign with this vault unattended:</strong> its password is kept in the Keychain.` : s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}

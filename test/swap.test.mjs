@@ -543,3 +543,23 @@ test("token search asks the site, and a token the owner added by hand there is n
   assert.ok(failed.tokens.some(t => t.symbol === "USDC"), "the short list still answers");
   assert.match(failed.note, /could not be read/);
 });
+
+test("engine: SwapKit is the fallback: left out, with its messages, when THORChain quotes the pair", async () => {
+  const route = (provider, out, needs = []) => ({ provider, via: [provider], amountOut: out, steps: [{ label: "x" }], needs });
+  const P = (id, quote) => ({ id, label: id === "swapkit" ? "SwapKit" : "THORChain", supports: () => true, quote });
+  const ask = (providers, list = { evm: [], cosmos: [], bitcoin: [] }) => engine.quote({ from: ATOM.id, to: BTC.id, amount: "2" }, { providers, listSenders: async () => list });
+  const both = await ask([P("swapkit", async () => [route("swapkit", 9000n)]), P("thorchain", async () => [route("thorchain", 5000n)])]);
+  assert.deepEqual(both.routes.map(r => r.provider), ["thorchain"]);
+  const capped = await ask([P("swapkit", async () => { throw new Error("over the $1,000 limit"); }), P("thorchain", async () => [route("thorchain", 5000n)])]);
+  assert.deepEqual([capped.routes.length, capped.errors.length], [1, 0]);
+  const halted = await ask([P("swapkit", async () => [route("swapkit", 9000n)]), P("thorchain", async () => { throw new Error("THORChain has paused BTC trading"); })]);
+  assert.deepEqual([halted.routes.map(r => r.provider), halted.errors.length], [["swapkit"], 0]);
+  const neither = await ask([P("swapkit", async () => { throw new Error("cap"); }), P("thorchain", async () => { throw new Error("halted"); })]);
+  assert.equal(neither.errors.length, 2);
+  // From Bitcoin with no Bitcoin wallet in the app, only SwapKit's deposit route can be paid
+  const btcRoute = () => [route("thorchain", 5000n, [{ kind: "bitcoin-wallet" }])];
+  const noWallet = await ask([P("swapkit", async () => [route("swapkit", 4000n)]), P("thorchain", async () => btcRoute())]);
+  assert.deepEqual(noWallet.routes.map(r => r.provider), ["swapkit"]);
+  const withWallet = await ask([P("swapkit", async () => [route("swapkit", 4000n)]), P("thorchain", async () => btcRoute())], { evm: [], cosmos: [], bitcoin: [{ id: "b" }] });
+  assert.deepEqual(withWallet.routes.map(r => r.provider), ["thorchain"]);
+});

@@ -272,8 +272,10 @@ export function serverOnlyGate(risk) {
 /**
  * True when the strategy has exit rules for the held side that this machine can
  * evaluate by itself. For such a position the local check is the ONLY authority
- * on exits: the server's signal does not know a position is open (it reports
- * whether the entry rule is true right now), so its FLAT is not an exit.
+ * on exits: it reads the position this account really holds. The server's signal
+ * is the position its own replay of the rules holds (since 2026-12-07; before
+ * that it was "is the entry rule true right now", and its FLAT was no exit at
+ * all), which can have been opened, stopped or closed at other moments than ours.
  */
 export function hasOwnExitRules(def, isLong, exchange) {
   try {
@@ -311,6 +313,25 @@ async function mustHoldWithoutLocalCheck(strategy, def, exchangeIn) {
   if (!def) return { exchange, reason: `the strategy's rules could not be loaded, so the exit check for the open ${side} did not run` };
   if (hasOwnExitRules(def, szi > 0, exchange)) return { exchange, reason: `the exit check for the open ${side} could not run` };
   return null;
+}
+
+/**
+ * Pure. Is the entry rule for `signal`'s side true right now, as the server reports it in
+ * `rulesNow`? true / false, or null when the answer carries no reading (an older server, or
+ * a signal worked out on this machine).
+ *
+ * Why it matters: since 2026-12-07 the server's signal is the position its rules hold, so it
+ * reads LONG for the whole of a trade and not only at its start. A new position is opened
+ * only while the entry rule itself is true; otherwise this app would open in the middle of
+ * a trade it missed the start of, or straight after its own stop closed one.
+ */
+export function entryRuleTrueNow(rulesNow, signal) {
+  if (!rulesNow || typeof rulesNow !== "object") return null;
+  const v = signal === "LONG"  ? (rulesNow.long_entry ?? rulesNow.entry)
+          // Without separate short rules, the exit rule is what opens a short.
+          : signal === "SHORT" ? (rulesNow.short_entry ?? rulesNow.exit)
+          : null;
+  return typeof v === "boolean" ? v : null;
 }
 
 // ── Local eval — price thresholds + candle indicators (no x402) ──────────────
@@ -1229,10 +1250,11 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
   if (signalData) {
     clearAlert(strategy, "local_check_failed");
   } else {
-    // The server's signal does not know about our position: for a strategy with
-    // its own exit rules it answers "is the entry rule true now?", so FLAT there
-    // is not an exit. Acting on it closed a NEAR long on 2026-11-11 with neither
-    // exit condition met. With a position open and no local check: hold.
+    // The server's signal does not know about our position. On 2026-11-11, when it
+    // still answered "is the entry rule true now?", acting on its FLAT closed a NEAR
+    // long with neither exit condition met. It now reports the position its own
+    // replay of the rules holds, which is still not ours. So for a strategy whose
+    // exit rules this machine can check: with a position open and no local check, hold.
     const hold = await mustHoldWithoutLocalCheck(effectiveStrategy, def, deps.exchange);
     if (hold) {
       alert(strategy, "local_check_failed",
@@ -1296,8 +1318,28 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
       return { ok: true, signal, action: closedByTrail ? "Closed via TP/trail stop" : `Signal unchanged (${signal}) — holding` };
     }
 
+    // The server's LONG or SHORT lasts for the whole of a trade. Open a new position only
+    // while the entry rule itself is true (see entryRuleTrueNow). The signal still decides
+    // exits: a position on the other side is closed, and nothing is opened in its place.
+    let tradeSignal = signal;
+    if (directional && entryRuleTrueNow(signalData.rulesNow, signal) === false) {
+      const position = await withRetry(() => exchange.getPosition(assetOf(effectiveStrategy)));
+      const szi = parseFloat(position?.szi ?? "0");
+      const onThatSide = signal === "LONG" ? szi > 0 : szi < 0;
+      if (!onThatSide) {
+        if (szi === 0) {
+          clearAlert(strategy, "execution_error");
+          const since = signalData.since ? ` since ${signalData.since}` : "";
+          const action = `Signal is ${signal}${since}, but its entry rule is not true now — no new position opened`;
+          console.log(`[trader] ${strategy.name}: ${action}`);
+          return { ok: true, signal, action };
+        }
+        tradeSignal = "FLAT";
+      }
+    }
+
     // Entry confirmation gate — scalpers only, new entries only
-    if (isScalper && directional) {
+    if (isScalper && tradeSignal !== "FLAT" && directional) {
       const asset    = assetOf(effectiveStrategy);
       const position = await withRetry(() => exchange.getPosition(asset));
       if (parseFloat(position?.szi ?? "0") === 0) {
@@ -1311,7 +1353,7 @@ async function runStrategyOnceUnlocked(strategy, deps = {}) {
       }
     }
 
-    const { action, traded } = await executeTradeDetailed(effectiveStrategy, signal, priorSignal, { exchange });
+    const { action, traded } = await executeTradeDetailed(effectiveStrategy, tradeSignal, priorSignal, { exchange });
     if (!traded) {
       // Held (or entry blocked) — still look after an open position
       const closedByTrail = await maintainPosition(effectiveStrategy, exchange);

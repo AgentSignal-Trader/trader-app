@@ -537,3 +537,69 @@ test("spot-only exchange: a SHORT signal opens nothing when flat, and only close
   await run(s2, long, "SHORT");
   assert.equal(long.szi, 0);                                          // closed, and no short opened after it
 });
+
+// ── The server's signal is the position held: open only while the entry rule is true ──
+// Since 2026-12-07 agentsignal.app answers LONG for the whole of a trade, with `rulesNow`
+// saying whether each rule is true on the latest bar. Without this check a flat account
+// would open in the middle of a trade, or again straight after its own stop.
+
+const served = (signal, rulesNow, since = "2026-12-04 20:00") => async () => ({ signal, since, rulesNow, price: 4.0 });
+// A gate this app does not work out, so the entry is asked of the server.
+const GATED = { risk: { mode: "scalp", sma200_long_gate: true }, long_entry: NEAR_DEF.long_entry, long_exit: NEAR_DEF.long_exit };
+
+test("entryRuleTrueNow reads the side's entry rule, and null when there is no reading", () => {
+  const { entryRuleTrueNow } = engine;
+  assert.equal(entryRuleTrueNow({ long_entry: true, short_entry: false }, "LONG"), true);
+  assert.equal(entryRuleTrueNow({ long_entry: true, short_entry: false }, "SHORT"), false);
+  assert.equal(entryRuleTrueNow({ entry: false, exit: true }, "LONG"), false);
+  assert.equal(entryRuleTrueNow({ entry: false, exit: true }, "SHORT"), true, "with no short rules the exit rule opens the short");
+  assert.equal(entryRuleTrueNow(undefined, "LONG"), null);
+  assert.equal(entryRuleTrueNow({ long_entry: true }, "FLAT"), null);
+});
+
+test("scalper, nothing held, server LONG but entry rule not true now: no position opened", async () => {
+  const s = makeStrategy(db);
+  const ex = new FakeExchange({ mid: 4.0 });
+  const r = await runLive(s, ex, GATED, served("LONG", { long_entry: false, long_exit: false }));
+  assert.equal(r.ok, true);
+  assert.match(r.action, /entry rule is not true now/);
+  assert.equal(ex.count("market"), 0);
+  assert.equal(ex.szi, 0);
+  assert.equal(db.getLatestSignal(s.id).signal, "LONG", "the server's signal is still what is stored");
+});
+
+test("scalper, nothing held, server LONG and entry rule true now: opens", async () => {
+  const s = makeStrategy(db);
+  const ex = new FakeExchange({ mid: 4.0 });
+  const r = await runLive(s, ex, GATED, served("LONG", { long_entry: true, long_exit: false }));
+  assert.equal(r.ok, true);
+  assert.ok(ex.szi > 0, r.action);
+});
+
+test("an answer with no rulesNow (older server) is acted on as before", async () => {
+  const s = makeStrategy(db);
+  const ex = new FakeExchange({ mid: 4.0 });
+  await runLive(s, ex, GATED, async () => ({ signal: "LONG", price: 4.0 }));
+  assert.ok(ex.szi > 0);
+});
+
+test("daily strategy: LONG held and entry rule false is a hold; FLAT closes", async () => {
+  const s = makeStrategy(db);
+  const ex = new FakeExchange({ mid: 4.0, szi: 5, entryPx: 3.9 });
+  db.upsertSignal({ strategy_id: s.id, date: "2026-12-06", signal: "LONG", price: 3.9, notes: null });
+  const held = await runLive(s, ex, PLAIN, served("LONG", { entry: false, exit: false }));
+  assert.equal(held.ok, true);
+  assert.equal(ex.szi, 5, "still held: the signal is the position, not the entry rule");
+  const out = await runLive(s, ex, PLAIN, served("FLAT", { entry: false, exit: true }, null));
+  assert.equal(out.ok, true);
+  assert.equal(ex.szi, 0, "the exit rule fired: closed");
+});
+
+test("held long, server turns SHORT with the short entry not true now: closed, no short opened", async () => {
+  const s = makeStrategy(db);
+  const ex = new FakeExchange({ mid: 4.0, szi: 5, entryPx: 3.9 });
+  db.upsertSignal({ strategy_id: s.id, date: "2026-12-06", signal: "LONG", price: 3.9, notes: null });
+  const r = await runLive(s, ex, PLAIN, served("SHORT", { entry: false, exit: false }));
+  assert.equal(r.ok, true);
+  assert.equal(ex.szi, 0);
+});

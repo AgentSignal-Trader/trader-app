@@ -183,6 +183,27 @@ test("offered pools: a tab for every chain, well-formed ids, no pool twice, and 
   assert.ok(!JSON.stringify(tabs).includes("dynamic"));
 });
 
+test("offered pools on Raydium and Osmosis: their own tabs, well-formed, and figures from the venue itself", async () => {
+  const { OTHER_POOLS, otherVenueTabs } = await import("../lp/suggested.mjs");
+  const { venueStats } = await import("../lp/pool-stats.mjs");
+  const { isSolanaAddress } = await import("../solana/address.mjs");
+  for (const p of OTHER_POOLS.solana.pools) assert.ok(isSolanaAddress(p.address) && p.fee > 0 && p.fee < 0.05, p.pair);
+  for (const p of OTHER_POOLS.osmosis.pools) assert.ok(/^[0-9]+$/.test(p.address) && p.fee > 0 && p.fee < 0.05, p.pair);
+  for (const v of Object.values(OTHER_POOLS)) assert.equal(new Set(v.pools.map(p => p.address)).size, v.pools.length);
+  const tabs = otherVenueTabs();
+  assert.deepEqual(tabs.map(t => [t.key, t.venue]), [["solana", "raydium"], ["osmosis", "osmosis"]]);
+  assert.deepEqual([tabs[0].pools[0].fee_text, tabs[0].pools[0].link, tabs[1].pools[0].link], ["0.04%", null, "https://app.osmosis.zone/pool/1135"]);
+  assert.ok(tabs.every(t => t.pools.every(p => p.added === false)));                       // never "on your list": these are not listed
+
+  const answer = body => async () => ({ ok: true, json: async () => body });
+  const ray = await venueStats("raydium", [{ address: "AbC" }], { fetcher: answer({ data: [{ id: "AbC", tvl: 1000, day: { volume: 500, feeApr: 12.5 } }, null] }) });
+  assert.deepEqual(ray, { abc: { tvl_usd: 1000, volume24_usd: 500, apr_pct: 12.5, apr_low: null, apr_high: null } });
+  const osmo = await venueStats("osmosis", [{ address: "1135" }, { address: "9" }], { fetcher: answer([{ chain_model: { id: 1135 }, liquidity_cap: "220159", apr_data: { swap_fees: { lower: 0.15, upper: 46.3 } } }, { chain_model: { id: 9 }, liquidity_cap: "", apr_data: { swap_fees: {} } }]) });
+  assert.deepEqual(osmo["1135"], { tvl_usd: 220159, volume24_usd: null, apr_pct: null, apr_low: 0.15, apr_high: 46.3 });
+  assert.deepEqual(osmo["9"], { tvl_usd: null, volume24_usd: null, apr_pct: null, apr_low: null, apr_high: null });      // not read is null, never zero
+  await assert.rejects(venueStats("raydium", [{ address: "AbC" }], { fetcher: async () => ({ ok: false, status: 429 }) }), /could not be read/);
+});
+
 test("pool figures: Uniswap's APR is a day's fees over a year against value locked; what cannot be read is null, not zero", async () => {
   const { poolApr, poolStats } = await import("../lp/pool-stats.mjs");
   assert.equal(poolApr(1_000_000, 10_000_000, 3000), 10.95);              // $3,000 of fees a day on $10M

@@ -170,11 +170,15 @@ function lpPageClient() {
       if (all === undefined) return '<span class="lp-sub">…</span>';
       const f = all !== "failed" && all[p.address.toLowerCase()];
       if (!f) return "";
-      const apr = f.apr_pct == null ? (p.hook ? "APR not known" : "") : '<strong style="color:#4ade80">' + (f.apr_pct >= 100 ? f.apr_pct.toFixed(0) : f.apr_pct >= 10 ? f.apr_pct.toFixed(1) : f.apr_pct.toFixed(2)) + "%</strong> APR";
-      const tip = "APR the way Uniswap shows it: the last 24 hours of fees × 365 ÷ value locked."
+      const pc = v => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)), venue = (chains.find(x => x.key === chain) || {}).venue;
+      const apr = f.apr_low != null && f.apr_high != null ? '<strong style="color:#4ade80">' + pc(f.apr_low) + "–" + pc(f.apr_high) + "%</strong> APR"
+        : f.apr_pct == null ? (p.hook ? "APR not known" : "") : '<strong style="color:#4ade80">' + pc(f.apr_pct) + "%</strong> APR";
+      const tip = (venue === "osmosis" ? "Swap-fee APR as Osmosis shows it for a concentrated pool: a range. A position over the whole range earns about the low figure, a narrow one round the price about the high one."
+        : venue === "raydium" ? "Fee APR as Raydium shows it: the last 24 hours of fees × 365 ÷ value locked."
+        : "APR the way Uniswap shows it: the last 24 hours of fees × 365 ÷ value locked.")
         + (f.apr_pct == null && p.hook ? " Not worked out for this pool: its hook sets the fee swap by swap, so there is no fee to multiply by." : "")
         + (f.fee_is_now ? " This pool's hook sets the fee; worked out at the fee it charges now (" + (f.fee / 10000) + "%)." : "")
-        + " One day stretched over a year, averaged over every position. A position out of range earns nothing."
+        + (venue === "osmosis" ? " A position out of range earns nothing." : " One day stretched over a year, averaged over every position. A position out of range earns nothing.")
         + (f.volume24_usd != null ? " Volume, 24 hours: $" + money(f.volume24_usd) + "." : "");
       return '<span class="lp-sub" title="' + esc(tip) + '" style="white-space:nowrap;cursor:help">' + apr + (f.tvl_usd != null ? (apr ? " · " : "") + "$" + money(f.tvl_usd) + " locked" : "") + "</span>";
     };
@@ -188,19 +192,35 @@ function lpPageClient() {
     const show = () => {
       const c = chains && (chains.find(x => x.key === tab) || chains[0]);
       const rows = !chains ? '<p class="vd-status">Reading the list…</p>'
-        : c.pools.length ? c.pools.map((p, i) => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_text) + " · " + esc(p.version) + (p.hook ? " · hook " + short(p.hook) : "") + " · " + short(p.address) + '</span></div><div style="display:flex;align-items:center;gap:0.7rem">' + figures(c.key, p)
-            + (p.added ? '<span class="lp-sub vd-good">On your list</span>' : '<button type="button" class="lp-manage-btn" data-add="' + i + '"' + (busy ? " disabled" : "") + ">Add</button>") + "</div></div>").join("")
+        : c.pools.length ? c.pools.map((p, i) => '<div class="lp-pool"><div><strong>' + esc(p.pair) + '</strong> <span class="lp-sub">' + esc(p.fee_text) + " · " + esc(p.version) + (p.hook ? " · hook " + short(p.hook) : "") + " · " + (c.venue === "osmosis" ? "pool " + esc(p.address) : short(p.address)) + '</span></div><div style="display:flex;align-items:center;gap:0.7rem">' + figures(c.key, p)
+            + (c.venue === "raydium" ? '<button type="button" class="lp-manage-btn" data-ray="' + i + '">Open position</button>'
+              : c.venue === "osmosis" ? '<a class="lp-sub" href="' + esc(p.link) + '" target="_blank" rel="noopener noreferrer" style="color:inherit;white-space:nowrap">Osmosis ↗</a><button type="button" class="lp-manage-btn" data-osmo="' + i + '">Open position</button>'
+              : p.added ? '<span class="lp-sub vd-good">On your list</span>' : '<button type="button" class="lp-manage-btn" data-add="' + i + '"' + (busy ? " disabled" : "") + ">Add</button>") + "</div></div>").join("")
         : '<p class="lp-sub">No pools are offered on ' + esc(c.name) + " yet. Paste one below.</p>";
       const box = draw("<h3>Add a pool</h3>"
         + (chains ? '<div class="lp-tabs">' + chains.map(x => '<button type="button" class="lp-tab' + (x.key === c.key ? " on" : "") + '" data-chain="' + esc(x.key) + '">' + esc(x.name) + "</button>").join("") + "</div>" : "")
         + rows
-        + (chains ? '<p style="margin:1rem 0 0.35rem">Another pool on ' + esc(c.name) + '</p><div class="lp-row"><input type="text" id="lpPoolAddr" placeholder="' + (c.v4 ? "V3 pool address, or V4 pool ID (0x and 64 characters)" : "V3 pool address") + '" style="flex:1;min-width:0" autocomplete="off" spellcheck="false"><button type="button" class="lp-manage-btn" id="lpPoolGo"' + (busy ? " disabled" : "") + ">Add</button></div>" : "")
+        + (!chains || c.venue === "uniswap" ? "" : c.venue === "raydium"
+          ? '<p style="margin:1rem 0 0.35rem">Another Raydium concentrated pool</p><div class="lp-row"><input type="text" id="lpRayAddr" placeholder="Pool ID, from the pool\'s page on raydium.io" style="flex:1;min-width:0" autocomplete="off" spellcheck="false"><button type="button" class="lp-manage-btn" id="lpRayGo">Open position</button></div>'
+            + '<p class="lp-sub">Choosing a pool here opens the Raydium dialog on it: pick the wallet, the range and the amounts there. Nothing is signed until you confirm in that dialog. Being offered here is not advice. APR is the last 24 hours of fees stretched over a year, as Raydium shows it.</p>'
+          : '<p style="margin:1rem 0 0.35rem">Another Osmosis concentrated pool</p><div class="lp-row"><input type="text" id="lpOsmoAddr" inputmode="numeric" placeholder="Pool number, from the pool\'s page on app.osmosis.zone" style="flex:1;min-width:0" autocomplete="off"><button type="button" class="lp-manage-btn" id="lpOsmoGo">Open position</button></div>'
+            + '<p class="lp-sub">Choosing a pool here opens the Osmosis dialog on it: pick the wallet, the range and the amount there. Nothing is signed until you confirm in that dialog. Being offered here is not advice. APR is Osmosis\' own swap-fee range: the low figure for a position over the whole range, the high one for a narrow one round the price.</p>')
+        + (chains && c.venue === "uniswap" ? '<p style="margin:1rem 0 0.35rem">Another pool on ' + esc(c.name) + '</p><div class="lp-row"><input type="text" id="lpPoolAddr" placeholder="' + (c.v4 ? "V3 pool address, or V4 pool ID (0x and 64 characters)" : "V3 pool address") + '" style="flex:1;min-width:0" autocomplete="off" spellcheck="false"><button type="button" class="lp-manage-btn" id="lpPoolGo"' + (busy ? " disabled" : "") + ">Add</button></div>" : "")
         + '<p class="' + (bad ? "vd-bad" : "vd-good") + '" id="lpPoolMsg" style="min-height:1.2em;margin:0.5rem 0 0">' + esc(message) + "</p>"
-        + '<p class="lp-sub">Every pool is checked against Uniswap\'s own contracts on its chain before it is listed. Adding one only lists it: nothing is signed. Being offered here is not advice; look at the pool before you put money in it. APR is the last 24 hours of fees stretched over a year, as Uniswap shows it (hover a figure for more).</p>'
+        + (chains && c.venue !== "uniswap" ? "" : '<p class="lp-sub">Every pool is checked against Uniswap\'s own contracts on its chain before it is listed. Adding one only lists it: nothing is signed. Being offered here is not advice; look at the pool before you put money in it. APR is the last 24 hours of fees stretched over a year, as Uniswap shows it (hover a figure for more).</p>')
         + '<div class="modal-actions"><button type="button" class="modal-cancel" id="lpPoolDone">' + (changed ? "Done" : "Close") + "</button></div>");
       box.querySelector("#lpPoolDone").addEventListener("click", finish);
       box.querySelectorAll("[data-chain]").forEach(b => b.addEventListener("click", () => { if (busy) return; tab = b.dataset.chain; message = ""; typed = ""; show(); }));
       box.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => add(c.pools[Number(b.dataset.add)].address, c.key)));
+      // A Raydium pool is not listed: it goes straight to the Raydium dialog (raydium-page.mjs), which reads the pool itself
+      const ray = id => { if (!id) return; if (typeof window.raydiumOpen !== "function") { message = "The Raydium dialog is not on this page."; bad = true; return show(); } finish(); window.raydiumOpen(id); };
+      box.querySelectorAll("[data-ray]").forEach(b => b.addEventListener("click", () => ray(c.pools[Number(b.dataset.ray)].address)));
+      const osmo = id => { if (!id) return; if (typeof window.osmosisOpen !== "function") { message = "The Osmosis dialog is not on this page."; bad = true; return show(); } finish(); window.osmosisOpen(id); };
+      box.querySelectorAll("[data-osmo]").forEach(b => b.addEventListener("click", () => osmo(c.pools[Number(b.dataset.osmo)].address)));
+      const osmoIn = box.querySelector("#lpOsmoAddr");
+      if (osmoIn) { box.querySelector("#lpOsmoGo").addEventListener("click", () => osmo(osmoIn.value.trim())); osmoIn.addEventListener("keydown", e => { if (e.key === "Enter") osmo(osmoIn.value.trim()); }); }
+      const rayIn = box.querySelector("#lpRayAddr");
+      if (rayIn) { box.querySelector("#lpRayGo").addEventListener("click", () => ray(rayIn.value.trim())); rayIn.addEventListener("keydown", e => { if (e.key === "Enter") ray(rayIn.value.trim()); }); }
       if (c) loadStats(c.key);
       const input = box.querySelector("#lpPoolAddr"), go = box.querySelector("#lpPoolGo");
       if (input) {

@@ -65,3 +65,35 @@ export async function poolStats(chainKey, pools, deps = {}) {
   if (!deps.fetcher) cache.set(key, { at: now, stats });
   return stats;
 }
+
+/**
+ * The same figures for the pools of another venue (lp/suggested.mjs OTHER_POOLS), each from the venue itself.
+ *   raydium   api-v3.raydium.io: value locked, a day's volume, and the fee APR Raydium's own pool list shows (a day stretched over a year)
+ *   osmosis   Osmosis' router (SQS): value locked, and the swap-fee APR as Osmosis shows it for a concentrated pool: a RANGE
+ *             (a position over the whole range earns the low end, a narrow one round the price the high end)
+ * → { [address, lowercase]: { tvl_usd, volume24_usd, apr_pct, apr_low, apr_high } }   Anything not read is null, never zero.
+ */
+export async function venueStats(venue, pools, deps = {}) {
+  const now = (deps.now ?? Date.now)(), key = venue + ":" + pools.map(p => p.address).join(","), hit = cache.get(key);
+  if (hit && now - hit.at < KEEP_MS && !deps.fetcher) return hit.stats;
+  const get = async url => {
+    const res = await (deps.fetcher ?? fetch)(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`Pool figures could not be read (HTTP ${res.status}).`);
+    return res.json();
+  };
+  const n = v => (Number.isFinite(Number(v)) && v != null && v !== "" ? Number(v) : null), stats = {};
+  if (venue === "raydium") {
+    for (const p of (await get(`https://api-v3.raydium.io/pools/info/ids?ids=${pools.map(x => x.address).join(",")}`)).data ?? []) {
+      if (!p?.id) continue;
+      stats[p.id.toLowerCase()] = { tvl_usd: n(p.tvl), volume24_usd: n(p.day?.volume), apr_pct: n(p.day?.feeApr), apr_low: null, apr_high: null };
+    }
+  } else if (venue === "osmosis") {
+    for (const p of await get(`https://sqs.osmosis.zone/pools?IDs=${pools.map(x => x.address).join(",")}&with_market_incentives=true`)) {
+      const id = p?.chain_model?.id, apr = p?.apr_data?.swap_fees ?? {};
+      if (id == null) continue;
+      stats[String(id)] = { tvl_usd: n(p.liquidity_cap), volume24_usd: null, apr_pct: null, apr_low: n(apr.lower), apr_high: n(apr.upper) };
+    }
+  } else return {};
+  if (!deps.fetcher) cache.set(key, { at: now, stats });
+  return stats;
+}

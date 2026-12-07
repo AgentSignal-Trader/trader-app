@@ -11,6 +11,7 @@ import { osmosisPrices } from "./portfolio.mjs";
 import { pendingRewards } from "./actions.mjs";
 import { toUnits } from "./ibc.mjs";
 import { estimate, signAndSend } from "./tx.mjs";
+import { stakingFee, feeUnitsOf, feeMessage, feeNote } from "./fee.mjs";
 
 /** What "Max" leaves unstaked, in the chain's own token, so later fees can still be paid. */
 export const GAS_RESERVE = { cosmos: 0.25, osmosis: 0.5, akash: 0.5 };
@@ -80,7 +81,7 @@ const withdraw = (delegatorAddress, validatorAddress) =>
   msg("/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward", MsgWithdrawDelegatorReward, { delegatorAddress, validatorAddress });
 
 /** The messages for one request, from what the chain says now. Refuses anything that does not add up. */
-export function buildStake(chain, state, { action, validator, to, amount }) {
+export function buildStake(chain, state, { action, validator, to, amount }, fee = null) {
   if (!STAKE_ACTIONS.includes(action)) throw new Error("Unknown staking action.");
   const { address } = state, unit = 10 ** chain.decimals;
   const coin = units => ({ denom: chain.denom, amount: String(units) });
@@ -91,13 +92,18 @@ export function buildStake(chain, state, { action, validator, to, amount }) {
     if (!owed.length) throw new Error(`No rewards are waiting on ${chain.name}.`);
     const claims = owed.map(v => withdraw(address, v.address));
     const claimed = owed.reduce((s, v) => s + v.reward_units, 0);
-    if (action === "claim") return { messages: claims, amount: claimed / unit, validators: owed.length, notes };
+    // The service fee (cosmos/fee.mjs): a share of each validator's rewards, so what is staked again is the rest
+    const cut = v => feeUnitsOf(v.reward_units, fee), service = owed.reduce((s, v) => s + cut(v), 0n);
+    const pay = service > 0n ? [feeMessage(chain, address, fee.to, service)] : [];
+    if (service > 0n) notes.push(feeNote(chain, fee, service));
+    const told = { service_units: service, service_fee: Number(service) / unit, service_fee_pct: service > 0n ? fee.bips / 100 : 0 };
+    if (action === "claim") return { messages: [...claims, ...pay], amount: claimed / unit, validators: owed.length, notes, ...told };
     const back = owed.filter(v => v.status === "Active");
     if (!back.length) throw new Error("None of the validators owing rewards is active, so there is nowhere to put them back. Claim, then stake with another.");
     if (back.length < owed.length) notes.push(`Rewards from ${owed.length - back.length} jailed or inactive validator(s) stay in the wallet.`);
     return {
-      messages: [...claims, ...back.map(v => msg(STAKING + "MsgDelegate", MsgDelegate, { delegatorAddress: address, validatorAddress: v.address, amount: coin(v.reward_units) }))],
-      amount: back.reduce((s, v) => s + v.reward_units, 0) / unit, validators: back.length, notes,
+      messages: [...claims, ...pay, ...back.map(v => msg(STAKING + "MsgDelegate", MsgDelegate, { delegatorAddress: address, validatorAddress: v.address, amount: coin(BigInt(v.reward_units) - cut(v)) }))],
+      amount: Number(back.reduce((s, v) => s + BigInt(v.reward_units) - cut(v), 0n)) / unit, validators: back.length, notes, ...told,
     };
   }
 
@@ -121,10 +127,11 @@ export function buildStake(chain, state, { action, validator, to, amount }) {
   return { messages: [message], amount: Number(units) / unit, units, validators: 1, from: from.name, to: target?.name ?? null, notes };
 }
 
-async function plan(signer, ask, { fetcher }) {
+async function plan(signer, ask, { fetcher, ...deps }) {
   const chain = stakeChain(signer.chain.key);
   const state = await stakingState(chain, signer.address, { fetcher });
-  const built = buildStake(chain, state, ask);
+  const fee = ask.action === "claim" || ask.action === "compound" ? await stakingFee(ask.action, chain, signer.address, deps) : null;
+  const built = buildStake(chain, state, ask, fee);
   const priceUsd = (await osmosisPrices([chain.ibcOnOsmosis], { fetcher })).get(chain.ibcOnOsmosis) ?? null;
   const est = await estimate(signer, built.messages, { fetcher, priceUsd });
   // The fee is taken before anything else happens, from what is free now
@@ -136,17 +143,18 @@ async function plan(signer, ask, { fetcher }) {
       chain: chain.name, wallet: signer.name, address: signer.address, symbol: chain.symbol, action: ask.action,
       amount: built.amount, value_usd: priceUsd != null ? built.amount * priceUsd : null,
       validators: built.validators, from: built.from ?? null, to: built.to ?? null,
+      service_fee: built.service_fee ?? 0, service_fee_pct: built.service_fee_pct ?? 0, service_fee_usd: priceUsd != null ? (built.service_fee ?? 0) * priceUsd : null,
       fee: est.fee, fee_usd: est.feeUsd, signs_with: signer.signs_with ?? null, notes: built.notes,
     },
   };
 }
 
-export async function previewStake(signer, ask, { fetcher = fetch } = {}) {
-  return (await plan(signer, ask, { fetcher })).told;
+export async function previewStake(signer, ask, { fetcher = fetch, ...deps } = {}) {
+  return (await plan(signer, ask, { fetcher, ...deps })).told;
 }
 
-export async function runStake(signer, ask, { fetcher = fetch, send = signAndSend } = {}) {
-  const p = await plan(signer, ask, { fetcher });
+export async function runStake(signer, ask, { fetcher = fetch, send = signAndSend, ...deps } = {}) {
+  const p = await plan(signer, ask, { fetcher, ...deps });
   const result = await send(signer, p.est, { fetcher });
   return { ...p.told, ...result };
 }

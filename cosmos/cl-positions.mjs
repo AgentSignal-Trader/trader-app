@@ -68,7 +68,7 @@ export async function fetchClPositions(address, { chainId, get, assets, prices }
     const inRange = now >= lo && now < hi;
     const symbol = held.map(c => list.get(c.denom)?.symbol ?? short(c.denom)).join("/");
     return {
-      chainId, id: `${chainId}:cl:${id}`, kind: "lp-cl", contract: null, manual: false, tokenId: id,
+      chainId, id: `${chainId}:cl:${id}`, kind: "lp-cl", contract: null, manual: false, tokenId: id, poolId: String(poolId),
       symbol, name: `Osmosis pool ${poolId} #${id}`, amount: null, priceUsd: null, usdValue: total, parts,
       range: { tickLower: gaugeTick(lo, exp), tickUpper: gaugeTick(hi, exp), currentTick: gaugeTick(now, exp), inRange },
       note: [inRange ? "In range" : "Out of range", rewardsUsd >= 0.01 ? `$${rewardsUsd.toFixed(2)} uncollected rewards` : "", total === null ? "No price for part of it" : ""].filter(Boolean).join(" · "),

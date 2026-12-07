@@ -54,6 +54,36 @@ export const SUGGESTED_POOLS = {
   ],
 };
 
+/**
+ * Pools on venues that are not Uniswap (owner, 2026-12-07: "lets get some from radium and osmosis to
+ * choose from"). Concentrated pools only. Found 2026-12-07: Raydium's own API by pair, the most traded
+ * pool(s) of each (its list by value locked is full of pools nobody trades); Osmosis' router (SQS), the
+ * concentrated pools holding the most among the tokens the app already handles. `fee` is a fraction.
+ *   raydium   picking one opens the Raydium "Open a position" dialog on that pool (raydium/actions.mjs)
+ *   osmosis   picking one opens the Osmosis "Open a position" dialog on that pool (cosmos/cl-actions.mjs)
+ */
+export const OTHER_POOLS = {
+  solana: { name: "Raydium · Solana", venue: "raydium", kind: "Raydium concentrated", pools: [
+    { pair: "SOL/USDC", fee: 0.0004, address: "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv" },
+    { pair: "SOL/USDC", fee: 0.0002, address: "CYbD9RaToYMtWKA7QZyoLahnHdWq553Vm62Lh6qWtuxq" },
+    { pair: "SOL/USDT", fee: 0.0001, address: "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF" },
+    { pair: "USDC/USDT", fee: 0.0001, address: "BZtgQEyS6eXUXicYPHecYQ7PybqodXQMvkjUbP4R8mUU" },
+    { pair: "SOL/RAY", fee: 0.0005, address: "2AXXcN6oN9bBT5owwmTH53C7QHUXvhLeu718Kqt8rvY2" },
+    { pair: "SOL/JitoSOL", fee: 0.0001, address: "2uoKbPEidR7KAMYtY4x7xdkHXWqYib5k4CutJauSL3Mc" },
+    { pair: "SOL/WBTC", fee: 0.0005, address: "HCfytQ49w6Dn9UhHCqjNYTZYQ6z5SwqmsyYYqW4EKDdA" },
+    { pair: "RAY/USDC", fee: 0.0025, address: "61R1ndXxvsWXXkWSyNkCxnzwd3zUNB8Q2ibmkiLPC8ht" },
+  ] },
+  osmosis: { name: "Osmosis", venue: "osmosis", kind: "Osmosis concentrated", pools: [
+    { pair: "OSMO/ATOM", fee: 0.002, address: "1135" },
+    { pair: "ATOM/USDC", fee: 0.002, address: "3505" },
+    { pair: "ATOM/USDC.noble", fee: 0.002, address: "1251" },
+    { pair: "BTC/USDC", fee: 0.0001, address: "3502" },
+    { pair: "AKT/OSMO", fee: 0.002, address: "1093" },
+    { pair: "OSMO/ETH.axl", fee: 0.002, address: "1134" },
+    { pair: "USDT/USDC", fee: 0.0001, address: "3507" },
+  ] },
+};
+
 const feeText = p => (p.dynamic ? "fee set by its hook" : `${+(p.fee / 10000).toFixed(4)}%`);
 
 /**
@@ -64,7 +94,16 @@ const feeText = p => (p.dynamic ? "fee set by its hook" : `${+(p.fee / 10000).to
 export function suggestedByChain(listedIds = []) {
   const have = new Set(listedIds);
   return Object.values(LP_CHAINS).map(c => ({
-    key: c.key, name: c.name, v4: !!c.v4,
+    key: c.key, name: c.name, v4: !!c.v4, venue: "uniswap",
     pools: (SUGGESTED_POOLS[c.key] ?? []).map(p => ({ pair: p.pair, version: p.version, fee_text: feeText(p), address: p.address, hook: p.hook ?? null, added: have.has(`${c.key}:${p.address.toLowerCase()}`) })),
+  }));
+}
+
+/** The tabs after Uniswap's: Raydium and Osmosis (OTHER_POOLS). Nothing here is ever "on your list": these are not listed, only opened or looked at. */
+export function otherVenueTabs() {
+  return Object.entries(OTHER_POOLS).map(([key, v]) => ({
+    key, name: v.name, v4: false, venue: v.venue,
+    pools: v.pools.map(p => ({ pair: p.pair, version: v.kind, fee_text: `${+(p.fee * 100).toFixed(4)}%`, address: p.address, hook: null, added: false,
+      link: v.venue === "osmosis" ? `https://app.osmosis.zone/pool/${p.address}` : null })),
   }));
 }

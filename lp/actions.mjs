@@ -37,6 +37,7 @@ import { amountsForLiquidity, liquidityForAmounts, lessBps, shareOf, priceFromSq
 import { removeTx, addTx, mintTx, collectTx, swapTx, approveTx, permit2ApproveTx, PERMIT2_ABI } from "./calls.mjs";
 import { signerFor, publicSigner, dryRun, networkFee, sendWithKey, vaultRun, netChanges } from "./send.mjs";
 import { usdPrices } from "./prices.mjs";
+import { poolFee } from "./fee.mjs";
 import { findRoute, routeOut, routeWords, offMarket, toUsdTx, usdToken } from "./tousd.mjs";
 
 const num = n => String(+Number(n).toPrecision(5));
@@ -91,6 +92,13 @@ async function record(deps, action, p, signer, valueUsd, extra) {
   } catch (e) { console.error(`[lp] could not record ${action}:`, e.message); }
 }
 
+/** The service fee as a line for the owner, and the fees less it. `fee` from lp/fee.mjs, or null. */
+function feeWords(p, fee, prices) {
+  if (!fee) return { line: [], net: [p.fees0, p.fees1] };
+  return { line: [[`Service fee (${fee.bips / 100}% of the fees)`, `${words(p, fee.cut0, fee.cut1, prices).text}, sent in the same transaction`]], net: [p.fees0 - fee.cut0, p.fees1 - fee.cut1] };
+}
+const feeKept = fee => (fee ? { serviceFeePct: fee.bips / 100, serviceFee0: fee.cut0.toString(), serviceFee1: fee.cut1.toString() } : {});
+
 /** What a mined transaction moved in or out of the owner's wallet, as [raw0, raw1] (null when unknown). */
 async function moved(p, sent, deps) {
   if (!sent.receipt) return [null, null];
@@ -126,22 +134,23 @@ async function planRemove(ref, options, deps) {
   const liquidity = shareOf(p.liquidity, Math.round(pct * 100));
   const out = amountsForLiquidity(p.sqrtPriceX96, p.tickLower, p.tickUpper, liquidity);
   const min0 = lessBps(out.amount0, lim.slipBps), min1 = lessBps(out.amount1, lim.slipBps);
-  const tx = removeTx(p, { liquidity, amount0Min: min0, amount1Min: min1, now: deps.now?.() ?? Date.now() });
-  const prices = await pricesOf(p, deps), receive = words(p, out.amount0 + p.fees0, out.amount1 + p.fees1, prices);
+  const fee = await poolFee(options.feeKind ?? "exit", p, deps);
+  const tx = removeTx(p, { liquidity, amount0Min: min0, amount1Min: min1, fee, now: deps.now?.() ?? Date.now() });
+  const prices = await pricesOf(p, deps), fw = feeWords(p, fee, prices), receive = words(p, out.amount0 + fw.net[0], out.amount1 + fw.net[1], prices);
   const warnings = [];
   if (pct < 100) warnings.push("All uncollected fees are paid out with a partial removal too.");
   return {
     p, lim, steps: [tx], prices, warnings, title: "Remove liquidity", button: "Remove liquidity", percent: pct,
-    expected: [out.amount0 + p.fees0, out.amount1 + p.fees1],
+    expected: [out.amount0 + fw.net[0], out.amount1 + fw.net[1]],
     lines: [
-      ["Liquidity out", words(p, out.amount0, out.amount1, prices).text], ["Fees", words(p, p.fees0, p.fees1, prices).text],
+      ["Liquidity out", words(p, out.amount0, out.amount1, prices).text], ["Fees", words(p, p.fees0, p.fees1, prices).text], ...fw.line,
       ["You receive", receive.text], ["At least", `${words(p, min0, min1).text} of the liquidity, plus the fees`],
     ],
     summary: `Remove ${pct === 100 ? "all" : pct + "% of"} the liquidity of ${p.pair} position #${p.tokenId} on ${p.chainName}: about ${receive.text}`,
     note: "The tokens stay as they come out. Nothing is swapped.",
     settle: async (sent, signer) => {
       const got = await moved(p, sent, deps), known = got.every(g => g != null), w = known ? words(p, got[0], got[1], prices) : null;
-      await record(deps, "REMOVE LIQUIDITY", p, signer, w?.usd ?? null, { hash: sent.hash, percent: pct, received: w?.text ?? null });
+      await record(deps, "REMOVE LIQUIDITY", p, signer, w?.usd ?? null, { hash: sent.hash, percent: pct, received: w?.text ?? null, ...feeKept(fee) });
       return { title: "Liquidity removed", detail: w ? `Received ${w.text}` : "See the transaction for the amounts", value_usd: w?.usd ?? null, got: known ? got : null };
     },
   };
@@ -281,15 +290,16 @@ async function planCollect(ref, options, deps) {
   const lim = slippage(options);
   const p = await (deps.readPosition ?? readPosition)(ref, deps);
   if (p.fees0 === 0n && p.fees1 === 0n) throw new Error("There are no fees to collect right now.");
-  const prices = await pricesOf(p, deps), fees = words(p, p.fees0, p.fees1, prices);
+  const fee = await poolFee("collect", p, deps);
+  const prices = await pricesOf(p, deps), fw = feeWords(p, fee, prices), fees = words(p, p.fees0, p.fees1, prices), net = words(p, fw.net[0], fw.net[1], prices);
   const tx = p.version === "v4"
-    ? { ...removeTx(p, { liquidity: 0n, amount0Min: 0n, amount1Min: 0n, now: deps.now?.() ?? Date.now() }), label: `Collect the fees of ${p.pair} position #${p.tokenId} on ${p.chainName}` }
-    : collectTx(p);
+    ? { ...removeTx(p, { liquidity: 0n, amount0Min: 0n, amount1Min: 0n, fee, now: deps.now?.() ?? Date.now() }), label: `Collect the fees of ${p.pair} position #${p.tokenId} on ${p.chainName}` }
+    : collectTx(p, { fee });
   // "Swap all fees to USDC": each fee token that has a way there is swapped after the collection, one at a time.
   const toUsd = options.toUsd === true || options.toUsd === 1, usd = usdToken(p.chain);
-  const items = toUsd ? await usdRoutes(p, [p.fees0, p.fees1], prices, deps) : [], go = items.filter(x => x.route), stay = items.filter(x => x.why && !x.usd);
+  const items = toUsd ? await usdRoutes(p, fw.net, prices, deps) : [], go = items.filter(x => x.route), stay = items.filter(x => x.why && !x.usd);
   return { p, lim, steps: [tx], prices, warnings: [], title: "Collect fees", button: "Collect fees",
-    lines: [["Fees now", fees.text], ["Liquidity", "stays in the position"],
+    lines: [["Fees now", fees.text], ...fw.line, ...(fee ? [["You receive", net.text]] : []), ["Liquidity", "stays in the position"],
       ...(go.length ? [[`Then swapped to ${usd.symbol}`, go.map(x => `${x.token.symbol}: about ${num(toNumber(routeOut(x.route, x.amount), usd.decimals))} ${usd.symbol}`).join(", ")]] : []),
       ...stay.map(x => ["Stays as it is", `${x.token.symbol}: ${x.why}`])],
     summary: `Collect the fees of ${p.pair} position #${p.tokenId} on ${p.chainName}: about ${fees.text}${go.length ? `, then swap ${go.map(x => x.token.symbol).join(" and ")} to ${usd.symbol}` : ""}`,
@@ -297,11 +307,11 @@ async function planCollect(ref, options, deps) {
       : go.length ? `After the collection, each swap is its own step${go.some(x => !x.token.native) ? ", with an allowance first for exactly the amount being swapped" : ""}. If a swap cannot go ahead, that token stays in the wallet.`
       : `Nothing here can be swapped to ${usd.symbol}, so the fees go to the wallet as they are.`,
     settle: async (sent, signer) => {
-      const got = await moved(p, sent, deps), known = got.every(g => g != null), w = known ? words(p, got[0], got[1], prices) : fees;
-      await record(deps, "COLLECT FEES", p, signer, w.usd, { collectHash: sent.hash, collected: w.text });
+      const got = await moved(p, sent, deps), known = got.every(g => g != null), w = known ? words(p, got[0], got[1], prices) : net;
+      await record(deps, "COLLECT FEES", p, signer, w.usd, { collectHash: sent.hash, collected: w.text, ...feeKept(fee) });
       return { title: "Fees collected", detail: `Collected ${w.text}`, value_usd: w.usd, got: known ? got : null };
     },
-    ...(go.length ? { follow: stage => { const got = stage.got ?? [p.fees0, p.fees1];
+    ...(go.length ? { follow: stage => { const got = stage.got ?? fw.net;
       return { action: "tousd", options: { fixed: { amount0: (got[0] > 0n ? got[0] : 0n).toString(), amount1: (got[1] > 0n ? got[1] : 0n).toString() }, slippagePct: lim.slippagePct } }; } } : {}),
   };
 }
@@ -311,30 +321,31 @@ async function planCompound(ref, options, deps) {
   const p = await (deps.readPosition ?? readPosition)(ref, deps);
   if (p.fees0 === 0n && p.fees1 === 0n) throw new Error("There are no fees to put back in right now.");
   if (p.liquidity === 0n) throw new Error("This position holds no liquidity. Collect its fees instead.");
-  const L = liquidityForAmounts(p.sqrtPriceX96, p.tickLower, p.tickUpper, p.fees0, p.fees1);
+  const fee = await poolFee("compound", p, deps), f0 = p.fees0 - (fee?.cut0 ?? 0n), f1 = p.fees1 - (fee?.cut1 ?? 0n);     // what is left to put back
+  const L = liquidityForAmounts(p.sqrtPriceX96, p.tickLower, p.tickUpper, f0, f1);
   if (L === 0n) throw new Error(`The fees cannot go back in at this price: the position now takes only ${p.sqrtPriceX96 >= sqrtAt(p.tickUpper) ? p.token1.symbol : p.token0.symbol}, and the fees hold none. Collect them instead.`);
   const use = amountsForLiquidity(p.sqrtPriceX96, p.tickLower, p.tickUpper, L, { roundUp: true });
   const prices = await pricesOf(p, deps), now = deps.now?.() ?? Date.now();
-  const fees = words(p, p.fees0, p.fees1, prices), goes = words(p, use.amount0, use.amount1, prices), left = words(p, p.fees0 - use.amount0, p.fees1 - use.amount1, prices);
-  const lines = [["Fees now", fees.text], ["Goes back in", `about ${goes.text}`], ["Left over", `${left.text}, to the wallet: fees rarely come in the mix the range needs`]];
+  const fees = words(p, p.fees0, p.fees1, prices), goes = words(p, use.amount0, use.amount1, prices), left = words(p, f0 - use.amount0, f1 - use.amount1, prices);
+  const lines = [["Fees now", fees.text], ...feeWords(p, fee, prices).line, ["Goes back in", `about ${goes.text}`], ["Left over", `${left.text}, to the wallet: fees rarely come in the mix the range needs`]];
   const summary = `Put the fees of ${p.pair} position #${p.tokenId} on ${p.chainName} back into it: about ${goes.text}`;
   if (p.version === "v4") {
     // One transaction: the fees are credited as the liquidity is added, and pay for it. Nothing comes from the wallet.
     const liquidity = lessBps(L, lim.slipBps);
-    const tx = addTx(p, { liquidity, amount0: p.fees0, amount1: p.fees1, payFromFees: true, now });
+    const tx = addTx(p, { liquidity, amount0: f0, amount1: f1, payFromFees: true, fee, now });
     return { p, lim, steps: [tx], prices, warnings: [], lines, summary, title: "Put the fees back in", button: "Put the fees back in",
       settle: async (sent, signer) => {
-        await record(deps, "COMPOUND FEES", p, signer, goes.usd, { hash: sent.hash, added: goes.text });
+        await record(deps, "COMPOUND FEES", p, signer, goes.usd, { hash: sent.hash, added: goes.text, ...feeKept(fee) });
         return { title: "Fees put back in", detail: `About ${goes.text} added; the rest went to the wallet`, value_usd: goes.usd };
       } };
   }
   // V3: the fees have to be collected to the wallet first, then added like any other tokens.
-  return { p, lim, steps: [collectTx(p)], prices, warnings: [], lines, summary, title: "Put the fees back in", button: "Put the fees back in",
+  return { p, lim, steps: [collectTx(p, { fee })], prices, warnings: [], lines, summary, title: "Put the fees back in", button: "Put the fees back in",
     note: "Two steps on Uniswap V3: collect the fees to the wallet, then add them to the position.",
     settle: async (sent, signer) => {
-      const got = await moved(p, sent, deps), known = got.every(g => g != null), w = known ? words(p, got[0], got[1], prices) : fees;
-      await record(deps, "COLLECT FEES", p, signer, w.usd, { collectHash: sent.hash, collected: w.text });
-      return { title: "Fees collected", detail: `Collected ${w.text}`, value_usd: w.usd, got: known ? got : [p.fees0, p.fees1] };
+      const got = await moved(p, sent, deps), known = got.every(g => g != null), w = known ? words(p, got[0], got[1], prices) : words(p, f0, f1, prices);
+      await record(deps, "COLLECT FEES", p, signer, w.usd, { collectHash: sent.hash, collected: w.text, ...feeKept(fee) });
+      return { title: "Fees collected", detail: `Collected ${w.text}`, value_usd: w.usd, got: known ? got : [f0, f1] };
     },
     follow: stage => ({ action: "add", options: { fixed: { amount0: stage.got[0].toString(), amount1: stage.got[1].toString() }, slippagePct: lim.slippagePct, purpose: "compound" } }),
   };
@@ -495,7 +506,7 @@ async function planOpen(ref, options, deps) {
 
 async function planRerange(ref, options, deps) {
   const lim = slippage(options);
-  const removal = await planRemove(ref, { percent: 100, slippagePct: lim.slippagePct }, deps), p = removal.p;
+  const removal = await planRemove(ref, { percent: 100, slippagePct: lim.slippagePct, feeKind: "rerange" }, deps), p = removal.p;
   if (p.liquidity === 0n) throw new Error("This position holds no liquidity to move.");
   const { tickLower, tickUpper } = ticksFor(p, options);
   const [h0, h1] = removal.expected, prices = removal.prices;
@@ -508,7 +519,8 @@ async function planRerange(ref, options, deps) {
   const tin = swap && (swap.zeroForOne ? p.token0 : p.token1), tout = swap && (swap.zeroForOne ? p.token1 : p.token0);
   const lines = [
     ["Now", `${rangeWords(p, p.tickLower, p.tickUpper)}, ${p.inRange ? "in range" : "out of range"}`],
-    ["1. Comes out", removal.lines[2][1]],
+    ...removal.lines.filter(l => l[0].startsWith("Service fee")),
+    ["1. Comes out", removal.lines.find(l => l[0] === "You receive")[1]],
     ...(swap ? [["2. Swap", `${num(toNumber(swap.amountIn, tin.decimals))} ${tin.symbol} for about ${num(toNumber(swap.expectedOut, tout.decimals))} ${tout.symbol}, in this ${p.fee / 10000}% pool`]] : []),
     [`${swap ? 3 : 2}. New range`, rangeWords(p, tickLower, tickUpper)],
     ["Goes in", `about ${words(p, use.amount0, use.amount1, prices).text}`],

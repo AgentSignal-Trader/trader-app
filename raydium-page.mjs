@@ -166,7 +166,7 @@ function raydiumClient() {
   };
 
   /** Open a position: wallet, then the pool's address, then the range and amount. */
-  window.raydiumOpen = async function () {
+  window.raydiumOpen = async function (presetPool) {
     box("Open a Raydium position", "<p>Reading wallets…</p>", closeBtn("Close"));
     const d = await get("/api/raydium/wallets");
     if (!shade) return;
@@ -177,6 +177,7 @@ function raydiumClient() {
         + d.wallets.map((w, i) => '<button type="button" class="rd-pick' + (w.id === picked.id ? " on" : "") + '" data-i="' + i + '">' + esc(w.name) + "<small>" + esc(short(w.address)) + " · " + esc(kindTag(w)) + "</small></button>").join("")
         + '<label class="rd-field" style="margin-top:0.7rem">Raydium concentrated pool address (from the pool\'s page on raydium.io)<input id="rdPool" autocomplete="off" spellcheck="false" placeholder="Pool ID"></label><div class="rd-err" id="rdErr"></div>',
         closeBtn("Close") + '<button type="button" class="modal-confirm-green" id="rdNext">Next</button>');
+      if (presetPool) { shade.querySelector("#rdPool").value = presetPool; presetPool = null; }
       shade.querySelectorAll("[data-i]").forEach(b => b.addEventListener("click", () => { const keep = shade.querySelector("#rdPool").value; picked = d.wallets[Number(b.getAttribute("data-i"))]; draw(); shade.querySelector("#rdPool").value = keep; }));
       shade.querySelector("#rdNext").addEventListener("click", async () => {
         const pool = shade.querySelector("#rdPool").value.trim(), btn = shade.querySelector("#rdNext");

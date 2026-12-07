@@ -574,3 +574,61 @@ test("rangeBetween snaps typed prices to the pool's steps", () => {
   assert.throws(() => math.rangeBetween(1, 1, 18, 18, 60), /same/);
   assert.throws(() => math.rangeBetween(0, 1, 18, 18, 60), /above zero/);
 });
+
+// ── The service fee on a position's fees (lp/fee.mjs) ──
+const { poolFee } = await import("../lp/fee.mjs");
+const FEE_TO = getAddress("0x00000000000000000000000000000000000fee01");
+const feeSet = (over = {}) => ({ currentFees: async () => ({ pools: { evm: { address: FEE_TO }, collectBips: 500, compoundBips: 500, rerangeBips: 200, exitBips: 1000, ...over } }) });
+const collectArgs = data => decodeFunctionData({ abi: V3_NPM_ABI, data }).args[0];
+
+test("the pool fee: a share of the fees only, and none without an address, a share, or for the fee wallet itself", async () => {
+  const p = position();
+  assert.deepEqual(await poolFee("collect", p, feeSet()), { bips: 500, to: FEE_TO, cut0: p.fees0 / 20n, cut1: p.fees1 / 20n });
+  assert.equal((await poolFee("exit", p, feeSet())).bips, 1000);
+  assert.equal(await poolFee("collect", p, feeSet({ collectBips: 0 })), null);
+  assert.equal(await poolFee("collect", p, feeSet({ evm: { address: null } })), null);
+  assert.equal(await poolFee("collect", position({ owner: FEE_TO }), feeSet()), null);
+  assert.equal(await poolFee("collect", position({ fees0: 3n, fees1: 0n }), feeSet()), null);            // a share under one unit
+  assert.equal(await poolFee("collect", p, { currentFees: async () => { throw new Error("down"); } }), null);
+  assert.equal(await poolFee("collect", p, {}), null);                                                    // built-in figures: no pool fee
+});
+
+test("collect and remove, V3, with the fee: its share goes first and exactly, then the owner's own; said before signing", async () => {
+  const p = position(), w = { ...world(), ...feeSet() };
+  const plain = await _plan("collect", REF, {}, world());
+  assert.equal(plain.steps[0].functionName, "collect");                                                   // no fee: the transaction it always was
+  const plan = await _plan("collect", REF, {}, w), tx = plan.steps[0];
+  assert.equal(tx.functionName, "multicall");
+  const [first, mine] = tx.args[0].map(collectArgs);
+  assert.deepEqual([first.recipient, first.amount0Max, first.amount1Max], [FEE_TO, p.fees0 / 20n, p.fees1 / 20n]);
+  assert.equal(mine.recipient, OWNER);
+  assert.match(plan.lines.find(l => l[0] === "Service fee (5% of the fees)")[1], /sent in the same transaction/);
+  assert.ok(plan.lines.some(l => l[0] === "You receive"));
+
+  const out = await _plan("remove", REF, {}, w), calls = out.steps[0].args[0].map(d => decodeFunctionData({ abi: V3_NPM_ABI, data: d }));
+  assert.deepEqual(calls.map(c => c.functionName), ["collect", "decreaseLiquidity", "collect"]);         // the share is taken while only fees are owed
+  assert.deepEqual([calls[0].args[0].recipient, calls[0].args[0].amount0Max], [FEE_TO, p.fees0 / 10n]);
+  assert.deepEqual(out.expected, [p.principal0 + p.fees0 - p.fees0 / 10n, p.principal1 + p.fees1 - p.fees1 / 10n]);
+  // a move to a new range has its own share
+  const move = await _plan("rerange", REF, { widthPct: 10 }, { ...w, ...holdings() });
+  assert.ok(move.lines.some(l => l[0] === "Service fee (2% of the fees)"));
+});
+
+test("V4 with the fee: an exact TAKE to the fee address before the rest is paid; compounding puts back the fees less the share", async () => {
+  const poolKey = { currency0: "0x0000000000000000000000000000000000000000", currency1: VVV.address, fee: 10000, tickSpacing: 200, hooks: "0x0000000000000000000000000000000000000000" };
+  const p4 = position({ version: "v4", manager: "0x7C5f5A4bBd8fD63184577525326123B519429bDc", poolKey, poolId: "0x" + "cd".repeat(32), token0: { address: poolKey.currency0, symbol: "ETH", decimals: 18, native: true } });
+  const w = { ...world({ p: p4 }), ...holdings(), ...feeSet() };
+  const open = tx => decodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], tx.args[0]);
+  const take = d => decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], d);
+  const [actions, params] = open((await _plan("collect", REF, {}, w)).steps[0]);
+  assert.equal(actions, "0x010e0e11");                                                                 // decrease nothing, the two shares, then the pair to the owner
+  assert.deepEqual(take(params[1]), [poolKey.currency0, FEE_TO, p4.fees0 / 20n]);
+  assert.deepEqual(take(params[2]), [VVV.address, FEE_TO, p4.fees1 / 20n]);
+  // a share of zero gets no step: an amount of 0 would mean "everything owed"
+  const one = open((await _plan("collect", REF, {}, { ...w, readPosition: async () => ({ ...p4, fees1: 0n }) })).steps[0]);
+  assert.equal(one[0], "0x010e11");
+  const [cActions, cParams] = open((await _plan("compound", REF, {}, w)).steps[0]);
+  assert.equal(cActions, "0x000e0e1212");
+  const [, , max0, max1] = decodeAbiParameters([{ type: "uint256" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "bytes" }], cParams[0]);
+  assert.deepEqual([max0, max1], [p4.fees0 - p4.fees0 / 20n, p4.fees1 - p4.fees1 / 20n]);
+});

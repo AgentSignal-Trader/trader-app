@@ -90,6 +90,7 @@ import { STAKING_CSS, stakingScript } from "./staking-page.mjs";
 import { TOKEN_ICON_CSS, tokenIconScript, tokenIcon } from "./token-icons.mjs";
 import { poolsScript } from "./pools-page.mjs";
 import { RAYDIUM_CSS, raydiumScript } from "./raydium-page.mjs";
+import { osmosisScript } from "./osmosis-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
 import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
 import {
@@ -5691,6 +5692,7 @@ loadPositions();
 <script>${cosmosActionsScript()}</script>
 <script>${stakingScript()}</script>
 <script>${raydiumScript()}</script>
+<script>${osmosisScript()}</script>
 <script>${poolsScript()}</script>
 
 <!-- ── Staking Contracts ──────────────────────────────────────────────────── -->
@@ -6600,9 +6602,16 @@ const server = createServer(async (req, res) => {
 
     // ── Cosmos key wallets (cosmos/keys.mjs) and what they can do (cosmos/actions.mjs) ──
     // Every one of these is started by the owner from a screen. None runs on a timer.
+    // A claim and swap in progress (cosmos/claim-swap.mjs): the page asks how far it is
+    if (url.startsWith("/api/cosmos/claim-swap-job") && method === "GET") {
+      const cs = await import("./cosmos/claim-swap.mjs");
+      const job = cs.getJob(new URL(url, "http://local").searchParams.get("id"));
+      if (job?.status === "done") import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
+      return json({ ok: true, job });
+    }
     if (url.startsWith("/api/cosmos/") && method === "POST") {
       // A claim, move or swap changes what is staked or waiting: the Yield page must read it again.
-      if (url.endsWith("/claim") || url.endsWith("/ibc") || url.endsWith("/swap") || url.endsWith("/stake")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
+      if (url.endsWith("/claim") || url.endsWith("/claim-swap") || url.endsWith("/ibc") || url.endsWith("/swap") || url.endsWith("/stake")) import("./cosmos/staking-view.mjs").then(m => m._clearStakingCache()).catch(() => {});
       try {
         const body = JSON.parse((await readBody()) || "{}");
         const keys = await import("./cosmos/keys.mjs");
@@ -6648,6 +6657,29 @@ const server = createServer(async (req, res) => {
           const chain = st.stakeChain(String(body.chain));
           return json({ ok: true, wallet: entry.name, ...(await st.stakingState(chain, cosmosAddressFor(entry.address, chain.prefix))) });
         }
+        // Osmosis concentrated positions (cosmos/cl-actions.mjs): the wallets that can sign there, a pool, a preview, the action itself
+        if (url === "/api/cosmos/cl-wallets") {
+          await (await import("./vaults.mjs")).fillCosmosAddresses();
+          const [{ walletBook }, { cosmosEntries }, { cosmosAddressFor }] = await Promise.all([import("./wallet-book.mjs"), import("./cosmos/staking-view.mjs"), import("./cosmos/address.mjs")]);
+          return json({ ok: true, wallets: cosmosEntries(walletBook()).filter(e => e.signs).map(e => ({ id: e.id, name: e.name, address: cosmosAddressFor(e.address, "osmo"), signs: e.signs })).filter(w => w.address) });
+        }
+        if (url === "/api/cosmos/cl-pool" || url === "/api/cosmos/cl-preview" || url === "/api/cosmos/cl-run") {
+          const cl = await import("./cosmos/cl-actions.mjs");
+          const action = String(body.action ?? ""), ask = body.ask && typeof body.ask === "object" ? body.ask : {};
+          if (url === "/api/cosmos/cl-run" && body.confirm !== "CONFIRM") return json({ ok: false, error: "Not confirmed." });
+          const signer = await signerFor(String(body.wallet), "osmosis");
+          if (url === "/api/cosmos/cl-pool") return json(await cl.poolFor(signer, String(body.pool ?? "")));
+          if (url === "/api/cosmos/cl-preview") return json(await cl.preview(action, signer, ask));
+          const out = await cl.run(action, signer, ask);
+          import("./cosmos/pools-view.mjs").then(m => m._clearPoolsCache()).catch(() => {});
+          if (out.done) try {
+            const r = out.record;
+            insertTrade({ strategy_id: "cosmos", action: r.action, asset: out.pair, size: r.value_usd ?? 0, price: 1, leverage: 1, pnl: r.income ? r.value_usd ?? null : null,
+              result: { chain: "Osmosis", venue: "osmosis", wallet: out.wallet, hash: out.hash, ...r.extra, fee: out.fee, feeSymbol: "OSMO", feeUsd: out.fee_usd, valueUsd: r.value_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" } });
+          } catch (e) { console.error("[cosmos] could not record the position change:", e.message); }
+          const { record, ...told } = out;
+          return json(told);
+        }
         if (url === "/api/cosmos/stake-preview" || url === "/api/cosmos/stake") {
           const st = await import("./cosmos/stake.mjs");
           const ask = { action: String(body.action), validator: String(body.validator ?? ""), to: String(body.to ?? ""), amount: String(body.amount ?? "") };
@@ -6662,8 +6694,8 @@ const server = createServer(async (req, res) => {
           if (done) try {
             const income = out.action === "claim" || out.action === "compound";
             insertTrade({
-              strategy_id: "cosmos", action: label, asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: income ? out.value_usd ?? null : null,
-              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validator: out.from, to: out.to, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
+              strategy_id: "cosmos", action: label, asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: income && out.value_usd != null ? out.value_usd - (out.action === "claim" ? out.service_fee_usd ?? 0 : 0) : null,
+              result: { serviceFee: out.service_fee ?? 0, serviceFeePct: out.service_fee_pct ?? 0, chain: out.chain, wallet: out.wallet, hash: out.hash, validator: out.from, to: out.to, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
             });
           } catch (e) { console.error("[cosmos] could not record the staking:", e.message); }
           return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });
@@ -6703,6 +6735,27 @@ const server = createServer(async (req, res) => {
           } catch (e) { console.error("[cosmos] could not record the swap:", e.message); }
           return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol, received: out.received, receive: out.receive });
         }
+        // Claim, move to Osmosis, swap to USDC: one job the page follows
+        if (url === "/api/cosmos/claim-swap-preview" || url === "/api/cosmos/claim-swap") {
+          const cs = await import("./cosmos/claim-swap.mjs");
+          const wallet = String(body.wallet), chainKey = String(body.chain), percent = Number(body.percent ?? 100);
+          const home = await signerFor(wallet, chainKey);
+          if (url === "/api/cosmos/claim-swap-preview") return json(await cs.preview(home, { percent }));
+          const osmosis = chainKey === "osmosis" ? home : await signerFor(wallet, "osmosis");
+          const by = s => (s.signs_with === "vault" ? "vault and its server" : "key in the Keychain");
+          // Each step goes into the history once its chain has confirmed it, as the same rows the separate buttons write
+          const record = (kind, out) => {
+            try {
+              if (kind === "claim") insertTrade({ strategy_id: "cosmos", action: "CLAIM REWARDS", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: out.net_usd ?? out.value_usd ?? null,
+                result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, valueUsd: out.value_usd ?? null, serviceFee: out.service_fee ?? 0, serviceFeePct: out.service_fee_pct ?? 0, signedWith: by(home), part: "claim and swap" } });
+              if (kind === "ibc") insertTrade({ strategy_id: "cosmos", action: "IBC SEND", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: null,
+                result: { from: out.from, to: out.to, wallet: out.wallet, hash: out.hash, channel: out.channel, arrived: out.arrived, fee: out.fee, feeSymbol: out.fee_symbol, feeUsd: out.fee_usd ?? null, signedWith: by(home), part: "claim and swap" } });
+              if (kind === "swap") { const got = out.received ?? out.receive; insertTrade({ strategy_id: "cosmos", action: "SWAP TO USDC", asset: out.symbol, size: out.amount, price: out.amount > 0 ? got / out.amount : 0, leverage: 1, pnl: null,
+                result: { chain: "Osmosis", wallet: out.wallet, hash: out.hash, receivedUsdc: out.received, quotedUsdc: out.receive, minUsdc: out.receive_min, pools: out.pools, fee: out.fee, feeSymbol: out.fee_symbol, feeUsd: out.fee_usd ?? null, signedWith: by(osmosis), part: "claim and swap" } }); }
+            } catch (e) { console.error("[cosmos] could not record a claim-and-swap step:", e.message); }
+          };
+          return json({ ok: true, job: await cs.start({ home, osmosis }, { percent, confirm: body.confirm }, { record }) });
+        }
         if (url === "/api/cosmos/claim-preview" || url === "/api/cosmos/claim") {
           const actions = await import("./cosmos/actions.mjs");
           const signer = await signerFor(String(body.wallet), String(body.chain));
@@ -6713,8 +6766,8 @@ const server = createServer(async (req, res) => {
           // In the trade history only once the chain has confirmed it
           if (done) try {
             insertTrade({
-              strategy_id: "cosmos", action: "CLAIM REWARDS", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: out.value_usd ?? null,
-              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, valueUsd: out.value_usd ?? null, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
+              strategy_id: "cosmos", action: "CLAIM REWARDS", asset: out.symbol, size: out.amount, price: out.value_usd != null && out.amount > 0 ? out.value_usd / out.amount : 0, leverage: 1, pnl: out.net_usd ?? out.value_usd ?? null,
+              result: { chain: out.chain, wallet: out.wallet, hash: out.hash, validators: out.validators, fee: out.fee, feeUsd: out.fee_usd ?? null, valueUsd: out.value_usd ?? null, serviceFee: out.service_fee ?? 0, serviceFeePct: out.service_fee_pct ?? 0, signedWith: signer.signs_with === "vault" ? "vault and its server" : "key in the Keychain" },
             });
           } catch (e) { console.error("[cosmos] could not record the claim:", e.message); }
           return json({ ok: true, done, confirmed: out.confirmed, hash: out.hash, error: out.error ?? null, amount: out.amount, symbol: out.symbol });

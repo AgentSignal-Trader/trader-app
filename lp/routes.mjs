@@ -53,13 +53,15 @@ export async function handlePools(path, method, body = {}, deps = {}) {
   // GET /api/lp/pools/stats?chain=base: value locked, a day's volume and Uniswap's APR for that chain's offered pools (pool-stats.mjs).
   if (method === "GET" && path.startsWith("/api/lp/pools/stats")) {
     const chain = new URL(path, "http://x").searchParams.get("chain") ?? "";
-    const { SUGGESTED_POOLS } = await import("./suggested.mjs");
+    const { SUGGESTED_POOLS, OTHER_POOLS } = await import("./suggested.mjs");
+    if (OTHER_POOLS[chain]) return { chain, stats: await (await import("./pool-stats.mjs")).venueStats(OTHER_POOLS[chain].venue, OTHER_POOLS[chain].pools, deps) };
     return { chain, stats: await (await import("./pool-stats.mjs")).poolStats(chain, SUGGESTED_POOLS[chain] ?? [], deps) };
   }
   if (method === "GET") {
     const listed = await pools.listPools(deps);
     // The pools the "Add a pool" dialog offers, a tab per chain, with those already listed marked (suggested.mjs).
-    return { ...listed, suggested: (await import("./suggested.mjs")).suggestedByChain(listed.pools.map(p => p.id)) };
+    const offered = await import("./suggested.mjs");
+    return { ...listed, suggested: [...offered.suggestedByChain(listed.pools.map(p => p.id)), ...offered.otherVenueTabs()] };
   }
   if (path === "/api/lp/pools/add") return { pool: await pools.addPool(String(body.address ?? ""), { chain: body.chain ? String(body.chain) : null }, deps) };
   if (path === "/api/lp/pools/remove") return pools.removePool(String(body.id ?? ""), deps);

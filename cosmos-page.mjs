@@ -118,6 +118,11 @@ export const COSMOS_ACTIONS_CSS = `
 .ca-note { color: #d9fbfd; font-size: 0.78rem; line-height: 1.45; margin-bottom: 0.4rem; }
 .ca-err { color: #f87171; font-size: 0.8rem; line-height: 1.45; }
 .ca-ok { color: #4ade80; font-size: 0.82rem; line-height: 1.5; }
+.cs-steps { margin: 0.2rem 0 0.8rem; padding: 0; list-style: none; font-size: 0.8rem; }
+.cs-steps li { padding: 0.22rem 0 0.22rem 1.5rem; position: relative; color: rgba(255,255,255,0.5); }
+.cs-steps li::before { content: "○"; position: absolute; left: 0.2rem; }
+.cs-steps li.now { color: #fff; } .cs-steps li.now::before { content: "●"; color: #A8F1F7; }
+.cs-steps li.done { color: rgba(255,255,255,0.65); } .cs-steps li.done::before { content: "✓"; color: #4ade80; }
 .ca-stake { border: 1px solid rgba(168,241,247,0.4); color: #A8F1F7; background: transparent; border-radius: 7px; padding: 0.3rem 0.7rem; font-size: 0.76rem; cursor: pointer; white-space: nowrap; }
 .sk-box.modal-flow { width: min(720px, 94vw); max-width: 720px; }
 .sk-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0 0 0.7rem; }
@@ -195,14 +200,17 @@ function actionsScript() {
     row("Wallet", p.wallet);
     row("Chain", p.chain);
     row("Address", p.address);
-    row("You receive", num(p.amount) + " " + p.symbol + usd(p.value_usd));
+    row("Rewards", num(p.amount) + " " + p.symbol + usd(p.value_usd));
+    if (p.service_fee > 0) row("Service fee (" + p.service_fee_pct + "% of rewards)", num(p.service_fee) + " " + p.symbol + usd(p.service_fee_usd));
+    row("You receive", num(p.service_fee > 0 ? p.net : p.amount) + " " + p.symbol + usd(p.service_fee > 0 ? p.net_usd : p.value_usd));
     row("From", p.validators + (p.validators === 1 ? " validator" : " validators"));
-    row("Fee", num(p.fee) + " " + p.symbol + usd(p.fee_usd));
+    row("Network fee", num(p.fee) + " " + p.symbol + usd(p.fee_usd));
     box.appendChild(dl);
     for (const n of p.notes) box.appendChild(node("p", "ca-note", n));
     box.appendChild(node("p", "", "The rewards go to this same wallet. Your stake is not touched."));
     const a = acts();
     button(a, "Cancel", "modal-cancel", close);
+    button(a, "Claim and swap to USDC…", "modal-cancel", () => { close(); openClaimSwap(wallet, chain); });
     const go = button(a, "Sign and claim", "modal-confirm-green", async () => {
       go.disabled = true; go.textContent = "Signing…";
       const d = await post("/api/cosmos/claim", { wallet, chain, confirm: "CLAIM" });
@@ -214,6 +222,79 @@ function actionsScript() {
       button(acts(), "Close", "modal-cancel", () => { close(); if (d.ok && d.done) location.reload(); });
     });
     if (p.can_pay_fee === false) go.disabled = true;
+  }
+
+  // Claim, move to Osmosis and swap to USDC, as one job the dialog follows (cosmos/claim-swap.mjs)
+  async function openClaimSwap(wallet, chain) {
+    const back = node("div", "modal-overlay open"), box = node("div", "modal modal-flow ca-box");
+    back.appendChild(box);
+    document.body.appendChild(back);
+    let closed = false;
+    const close = () => { closed = true; back.remove(); };
+    const button = (parent, label, cls, fn) => { const b = node("button", cls, label); b.type = "button"; b.addEventListener("click", fn); parent.appendChild(b); return b; };
+    const steps = (list, at, doneAll) => { const ul = node("ul", "cs-steps"); list.forEach((t, i) => ul.appendChild(node("li", doneAll || i < at ? "done" : i === at ? "now" : "", t))); return ul; };
+    let percent = 100;
+
+    async function draw() {
+      box.textContent = "";
+      box.appendChild(node("h3", "", "Claim and swap to USDC"));
+      const wait = node("p", "", "Reading the rewards and working out the fees…");
+      box.appendChild(wait);
+      const p = await post("/api/cosmos/claim-swap-preview", { wallet, chain, percent });
+      if (closed) return;
+      wait.remove();
+      if (!p.ok) { box.appendChild(node("p", "ca-err", p.error || "Could not prepare this.")); const a = node("div", "modal-actions"); box.appendChild(a); button(a, "Close", "modal-cancel", close); return; }
+      const field = node("label", "ca-amount", "Share of the rewards to swap, % ");
+      const input = node("input"); input.type = "text"; input.inputMode = "decimal"; input.value = String(percent); input.style.flex = "0 0 5rem";
+      field.appendChild(input);
+      const again = node("button", "ca-btn", "Update"); again.type = "button"; again.style.marginLeft = "0.5rem";
+      again.addEventListener("click", () => { const n = Number(input.value); if (n >= 1 && n <= 100) { percent = n; draw(); } });
+      field.appendChild(again);
+      box.appendChild(field);
+      const dl = node("dl");
+      const row = (k, v) => { dl.appendChild(node("dt", "", k)); dl.appendChild(node("dd", "", v)); };
+      row("Wallet", p.wallet + " · " + p.chain);
+      row("Rewards", num(p.claimed) + " " + p.symbol + usd(p.claimed_usd));
+      if (p.service_fee > 0) row("Service fee (" + p.service_fee_pct + "% of rewards)", num(p.service_fee) + " " + p.symbol + usd(p.service_fee_usd));
+      row("Swapped", num(p.swapped) + " " + p.symbol);
+      if (p.kept > 0) row("Stays on " + p.chain, num(p.kept) + " " + p.symbol);
+      row("You receive, about", p.about_usdc == null ? "not known until the swap is quoted" : num(p.about_usdc) + " USDC, on Osmosis");
+      box.appendChild(dl);
+      box.appendChild(steps(p.steps, -1, false));
+      for (const n of p.notes) box.appendChild(node("p", "ca-note", n));
+      const a = node("div", "modal-actions"); box.appendChild(a);
+      button(a, "Cancel", "modal-cancel", close);
+      const go = button(a, "Sign " + p.steps.length + " steps", "modal-confirm-green", async () => {
+        go.disabled = true; go.textContent = "Starting…";
+        const d = await post("/api/cosmos/claim-swap", { wallet, chain, percent, confirm: "CLAIM" });
+        if (closed) return;
+        if (!d.ok) { go.disabled = false; go.textContent = "Sign " + p.steps.length + " steps"; box.appendChild(node("p", "ca-err", d.error || "Could not start.")); return; }
+        follow(d.job);
+      });
+      if (!p.can_start) go.disabled = true;
+    }
+
+    function follow(job) {
+      const show = j => {
+        box.textContent = "";
+        box.appendChild(node("h3", "", j.title));
+        box.appendChild(steps(j.steps, j.step, j.status === "done" && j.outcome && j.outcome.kind === "success"));
+        for (const d of j.done || []) box.appendChild(node("p", "ca-note", "✓ " + d.label + (d.hash ? " · " + d.hash.slice(0, 10) + "…" : "")));
+        if (j.status !== "done") { box.appendChild(node("p", "", j.text + " Keep this open.")); return; }
+        box.appendChild(node("p", j.outcome.kind === "success" ? "ca-ok" : j.outcome.kind === "pending" ? "ca-note" : "ca-err", j.outcome.text));
+        const a = node("div", "modal-actions"); box.appendChild(a);
+        button(a, "Close", "modal-cancel", () => { close(); location.reload(); });
+      };
+      const tick = async () => {
+        if (closed) return;
+        const r = await fetch("/api/cosmos/claim-swap-job?id=" + encodeURIComponent(job.id)).then(x => x.json()).catch(() => null);
+        if (closed) return;
+        if (r && r.ok && r.job) { job = r.job; show(job); if (job.status === "done") return; }
+        setTimeout(tick, 1500);
+      };
+      show(job); tick();
+    }
+    draw();
   }
 
   // Move a token to the same account on another chain
@@ -450,7 +531,8 @@ function actionsScript() {
         if (p.from) row(p.to ? "From" : "Validator", p.from);
         else row("Validators", String(p.validators));
         if (p.to) row("To", p.to);
-        row("Fee", num(p.fee) + " " + p.symbol + usd(p.fee_usd));
+        if (p.service_fee > 0) row("Service fee (" + p.service_fee_pct + "% of rewards)", num(p.service_fee) + " " + p.symbol + usd(p.service_fee_usd));
+        row("Network fee", num(p.fee) + " " + p.symbol + usd(p.fee_usd));
         result.appendChild(dl);
         for (const n of p.notes || []) result.appendChild(node("p", "ca-note", n));
         if (p.signs_with === "vault") result.appendChild(node("p", "ca-note", "Signed by the vault with its server. This can take up to a minute."));

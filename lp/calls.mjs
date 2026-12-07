@@ -20,13 +20,14 @@ const MAX_U128 = (1n << 128n) - 1n;
 const MAX_U160 = (1n << 160n) - 1n;
 const MAX_U48 = (1n << 48n) - 1n;
 
-export const V4 = { INCREASE: 0x00, DECREASE: 0x01, MINT: 0x02, SETTLE_PAIR: 0x0d, TAKE_PAIR: 0x11, CLOSE_CURRENCY: 0x12, SWEEP: 0x14 };
+export const V4 = { INCREASE: 0x00, DECREASE: 0x01, MINT: 0x02, SETTLE_PAIR: 0x0d, TAKE: 0x0e, TAKE_PAIR: 0x11, CLOSE_CURRENCY: 0x12, SWEEP: 0x14 };
 const POOL_KEY = { type: "tuple", components: [{ name: "currency0", type: "address" }, { name: "currency1", type: "address" }, { name: "fee", type: "uint24" }, { name: "tickSpacing", type: "int24" }, { name: "hooks", type: "address" }] };
 const V4_FIELDS = {
   [V4.INCREASE]: [{ type: "uint256" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "bytes" }],
   [V4.DECREASE]: [{ type: "uint256" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "bytes" }],
   [V4.MINT]: [POOL_KEY, { type: "int24" }, { type: "int24" }, { type: "uint256" }, { type: "uint128" }, { type: "uint128" }, { type: "address" }, { type: "bytes" }],
   [V4.SETTLE_PAIR]: [{ type: "address" }, { type: "address" }],
+  [V4.TAKE]: [{ type: "address" }, { type: "address" }, { type: "uint256" }],
   [V4.TAKE_PAIR]: [{ type: "address" }, { type: "address" }, { type: "address" }],
   [V4.CLOSE_CURRENCY]: [{ type: "address" }],
   [V4.SWEEP]: [{ type: "address" }, { type: "address" }],
@@ -51,23 +52,33 @@ const deadlineIn = (now, minutes = 20) => BigInt(Math.floor(now / 1000) + minute
 export const callData = tx => encodeFunctionData({ abi: tx.abi, functionName: tx.functionName, args: tx.args });
 
 /**
+ * The service fee (lp/fee.mjs), as V4 steps: exactly the share of each fee token to the fee address.
+ * An amount of 0 means "everything owed" to a V4 TAKE, so a zero share gets no step at all.
+ */
+const v4FeeSteps = (p, fee) => (!fee ? [] : [[p.poolKey.currency0, fee.cut0], [p.poolKey.currency1, fee.cut1]].filter(([, cut]) => cut > 0n).map(([currency, cut]) => [V4.TAKE, [currency, fee.to, cut]]));
+/** The same in V3: one `collect` for exactly the share, paid to the fee address. Before any liquidity comes out, so only fees are owed. */
+const v3FeeCalls = (tokenId, fee) => (fee && (fee.cut0 > 0n || fee.cut1 > 0n)
+  ? [encodeFunctionData({ abi: V3_NPM_ABI, functionName: "collect", args: [{ tokenId, recipient: fee.to, amount0Max: fee.cut0, amount1Max: fee.cut1 }] })] : []);
+
+/**
  * Take `liquidity` out of a position and pay it, with every uncollected fee, to the owner.
  * V3: decreaseLiquidity + collect in one multicall. V4: DECREASE_LIQUIDITY + TAKE_PAIR.
  * The minimums cover the liquidity taken out; fees come on top in both versions.
  */
-export function removeTx(p, { liquidity, amount0Min, amount1Min, now = Date.now() }) {
+export function removeTx(p, { liquidity, amount0Min, amount1Min, fee = null, now = Date.now() }) {
   const tokenId = BigInt(p.tokenId), deadline = deadlineIn(now);
   const label = `Remove liquidity from ${p.pair} position #${p.tokenId} on ${p.chainName}`;
   if (p.version === "v3") {
     const collect = encodeFunctionData({ abi: V3_NPM_ABI, functionName: "collect", args: [{ tokenId, recipient: p.owner, amount0Max: MAX_U128, amount1Max: MAX_U128 }] });
-    const calls = liquidity > 0n
+    const calls = [...v3FeeCalls(tokenId, fee), ...(liquidity > 0n
       ? [encodeFunctionData({ abi: V3_NPM_ABI, functionName: "decreaseLiquidity", args: [{ tokenId, liquidity, amount0Min, amount1Min, deadline }] }), collect]
-      : [collect];
+      : [collect])];
     return { to: p.manager, abi: V3_NPM_ABI, functionName: "multicall", args: [calls], value: 0n, label,
       watch: { address: p.manager, event: ev(V3_NPM_ABI, "Collect"), args: { tokenId } } };
   }
   const plan = v4Plan([
     [V4.DECREASE, [tokenId, liquidity, amount0Min, amount1Min, "0x"]],
+    ...v4FeeSteps(p, fee),
     [V4.TAKE_PAIR, [p.poolKey.currency0, p.poolKey.currency1, p.owner]],
   ]);
   return { to: p.manager, abi: V4_PM_ABI, functionName: "modifyLiquidities", args: [plan, deadline], value: 0n, label, watch: v4Watch(p) };
@@ -79,7 +90,7 @@ export function removeTx(p, { liquidity, amount0Min, amount1Min, now = Date.now(
  * wallet through Permit2, or paid out if the position's own fees more than cover it),
  * and unused ETH swept back.
  */
-export function addTx(p, { liquidity, amount0, amount1, amount0Min, amount1Min, payFromFees = false, now = Date.now() }) {
+export function addTx(p, { liquidity, amount0, amount1, amount0Min, amount1Min, payFromFees = false, fee = null, now = Date.now() }) {
   const tokenId = BigInt(p.tokenId), deadline = deadlineIn(now);
   const label = `Add liquidity to ${p.pair} position #${p.tokenId} on ${p.chainName}`;
   if (p.version === "v3") {
@@ -88,6 +99,7 @@ export function addTx(p, { liquidity, amount0, amount1, amount0Min, amount1Min, 
   }
   const steps = [
     [V4.INCREASE, [tokenId, liquidity, amount0, amount1, "0x"]],
+    ...(payFromFees ? v4FeeSteps(p, fee) : []),          // compounding: the share of the fees leaves before the rest is settled
     [V4.CLOSE_CURRENCY, [p.poolKey.currency0]],
     [V4.CLOSE_CURRENCY, [p.poolKey.currency1]],
   ];
@@ -117,9 +129,11 @@ export function mintTx(p, { tickLower, tickUpper, liquidity, amount0, amount1, a
 }
 
 /** Collect a V3 position's fees to its owner. (A V4 position's fees come out with any change to it.) */
-export function collectTx(p) {
-  const tokenId = BigInt(p.tokenId);
-  return { to: p.manager, abi: V3_NPM_ABI, functionName: "collect", args: [{ tokenId, recipient: p.owner, amount0Max: MAX_U128, amount1Max: MAX_U128 }], value: 0n,
+export function collectTx(p, { fee = null } = {}) {
+  const tokenId = BigInt(p.tokenId), mine = { tokenId, recipient: p.owner, amount0Max: MAX_U128, amount1Max: MAX_U128 }, first = v3FeeCalls(tokenId, fee);
+  return { to: p.manager, abi: V3_NPM_ABI, ...(first.length
+    ? { functionName: "multicall", args: [[...first, encodeFunctionData({ abi: V3_NPM_ABI, functionName: "collect", args: [mine] })]] }
+    : { functionName: "collect", args: [mine] }), value: 0n,
     label: `Collect the fees of ${p.pair} position #${p.tokenId} on ${p.chainName}`,
     watch: { address: p.manager, event: ev(V3_NPM_ABI, "Collect"), args: { tokenId } } };
 }

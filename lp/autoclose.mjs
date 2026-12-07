@@ -22,6 +22,7 @@ import { lpClient, txLink } from "./chains.mjs";
 import { readPosition, toNumber } from "./positions.mjs";
 import { amountsForLiquidity, sqrtRatioAtTick, priceAtTick } from "./math.mjs";
 import { removeTx } from "./calls.mjs";
+import { poolFee } from "./fee.mjs";
 import { signerFor, dryRun, sendWithKey, vaultRun, netChanges } from "./send.mjs";
 import { usdPrices } from "./prices.mjs";
 
@@ -160,7 +161,8 @@ async function checkOne(db, row, { paused, dry }, deps) {
   }
 
   const full = fullFill(p, row.direction), signer = who.signer;
-  const tx = removeTx(p, { liquidity: p.liquidity, amount0Min: full.amount0Min, amount1Min: full.amount1Min, now: deps.now?.() ?? Date.now() });
+  // The service fee on the fees it earned (lp/fee.mjs), as on a removal made by hand
+  const tx = removeTx(p, { liquidity: p.liquidity, amount0Min: full.amount0Min, amount1Min: full.amount1Min, fee: await poolFee("exit", p, deps), now: deps.now?.() ?? Date.now() });
   const pending = { at: deps.now?.() ?? Date.now(), hash: null, wallet: signer.name, liquidity: p.liquidity.toString() };
   try {
     await (deps.dryRun ?? dryRun)(p.chain, tx, p.owner, deps);

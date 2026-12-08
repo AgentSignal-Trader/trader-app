@@ -14,14 +14,16 @@
  * Steps: copy source → write package.json → npm install (only when deps changed).
  */
 
-import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
 
 const ROOT  = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const STAGE = resolve(ROOT, ".app-stage");
+// --arch=x64 stages the Intel app in its own folder, with Intel builds of the dependencies.
+const arch  = process.argv.includes("--arch=x64") ? "x64" : "arm64";
+const STAGE = resolve(ROOT, arch === "x64" ? ".app-stage-x64" : ".app-stage");
 
 const SOURCE_FILES = [
   "analyst.mjs", "fees.mjs", "dashboard.mjs", "db.mjs", "execution.mjs", "hyperliquid.mjs", "markets.mjs", "paths.mjs",
@@ -94,8 +96,23 @@ if (upToDate) {
   console.log("[stage] dependencies unchanged — skipping install");
 } else {
   console.log("[stage] installing production dependencies…");
-  execFileSync("npm", ["install", "--omit=dev", "--no-audit", "--no-fund"], { cwd: STAGE, stdio: "inherit" });
+  // Install scripts are skipped for Intel: they try the binary with this Mac's own Node (koffi then fails).
+  // Every dependency that has one ships a ready binary or falls back to JavaScript (checked 2026-12-08).
+  const forIntel = arch === "x64" ? ["--os=darwin", "--cpu=x64", "--ignore-scripts"] : [];
+  execFileSync("npm", ["install", "--omit=dev", "--no-audit", "--no-fund", ...forIntel], { cwd: STAGE, stdio: "inherit" });
   writeFileSync(stampPath, stamp);
 }
+
+// Some packages ship binaries for both Mac chips. The other chip's is never loaded, and macOS warns about an
+// app that carries Intel-only code ("will not open in macOS 28"), so it is taken out.
+const otherChip = new RegExp(`^darwin-${arch === "x64" ? "arm64" : "x64"}(\\.node)?$`);
+const prune = dir => {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const path = resolve(dir, e.name);
+    if (dir.endsWith("prebuilds") && otherChip.test(e.name)) { rmSync(path, { recursive: true, force: true }); console.log(`[stage] removed ${path.slice(STAGE.length + 1)}`); }
+    else if (e.isDirectory()) prune(path);
+  }
+};
+prune(resolve(STAGE, "node_modules"));
 
 console.log(`[stage] ready: ${STAGE} (Electron ${electronVersion})`);

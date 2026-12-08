@@ -8,6 +8,7 @@ CLAUDE.md
 cheatsheet.md
 docs/
 .app-stage/
+.app-stage-x64/
 dist/
 monitor/monitor.env
 monitor/state.json

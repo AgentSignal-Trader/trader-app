@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "fs";
 import { resolve } from "path";
 import { DATA_DIR } from "./paths.mjs";
-import { getSecret, setSecret, deleteSecret, walletSecret, cosmosSecret, bitcoinSecret, solanaSecret, secretStoreKind } from "./secrets.mjs";
+import { getSecret, setSecret, deleteSecret, primeSecrets, walletSecret, cosmosSecret, bitcoinSecret, solanaSecret, secretStoreKind } from "./secrets.mjs";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -575,12 +575,38 @@ export const KEY_IN_KEYCHAIN = "keychain";
 /** True when new keys go to the Keychain rather than into this file. */
 export const keysGoToKeychain = () => secretStoreKind() !== "none";
 
+let lockAlertRaised = false;
 function withKey(row) {
   if (!row) return null;
   if (row.key !== KEY_IN_KEYCHAIN) return row;
-  const key = getSecret(walletSecret(row.id));
+  let key;
+  try {
+    // With fingerprint protection on, the first read opens every wallet key with one touch (secrets.mjs).
+    primeSecrets(listWalletRowsRaw().filter(r => r.key === KEY_IN_KEYCHAIN).map(r => walletSecret(r.id)));
+    key = getSecret(walletSecret(row.id));
+    if (lockAlertRaised) { lockAlertRaised = false; try { resolveAlert("", "keys_locked"); } catch {} }
+  } catch (e) {
+    // Locked (the fingerprint was not given): the row is returned without a key, as a missing key is, and says why.
+    if (e?.code === "keys_locked" || e?.code === "touch_cancelled") {
+      if (!lockAlertRaised) {
+        lockAlertRaised = true;
+        try { raiseAlert({ code: "keys_locked", level: "critical", message: "Wallet keys are locked: Touch ID was not given. Nothing can be signed or traded with a key wallet until you unlock them in Settings → Wallets." }); } catch {}
+      }
+      return { ...row, key: null, key_missing: true, key_locked: true };
+    }
+    throw e;
+  }
   // A marker with nothing behind it: say so, rather than hand callers the word "keychain" as a key.
   return key ? { ...row, key } : { ...row, key: null, key_missing: true };
+}
+
+/** The Keychain name of every wallet key this app holds, of every kind. For fingerprint protection (key-migration.mjs). */
+export function walletKeySecretNames() {
+  return db.prepare("SELECT id, key FROM wallets").all().flatMap(r =>
+    r.key === KEY_IN_KEYCHAIN ? [walletSecret(r.id)]
+    : r.key === KEY_COSMOS ? [cosmosSecret(r.id)]
+    : r.key === KEY_BITCOIN ? [bitcoinSecret(r.id)]
+    : r.key === KEY_SOLANA ? [solanaSecret(r.id)] : []);
 }
 
 /** A key for a new or existing row: stored in the Keychain when there is one. Returns what to put in the column. */

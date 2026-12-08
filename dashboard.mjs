@@ -92,7 +92,7 @@ import { poolsScript } from "./pools-page.mjs";
 import { RAYDIUM_CSS, raydiumScript } from "./raydium-page.mjs";
 import { osmosisScript } from "./osmosis-page.mjs";
 import { COSMOS_ACTIONS_CSS, cosmosActionsScript } from "./cosmos-page.mjs";
-import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES } from "./key-migration.mjs";
+import { vaultPassword, saveVaultPassword, removeEnvLines, migrationStatus, moveKeysToKeychain, SECRET_ENV_NAMES, fingerprintStatus, turnOnFingerprint, turnOffFingerprint, unlockWalletKeys } from "./key-migration.mjs";
 import {
   getStrategies, getStrategy, upsertStrategy, setStrategyVenue, setStrategyActive, setSubscriptionPeriod, setSubscriptionExpiry,
   deleteStrategy, getSignalHistory, getAllRecentTrades, getLatestSignal,
@@ -3369,6 +3369,27 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
       <div style="margin-top:0.6rem"><button type="button" class="btn btn-cyan" onclick="keysMovePreview()">Move keys to the Keychain…</button></div>`);
   })();
 
+  // Touch ID for wallet keys (key-migration.mjs, secrets.mjs)
+  const fingerprintCard = (() => {
+    let fp;
+    try { fp = fingerprintStatus(); } catch { return ""; }
+    if (!fp.supported && !fp.on) return "";
+    const box = (colour, inner) => `<div style="margin-bottom:1.1rem;padding:0.8rem 1rem;border:1px solid ${colour};border-radius:9px;font-size:0.78rem;line-height:1.5;color:rgba(255,255,255,0.75)">${inner}</div>`;
+    const n = k => `${k} wallet key${k === 1 ? "" : "s"}`;
+    if (fp.error) return box("rgba(248,113,113,0.45)", `<strong style="color:#f87171">Fingerprint protection cannot be read.</strong> ${escHtml(fp.error)}`);
+    if (fp.on && fp.locked) {
+      return box("rgba(248,113,113,0.45)", `<strong style="color:#f87171">Wallet keys are locked.</strong> Touch ID was not given, so no key wallet can sign and strategies that use one cannot trade.
+        <div style="margin-top:0.6rem"><button type="button" class="btn btn-cyan" onclick="fpUnlock(this)">Unlock with Touch ID</button></div>`);
+    }
+    if (fp.on) {
+      return box("rgba(74,222,128,0.3)", `<strong style="color:#4ade80">Wallet keys need your fingerprint.</strong> ${n(fp.sealed)} sealed with Touch ID${fp.plain ? `, <strong style="color:#d9fbfd">${fp.plain} not yet</strong>` : ""}. One touch when the app starts opens the keys strategies trade with; Cosmos, Bitcoin and Solana wallets ask each time they sign.
+        <div style="margin-top:0.6rem;display:flex;gap:0.5rem">${fp.plain ? `<button type="button" class="btn btn-cyan" onclick="fpOnPreview()">Seal the rest…</button>` : ""}<button type="button" class="btn" style="border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.75)" onclick="fpOffPreview()">Turn off…</button></div>`);
+    }
+    if (fp.in_files) return "";       // keys still in files: the card above asks for the move first
+    return box("rgba(217,251,253,0.45)", `<strong style="color:#d9fbfd">Wallet keys can be read without your fingerprint.</strong> Any program running under your Mac login can ask the Keychain for them. Touch ID can be required instead.
+      <div style="margin-top:0.6rem"><button type="button" class="btn btn-cyan" onclick="fpOnPreview()">Require my fingerprint…</button></div>`);
+  })();
+
   // Vultisig MPC vault status
   const vstatus = await (async () => {
     try {
@@ -3495,6 +3516,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     hl: `
       <p style="font-size:0.78rem;color:rgba(255,255,255,0.4);margin-bottom:1.25rem">Used for Hyperliquid, Uniswap, and x402 signal payments.</p>
       ${keysCard}
+      ${fingerprintCard}
       <p class="section-label" style="margin-bottom:0.75rem">Wallets</p>
       <p style="font-size:0.74rem;color:rgba(255,255,255,0.4);margin:-0.3rem 0 0.7rem"><strong style="color:#d9fbfd">Manual</strong>: you start and approve each action. <strong style="color:#4ade80">Automated</strong>: strategies may use the wallet unattended; keep only working funds in it. Only an Automated wallet can be chosen for <strong>Hyperliquid</strong>: the one wallet that signs this app's Hyperliquid trades and pays for signals.</p>
       ${vaultWalletRow}
@@ -3939,6 +3961,49 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
         + '<p style="margin-top:0.9rem">Type <strong>MOVE</strong> to confirm: <input id="keysMoveConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
         + hlBtns('<button class="modal-confirm-green" onclick="keysMoveRun(this)">Move keys</button>'));
     }
+    // ── Touch ID for wallet keys ──
+    async function fpPost(path, body) {
+      return fetch(path, { method: 'POST', body: JSON.stringify(body || {}) }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+    }
+    function fpOnPreview() {
+      hlModal('<h3 style="margin:0 0 0.8rem;font-size:1rem">Require my fingerprint for wallet keys</h3>'
+        + '<p><strong>What happens, in order:</strong></p><ol style="margin:0.4rem 0 0.9rem 1.2rem">'
+        + '<li>This Mac makes a key inside its Secure Enclave that answers only to your fingerprint.</li>'
+        + '<li>Each wallet key is sealed with it.</li>'
+        + '<li>You touch the sensor once. Every sealed copy is opened and compared with the original.</li>'
+        + '<li>Only if every one matches, the plain copies in the Keychain are replaced.</li></ol>'
+        + '<p>If you cancel the touch or a check fails, nothing is changed.</p>'
+        + '<p><strong>Afterwards:</strong> one touch when the app starts opens the keys your strategies trade with, and they stay open until you quit. If you do not touch, they stay locked and nothing trades. Cosmos, Bitcoin and Solana wallets ask each time they sign.</p>'
+        + '<p style="color:#d9fbfd"><strong>Before you continue:</strong> fingerprint only, with no password to fall back on. If you add or remove a fingerprint on this Mac, or the Mac is replaced or erased, <strong>every sealed key is unreadable for good</strong>. Make sure each wallet is also saved somewhere of your own (your wallet app, or its recovery phrase). To change your fingerprints later, turn this off first.</p>'
+        + '<p style="color:rgba(255,255,255,0.55)">Use the desktop app with this on. The command line and PM2 runners would ask for a touch on every run. Vault passwords and exchange keys are not covered. While the app is running, the opened keys are in its memory.</p>'
+        + '<p style="margin-top:0.9rem">Type <strong>TOUCH</strong> to confirm: <input id="fpConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
+        + hlBtns('<button class="modal-confirm-green" onclick="fpRun(this, true)">Seal the keys</button>'));
+    }
+    function fpOffPreview() {
+      hlModal('<h3 style="margin:0 0 0.8rem;font-size:1rem">Turn off fingerprint protection</h3>'
+        + '<p>One touch opens every sealed key. Each is stored in the Keychain as it was before, read back and checked, and the Secure Enclave key is removed.</p>'
+        + '<p style="color:#d9fbfd">After this, any program running under your Mac login can ask the Keychain for the keys again.</p>'
+        + '<p style="margin-top:0.9rem">Type <strong>OFF</strong> to confirm: <input id="fpConfirm" autocomplete="off" style="margin-left:0.4rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.2);border-radius:6px;color:#fff;padding:0.3rem 0.5rem;width:7rem"></p>'
+        + hlBtns('<button class="modal-confirm-red" onclick="fpRun(this, false)">Turn off</button>'));
+    }
+    async function fpRun(btn, on) {
+      const confirmText = document.getElementById('fpConfirm').value.trim();
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Touch the sensor…';
+      const d = await fpPost('/api/keys/fingerprint', { on, confirm: confirmText });
+      if (!d.ok) { btn.disabled = false; btn.textContent = label; return showToast(d.error || 'Failed', 'err'); }
+      hlModal('<h3 style="margin:0 0 0.8rem;font-size:1rem">' + (on ? 'Wallet keys now need your fingerprint' : 'Fingerprint protection is off') + '</h3>'
+        + '<p>' + (on ? d.sealed + ' key' + (d.sealed === 1 ? '' : 's') + ' sealed. Each sealed copy was opened with your touch and matched the original before the plain copy was replaced.'
+                      : d.unsealed + ' key' + (d.unsealed === 1 ? '' : 's') + ' stored in the Keychain as before.') + '</p>'
+        + '<div class="modal-actions"><button class="modal-confirm-green" onclick="location.reload()">Done</button></div>');
+    }
+    async function fpUnlock(btn) {
+      btn.disabled = true; btn.textContent = 'Touch the sensor…';
+      const d = await fpPost('/api/keys/unlock');
+      if (!d.ok) { btn.disabled = false; btn.textContent = 'Unlock with Touch ID'; return showToast(d.error || 'Failed', 'err'); }
+      location.reload();
+    }
+
     async function keysMoveRun(btn) {
       const confirmText = document.getElementById('keysMoveConfirm').value.trim();
       btn.disabled = true; btn.textContent = 'Moving…';
@@ -6846,6 +6911,34 @@ const server = createServer(async (req, res) => {
         PRIVATE_KEY = getTradingWallet()?.key ?? PRIVATE_KEY;
         return json({ ok: true, ...out });
       } catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    // ── Touch ID for wallet keys (owner's click only; each of these asks for a touch) ──
+    if (url === "/api/keys/fingerprint" && method === "GET") {
+      try { return json({ ok: true, status: fingerprintStatus() }); }
+      catch (e) { return json({ ok: false, error: e.message }); }
+    }
+    if (url === "/api/keys/fingerprint" && method === "POST") {
+      try {
+        const { on, confirm } = JSON.parse(await readBody());
+        if (on === true) {
+          if (confirm !== "TOUCH") return json({ ok: false, error: "Type TOUCH to confirm" });
+          return json({ ok: true, ...turnOnFingerprint() });
+        }
+        if (on === false) {
+          if (confirm !== "OFF") return json({ ok: false, error: "Type OFF to confirm" });
+          const out = turnOffFingerprint();
+          PRIVATE_KEY = getTradingWallet()?.key ?? PRIVATE_KEY;
+          return json({ ok: true, ...out });
+        }
+        return json({ ok: false, error: "Say on or off" });
+      } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }); }
+    }
+    if (url === "/api/keys/unlock" && method === "POST") {
+      try {
+        const out = unlockWalletKeys();
+        PRIVATE_KEY = getTradingWallet()?.key ?? PRIVATE_KEY;
+        return json({ ok: true, ...out });
+      } catch (e) { return json({ ok: false, error: e.message, code: e.code ?? null }); }
     }
     if (url === "/api/hl-agent/status" && method === "GET") {
       try {

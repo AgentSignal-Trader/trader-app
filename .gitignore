@@ -16,3 +16,6 @@ backtest/data/
 # Planning notes kept on this machine only (they describe this setup; the repo is public)
 security-plan.md
 portfolio-lp-plan.md
+
+# Built on this Mac from native/enclave/main.swift (npm run enclave:build)
+native/enclave/agentsignal-keys

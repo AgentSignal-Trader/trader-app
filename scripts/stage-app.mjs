@@ -40,6 +40,10 @@ mkdirSync(STAGE, { recursive: true });
 for (const f of SOURCE_FILES) cpSync(resolve(ROOT, f), resolve(STAGE, f));
 for (const d of SOURCE_DIRS) cpSync(resolve(ROOT, d), resolve(STAGE, d), { recursive: true });
 
+// The Touch ID helper (secrets.mjs looks for it beside itself, in native/enclave)
+const { buildEnclave } = await import("./build-enclave.mjs");
+if (buildEnclave({ quiet: true })) cpSync(resolve(ROOT, "native"), resolve(STAGE, "native"), { recursive: true });
+
 // The app defaults to this repo folder for .env and data/. A release build
 // (--release) names no folder, so this machine's path is not shipped.
 const release = process.argv.includes("--release");

@@ -140,6 +140,7 @@ export async function getExchange(strategy) {
     const { agentSigner } = await import("./hyperliquid.mjs");
     return new HyperliquidExchange(agentSigner(tw.key, tw.hl_account));
   }
+  if (tw?.key_locked) throw new Error("Wallet keys are locked: unlock them with your fingerprint in Settings → Wallets");
   const key = tw?.key ?? process.env.AGENT_PRIVATE_KEY?.trim();
   if (!key) throw new Error("No trading wallet set and AGENT_PRIVATE_KEY is unset — pick a wallet in the dashboard");
   return new HyperliquidExchange(key);
@@ -553,7 +554,9 @@ export async function getPaymentAccount() {
       console.warn(`[trader] Vault unavailable for x402 payment: ${e.message} — trying raw key`);
     }
   }
-  const key = getTradingWallet()?.key ?? process.env.AGENT_PRIVATE_KEY?.trim();
+  const payer = getTradingWallet();
+  if (payer?.key_locked) throw new Error("Wallet keys are locked: unlock them with your fingerprint in Settings → Wallets");
+  const key = payer?.key ?? process.env.AGENT_PRIVATE_KEY?.trim();
   if (!key) throw new Error("No wallet available to pay for signals (no vault, no trading wallet, no AGENT_PRIVATE_KEY)");
   const { createWalletClient, http } = await import("viem");
   const { privateKeyToAccount } = await import("viem/accounts");

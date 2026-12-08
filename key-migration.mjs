@@ -29,10 +29,11 @@ import { privateKeyToAccount } from "viem/accounts";
 import { ENV_PATH, DATA_DIR, HOME } from "./paths.mjs";
 import {
   getSecret, setSecret, deleteSecret, readSecretFresh, walletSecret, VAULT_PASSWORD, secretStoreKind,
+  fingerprintState, storageOf, sealSecrets, unsealSecrets, unlockKeys,
 } from "./secrets.mjs";
 import {
   KEY_IN_KEYCHAIN, keysGoToKeychain, listWalletRowsRaw, listWallets, markWalletKeyInKeychain,
-  insertWallet, getTradingWallet, setTradingWallet, compactDatabase,
+  insertWallet, getTradingWallet, setTradingWallet, compactDatabase, walletKeySecretNames, resolveAlert,
 } from "./db.mjs";
 
 /** Lines of `.env` that hold a secret this module moves. */
@@ -100,7 +101,7 @@ export function migrationStatus() {
     return {
       id: r.id, name: r.name, address: w?.key ? addressOf(w.key) : null,
       trading_only_for: r.hl_account ?? null,
-      where: inFile ? "file" : w?.key_missing ? "missing" : "keychain",
+      where: inFile ? "file" : w?.key_locked ? "locked" : w?.key_missing ? "missing" : "keychain",
     };
   });
   const envKey = envFileValue("AGENT_PRIVATE_KEY");
@@ -231,4 +232,53 @@ export function moveKeysToKeychain() {
     leftover_files: leftover,
     status: migrationStatus(),
   };
+}
+
+// ── Fingerprint (Touch ID) protection ────────────────────────────────────────
+//
+// The owner's switch for what secrets.mjs describes under "Fingerprint
+// protection". Like the move above it is run only from a button in Settings →
+// Wallets, never automatically and never by an assistant on the owner's keys.
+//
+// If the fingerprints enrolled on this Mac change (one added or removed), the
+// Secure Enclave key stops answering and every sealed key is unreadable for
+// good. The owner's own backup of each wallet is then the only way back; the
+// dialog says so before anything is sealed.
+
+/** For Settings: can it be used here, is it on, and how each wallet key is stored. Reads only; never asks for a touch. */
+export function fingerprintStatus() {
+  const st = fingerprintState();
+  const how = Object.values(storageOf(walletKeySecretNames()));
+  return {
+    ...st,
+    keys: how.length,
+    sealed: how.filter(h => h === "sealed").length,
+    plain: how.filter(h => h === "plain").length,
+    missing: how.filter(h => h === "missing").length,
+    in_files: listWalletRowsRaw().filter(r => r.key !== KEY_IN_KEYCHAIN).length,
+  };
+}
+
+/** Seal every wallet key behind the owner's fingerprint. One touch proves each sealed copy before a plain one is replaced. */
+export function turnOnFingerprint() {
+  if (listWalletRowsRaw().some(r => r.key !== KEY_IN_KEYCHAIN)) {
+    throw new Error("Some wallet keys are still in this app's files. Move them to the Keychain first, then turn this on.");
+  }
+  const out = sealSecrets(walletKeySecretNames());
+  resolveAlert("", "keys_locked");
+  return { ...out, status: fingerprintStatus() };
+}
+
+/** Back to plain Keychain items. One touch. */
+export function turnOffFingerprint() {
+  const out = unsealSecrets(walletKeySecretNames());
+  resolveAlert("", "keys_locked");
+  return { ...out, status: fingerprintStatus() };
+}
+
+/** The owner asks to unlock after a prompt went unanswered. One touch. */
+export function unlockWalletKeys() {
+  const opened = unlockKeys(walletKeySecretNames());
+  resolveAlert("", "keys_locked");
+  return { opened, status: fingerprintStatus() };
 }

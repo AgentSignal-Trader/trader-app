@@ -3269,7 +3269,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
   let vaultsSection = { html: "", script: "" };
   try {
     const { listShares } = await import("./vaults.mjs");
-    vaultsSection = (await import("./vaults-page.mjs")).renderVaultsSection(listShares());
+    vaultsSection = (await import("./vaults-page.mjs")).renderVaultsSection(listShares(), { fingerprint: (() => { try { return fingerprintStatus().on; } catch { return false; } })() });
   } catch (e) {
     console.error("[dashboard] vault shares:", e.message);
     vaultsSection = { html: `<p class="hint" style="color:#f87171">Vault shares could not be listed: ${escHtml(e.message)}</p>`, script: "" };
@@ -3375,7 +3375,7 @@ async function settingsPage(saved = false, error = "", schwabAuthorized = false)
     try { fp = fingerprintStatus(); } catch { return ""; }
     if (!fp.supported && !fp.on) return "";
     const box = (colour, inner) => `<div style="margin-bottom:1.1rem;padding:0.8rem 1rem;border:1px solid ${colour};border-radius:9px;font-size:0.78rem;line-height:1.5;color:rgba(255,255,255,0.75)">${inner}</div>`;
-    const n = k => `${k} wallet key${k === 1 ? "" : "s"}`;
+    const n = k => `${k} wallet key${k === 1 ? "" : "s"} and vault password${k === 1 ? "" : "s"}`;
     if (fp.error) return box("rgba(248,113,113,0.45)", `<strong style="color:#f87171">Fingerprint protection cannot be read.</strong> ${escHtml(fp.error)}`);
     if (fp.on && fp.locked) {
       return box("rgba(248,113,113,0.45)", `<strong style="color:#f87171">Wallet keys are locked.</strong> Touch ID was not given, so no key wallet can sign and strategies that use one cannot trade.
@@ -6868,6 +6868,8 @@ const server = createServer(async (req, res) => {
           return json({ ok: true, ...out });
         }
         if (url === "/api/vaults/stop-unattended") return json({ ok: true, ...v.removeStoredPassword(String(body.id)) });
+        if (url === "/api/vaults/touch") return json({ ok: true, ...(await v.storeTouchPassword({ id: String(body.id), password: String(body.password ?? "") })) });
+        if (url === "/api/vaults/touch-stop") return json({ ok: true, ...v.removeTouchPassword(String(body.id)) });
         if (url === "/api/vaults/forget") return json({ ok: true, ...v.forgetPassword(String(body.id)) });
         if (url === "/api/vaults/collect-preview" || url === "/api/vaults/collect") {
           // Collect a Uniswap position's fees with a vault and its other device (vault-actions.mjs)

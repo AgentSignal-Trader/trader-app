@@ -121,6 +121,12 @@ const cache = new Map();
 //   cosmos:/bitcoin:/solana:<id>      always Manual: a touch when one is used,
 //                                     remembered for BRIEF_MS so the steps of one
 //                                     action do not each ask
+//   vault-pass:<id>                   a Fast Vault's password kept for unattended
+//                                     signing (vaults.mjs): opened with the wallet
+//                                     keys, by the same touch
+//   vault-touch:<id>                  a Fast Vault's password kept so the owner
+//                                     touches instead of typing it: a touch per
+//                                     use, like a Cosmos key. Never stored plainly.
 //
 // A cancelled or unanswered prompt for the wallet keys locks them: nothing asks
 // again by itself (a scheduler must not put a prompt up every few minutes).
@@ -128,14 +134,16 @@ const cache = new Map();
 // SecretLockedError for a sealed wallet key.
 //
 // What it does not do: once a key is opened it is in this process's memory.
-// Passwords (vault-pass:, vultisig-pass) are not sealed.
+// The older single vault's password (vultisig-pass) and exchange keys are not sealed.
 const SEALED = "enclave:v1:";
 const ENCLAVE_KEY = "enclave-key";
 const BRIEF_MS = 2 * 60_000;
 const PROMPT_TIMEOUT_MS = 120_000;
-const isSessionName = n => /^wallet:/.test(n);
-const isPerUseName = n => /^(cosmos|bitcoin|solana):/.test(n);
-/** True for the secrets fingerprint protection covers: wallet keys of every kind. */
+const isSessionName = n => /^(wallet|vault-pass):/.test(n);
+const isPerUseName = n => /^(cosmos|bitcoin|solana|vault-touch):/.test(n);
+/** A secret that only ever exists sealed: it is refused while protection is off and deleted, not unsealed, when it is turned off. */
+const isTouchOnlyName = n => /^vault-touch:/.test(n);
+/** True for the secrets fingerprint protection covers: wallet keys of every kind and Fast Vault passwords. */
 export const isWalletKeyName = n => isSessionName(n) || isPerUseName(n);
 
 export class SecretLockedError extends Error {
@@ -182,8 +190,8 @@ function enclaveKeyNow() {
 let locked = false;
 const brief = new Map();             // per-use keys: name → { value, until }
 const sealedOf = stored => (typeof stored === "string" && stored.startsWith(SEALED) ? stored.slice(SEALED.length) : null);
-const reasonFor = name => isPerUseName(name)
-  ? `use the key of a ${{ cosmos: "Cosmos", bitcoin: "Bitcoin", solana: "Solana" }[name.split(":")[0]]} wallet`
+const reasonFor = name => isTouchOnlyName(name) ? "sign with your Vultisig Fast Vault"
+  : isPerUseName(name) ? `use the key of a ${{ cosmos: "Cosmos", bitcoin: "Bitcoin", solana: "Solana" }[name.split(":")[0]]} wallet`
   : "unlock the wallet keys for AgentSignal Trader";
 
 function openSealed(items, reason) {
@@ -280,6 +288,7 @@ export function setSecret(name, value) {
   assertStorable(name, value);
   if (value.startsWith(SEALED)) throw new Error("That value cannot be stored");
   const k = isWalletKeyName(name) ? enclaveKeyNow() : null;
+  if (isTouchOnlyName(name) && !k) throw new Error("Turn on fingerprint protection first (Settings → Wallets).");
   // With fingerprint protection on, a wallet key is sealed before it is stored.
   // Sealing uses the public half only, so adding a key asks for no touch.
   const stored = k ? SEALED + enclave.seal(k.public, value) : value;
@@ -376,10 +385,12 @@ export function unsealSecrets(names) {
   if (!k) return { unsealed: 0 };
   const items = {};
   for (const name of names) {
-    const sealed = sealedOf(store.get(name));
+    const sealed = isTouchOnlyName(name) ? null : sealedOf(store.get(name));
     if (sealed != null) items[name] = sealed;
   }
   const opened = Object.keys(items).length ? openSealed(items, "turn off fingerprint protection for your wallet keys") : {};
+  // A password kept only for Touch ID is not handed back to the plain Keychain: it is deleted.
+  for (const name of names) if (isTouchOnlyName(name)) { try { store.delete(name); } catch {} cache.delete(name); brief.delete(name); }
   for (const [name, value] of Object.entries(opened)) {
     store.set(name, value);
     if (store.get(name) !== value) { store.set(name, SEALED + items[name]); throw new Error(`The Keychain did not keep ${name}. It was left sealed, and protection stays on.`); }
@@ -397,6 +408,8 @@ export const bitcoinSecret = walletId => `bitcoin:${walletId}`;
 export const solanaSecret = walletId => `solana:${walletId}`;
 /** A Fast Vault's password, kept only when the owner allowed unattended signing with that vault (vaults.mjs). */
 export const vaultSecret = vaultId => `vault-pass:${vaultId}`;
+/** A Fast Vault's password kept behind Touch ID so the owner touches instead of typing it. Does not allow unattended signing. */
+export const vaultTouchSecret = vaultId => `vault-touch:${vaultId}`;
 export const VAULT_PASSWORD = "vultisig-pass";
 
 /** Tests only: start again with an empty in-memory store. */

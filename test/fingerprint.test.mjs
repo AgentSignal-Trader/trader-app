@@ -183,14 +183,52 @@ test("fingerprint: Cosmos, Bitcoin and Solana keys ask when used, and are not op
   assert.equal(getSecret(cosmosSecret("k")), hex);                          // a cancelled touch here locks nothing
 });
 
-test("fingerprint: passwords are never sealed", () => {
-  const { store } = fresh();
+test("fingerprint: a Fast Vault's unattended password is sealed and opened by the same touch as the keys", () => {
+  let { store, enclave } = fresh();
   twoWallets();
+  db.insertVaultWallet?.({ id: "vault-x", name: "Fast", address: "0x" + "11".repeat(20), kind: "fast_vault" });
+  setSecret(secrets.vaultSecret("vault-x"), "a long password");              // allowed before protection was on: plain
+  setSecret(secrets.VAULT_PASSWORD, "the older vault");
+  assert.equal(store.get(secrets.vaultSecret("vault-x")), "a long password");
+  const hasRow = db.listWalletBookRows().some(r => r.id === "vault-x");
+  secrets.sealSecrets([...db.walletKeySecretNames(), secrets.vaultSecret("vault-x")]);
+  assert.match(store.get(secrets.vaultSecret("vault-x")), /^enclave:v1:/);
+  assert.equal(store.get(secrets.VAULT_PASSWORD), "the older vault");        // the older single vault is not covered
+  store = restart(store); enclave.prompts.length = 0;
+
+  assert.equal(hasSecret(secrets.vaultSecret("vault-x")), true);             // "is it allowed?" never prompts
+  assert.equal(enclave.prompts.length, 0);
+  secrets.primeSecrets([walletSecret("a"), walletSecret("b"), secrets.vaultSecret("vault-x")]);
+  assert.equal(enclave.prompts.length, 1);
+  assert.equal(getSecret(secrets.vaultSecret("vault-x")), "a long password");
+  assert.equal(enclave.prompts.length, 1);                                   // one touch covered it
+  if (hasRow) assert.ok(db.walletKeySecretNames().includes(secrets.vaultSecret("vault-x")));
+});
+
+test("fingerprint: a vault password kept for Touch ID is never stored plainly and asks each time", () => {
+  let { store, enclave } = fresh();
+  twoWallets();
+  const name = secrets.vaultTouchSecret("vault-y");
+  assert.throws(() => setSecret(name, "pw"), /Turn on fingerprint protection first/);
+  assert.equal(store.get(name), null);
   turnOnFingerprint();
-  setSecret(secrets.vaultSecret("v"), "a long password");
-  setSecret(secrets.VAULT_PASSWORD, "another");
-  assert.equal(store.get(secrets.vaultSecret("v")), "a long password");
-  assert.equal(store.get(secrets.VAULT_PASSWORD), "another");
+  setSecret(name, "pw");
+  assert.match(store.get(name), /^enclave:v1:/);
+  store = restart(store); enclave.prompts.length = 0;
+
+  db.listWallets();                                                          // the launch touch
+  assert.deepEqual(enclave.prompts[0].names, ["wallet:a", "wallet:b"]);     // does not open it
+  assert.equal(getSecret(name), "pw");
+  assert.equal(enclave.prompts.length, 2);
+  assert.match(enclave.prompts[1].reason, /Vultisig Fast Vault/);
+  enclave.touch = false;
+  store = restart(store);
+  assert.throws(() => getSecret(name), /Touch ID was not given/);
+
+  // Turning protection off deletes it rather than leaving the password readable
+  enclave.touch = true;
+  secrets.unsealSecrets([walletSecret("a"), walletSecret("b"), name]);
+  assert.equal(store.get(name), null);
 });
 
 test("fingerprint: turning it off stores every key plainly again and removes the Enclave key", () => {

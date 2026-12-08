@@ -64,7 +64,8 @@ function vaultDialogClient() {
       + (secure ? "<p>You approve on <strong>" + esc(other) + "</strong>. That device shows the transaction, co-signs it and <strong>sends it</strong>; the vault pays the network fee.</p>" : "")
       + (needsPw ? "<label>" + (secure ? "Password of this share" : "Vault password") + '<input type="password" id="vdPw" autocomplete="off"></label>'
           + '<label style="display:flex;align-items:center;gap:0.4rem;cursor:pointer"><input type="checkbox" id="vdKeep"' + (keep() ? " checked" : "") + "> Remember it for 10 minutes. Kept in this app's memory only, never saved.</label>" : "")
-      + (held ? '<p style="font-size:0.76rem;color:rgba(255,255,255,0.55)">Password remembered for about ' + mins + " more minute" + (mins === 1 ? "" : "s") + '. <a href="#" id="vdForget" style="color:#A8F1F7">Forget it now</a></p>' : "")
+      + (held && share.remembered >= 9000000 ? '<p style="font-size:0.76rem;color:rgba(255,255,255,0.55)">The password is kept behind Touch ID, so it is not asked for. Touch the sensor if this Mac asks.</p>' : "")
+      + (held && share.remembered < 9000000 ? '<p style="font-size:0.76rem;color:rgba(255,255,255,0.55)">Password remembered for about ' + mins + " more minute" + (mins === 1 ? "" : "s") + '. <a href="#" id="vdForget" style="color:#A8F1F7">Forget it now</a></p>' : "")
       + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vdGo">Continue</button></div>');
     const go = box.querySelector("#vdGo");
     const begin = async () => {

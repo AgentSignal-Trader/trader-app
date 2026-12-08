@@ -251,7 +251,7 @@ export function fingerprintStatus() {
   const how = Object.values(storageOf(walletKeySecretNames()));
   return {
     ...st,
-    keys: how.length,
+    keys: how.filter(h => h !== "missing").length,
     sealed: how.filter(h => h === "sealed").length,
     plain: how.filter(h => h === "plain").length,
     missing: how.filter(h => h === "missing").length,

@@ -56,7 +56,7 @@ import { randomBytes } from "crypto";
 import { hashMessage } from "viem";
 import { DATA_DIR } from "./paths.mjs";
 import { insertVaultWallet, deleteWallet, listWalletBookRows, setWalletMeta } from "./db.mjs";
-import { getSecret, hasSecret, setSecret, deleteSecret, vaultSecret } from "./secrets.mjs";
+import { getSecret, hasSecret, setSecret, deleteSecret, vaultSecret, vaultTouchSecret, fingerprintState } from "./secrets.mjs";
 
 export const VAULTS_DIR = resolve(DATA_DIR, "vaults");
 const shareFile = id => resolve(VAULTS_DIR, `${id}.vult`);
@@ -144,7 +144,7 @@ export function shareInfo(id) {
 export async function readCosmosAddress({ id, password }, { inspect = inspectShare } = {}) {
   const info = shareInfo(id);
   if (!info?.file_present) throw new Error("No vault share with that id.");
-  const pass = password || recall(id) || (hasSecret(vaultSecret(id)) ? getSecret(vaultSecret(id)) : "");
+  const pass = password || keptPassword(id);
   const got = await inspect({ content: readFileSync(shareFile(id), "utf8"), password: pass || undefined });
   if (got.address !== info.address) throw new Error("The share file is not the one that was added. Nothing was changed.");
   if (!got.cosmos_address) throw new Error("This share gave no Cosmos address.");
@@ -172,7 +172,7 @@ export async function loadForCosmos({ id, password }, deps = {}) {
   const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
   if (!info?.file_present || !row) throw new Error("No vault share with that id.");
   if (info.type !== "fast") throw new Error(`${row.name} signs with another device, and signing on Cosmos that way is not built.`);
-  const pass = password || recall(id) || (hasSecret(vaultSecret(id)) ? getSecret(vaultSecret(id)) : "");
+  const pass = password || keptPassword(id);
   if (!pass) { const e = new Error(`Enter the password of ${row.name}.`); e.code = "password_required"; throw e; }
   const load = deps.loadAccount ?? (await import("./vultisig-account.mjs")).loadVultisigAccount;
   const { vault } = await load({ vultPath: shareFile(id), password: pass });
@@ -183,7 +183,7 @@ export async function loadForCosmos({ id, password }, deps = {}) {
 /** Every vault share in the wallet list, with what is known about each. */
 export function listShares() {
   return listWalletBookRows().filter(r => r.is_vault).map(r => ({
-    id: r.id, name: r.name, address: r.address, kind: r.kind, role: r.role, unattended: passwordStored(r.id), daily_buy_limit_usd: r.daily_buy_limit_usd ?? null,
+    id: r.id, name: r.name, address: r.address, kind: r.kind, role: r.role, unattended: passwordStored(r.id), touch: touchStored(r.id), daily_buy_limit_usd: r.daily_buy_limit_usd ?? null,
     show_on_portfolio: !!r.show_on_portfolio, show_on_uniswap: !!r.show_on_uniswap,
     ...(shareInfo(r.id) ?? { file_present: false }),
   }));
@@ -195,6 +195,7 @@ export function removeShare(id) {
   if (!row) throw new Error("No vault share with that id.");
   deleteWallet(id);
   try { deleteSecret(vaultSecret(id)); } catch { /* none was stored */ }
+  try { deleteSecret(vaultTouchSecret(id)); } catch { /* none was stored */ }
   for (const f of [shareFile(id), infoFile(id)]) { try { unlinkSync(f); } catch {} }
   return { removed: id, name: row.name };
 }
@@ -246,6 +247,43 @@ export function removeStoredPassword(id) {
   return { id, name: row.name, stored: false };
 }
 
+// ── Touch ID in place of typing the password (2026-12-07) ────────────────────
+//
+// Owner: "Only requiring the touch id to trade?" With fingerprint protection on (secrets.mjs)
+// a Fast Vault's password can be kept sealed under `vaultTouchSecret(id)`: every signature the
+// owner starts then asks for a touch, not the password. It is a different item from the one
+// above on purpose: this one never lets a strategy sign (the vault stays Manual), it is never
+// stored plainly, and turning fingerprint protection off deletes it.
+// Only a Fast Vault: a Secure Vault's second signer is another device, which no touch here replaces.
+
+/** Is this vault's password kept behind Touch ID for the owner's own signatures? Never the password. */
+export const touchStored = id => hasSecret(vaultTouchSecret(id));
+
+/** Keep a Fast Vault's password behind Touch ID, after proving it signs. → { id, touch: true } */
+export async function storeTouchPassword({ id, password }, deps = {}) {
+  const info = shareInfo(id), row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!info || !row) throw new Error("No vault share with that id.");
+  if (info.kind !== "fast_vault") throw new Error(`${row.name} is a Secure Vault: every signature needs its other device, and Touch ID on this Mac cannot stand in for it.`);
+  if (!info.file_present) throw new Error("The share file is missing from this computer. Remove this entry and add the share again.");
+  if (!fingerprintState().on) throw new Error("Turn on fingerprint protection first (Settings → Wallets, \"Require my fingerprint\").");
+  if (!password) throw new Error("Enter the vault password.");
+  const loadAccount = deps.loadAccount ?? (async o => (await import("./vultisig-account.mjs")).loadVultisigAccount(o));
+  const account = await loadAccount({ vultPath: shareFile(id), password });
+  if (account.address && account.address.toLowerCase() !== row.address) throw new Error(`The share on disk belongs to ${short(account.address)}, not to this entry (${short(row.address)}).`);
+  await account.signDigest(hashMessage(`AgentSignal Trader: use Touch ID for this vault's password. This signature moves no funds. ${new Date().toISOString()}`), {});
+  setSecret(vaultTouchSecret(id), password);
+  remembered.delete(id);
+  return { id, name: row.name, touch: true };
+}
+
+/** Stop: the sealed password is deleted and the vault asks for its password again. */
+export function removeTouchPassword(id) {
+  const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
+  if (!row) throw new Error("No vault share with that id.");
+  try { deleteSecret(vaultTouchSecret(id)); } catch { /* none was stored */ }
+  return { id, name: row.name, touch: false };
+}
+
 /**
  * Sign with a Fast Vault and nobody at the screen. `run` is the same kind of function `startSigning` takes
  * (lp/send.mjs `vaultRun`): it gets the share, the stored password and the vault's address, and returns what it did.
@@ -270,8 +308,29 @@ const jobs = new Map();
 export const REMEMBER_MS = 10 * 60_000;
 const remembered = new Map();
 const recall = (id, now = Date.now()) => { const r = remembered.get(id); if (r && r.until > now) return r.password; remembered.delete(id); return ""; };
-/** Seconds a vault's password is still remembered for; 0 when it is not. Never the password. */
-export function passwordRemembered(id, now = Date.now()) { return recall(id, now) ? Math.ceil((remembered.get(id).until - now) / 1000) : 0; }
+/**
+ * Seconds a vault's password is still remembered for; 0 when it is not. Never the password.
+ * HELD_BY_TOUCH when the app holds it behind Touch ID (for the owner's touch, or opened at
+ * app start for unattended signing): the pages then ask for no password.
+ */
+export const HELD_BY_TOUCH = 9_999_999;
+export function passwordRemembered(id, now = Date.now()) {
+  if (recall(id, now)) return Math.ceil((remembered.get(id).until - now) / 1000);
+  return hasSecret(vaultTouchSecret(id)) || hasSecret(vaultSecret(id)) ? HELD_BY_TOUCH : 0;
+}
+/**
+ * The password the app holds for a vault without the owner typing it: remembered for ten
+ * minutes, kept for unattended signing, or kept behind Touch ID. The last asks for a touch
+ * (and so may the second, when the keys have not been unlocked since the app started); no
+ * touch throws, and nothing is signed. "" when none is held.
+ */
+function keptPassword(id) {
+  const r = recall(id);
+  if (r) return r;
+  if (hasSecret(vaultSecret(id))) return getSecret(vaultSecret(id));
+  if (hasSecret(vaultTouchSecret(id))) return getSecret(vaultTouchSecret(id));
+  return "";
+}
 export function forgetPassword(id) { const had = remembered.delete(id); return { forgotten: had }; }
 
 const publicJob = j => ({
@@ -303,7 +362,7 @@ export function cancelJob(id) {
  */
 export function startSigning({ id, password, digest = null, purpose, message = null, run = null, remember = false }, deps = {}) {
   const typed = !!password;
-  password = password || recall(id);
+  password = password || keptPassword(id);
   const info = shareInfo(id);
   const row = listWalletBookRows().find(r => r.id === id && r.is_vault);
   if (!info || !row) throw new Error("No vault share with that id.");

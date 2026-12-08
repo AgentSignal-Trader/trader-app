@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "fs";
 import { resolve } from "path";
 import { DATA_DIR } from "./paths.mjs";
-import { getSecret, setSecret, deleteSecret, primeSecrets, walletSecret, cosmosSecret, bitcoinSecret, solanaSecret, secretStoreKind } from "./secrets.mjs";
+import { getSecret, setSecret, deleteSecret, primeSecrets, walletSecret, cosmosSecret, bitcoinSecret, solanaSecret, vaultSecret, vaultTouchSecret, secretStoreKind } from "./secrets.mjs";
 
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -582,7 +582,8 @@ function withKey(row) {
   let key;
   try {
     // With fingerprint protection on, the first read opens every wallet key with one touch (secrets.mjs).
-    primeSecrets(listWalletRowsRaw().filter(r => r.key === KEY_IN_KEYCHAIN).map(r => walletSecret(r.id)));
+    // The same touch opens the passwords of Fast Vaults allowed to sign unattended.
+    primeSecrets(db.prepare("SELECT id, key FROM wallets").all().flatMap(r => r.key === KEY_IN_KEYCHAIN ? [walletSecret(r.id)] : r.key === KEY_VAULT ? [vaultSecret(r.id)] : []));
     key = getSecret(walletSecret(row.id));
     if (lockAlertRaised) { lockAlertRaised = false; try { resolveAlert("", "keys_locked"); } catch {} }
   } catch (e) {
@@ -600,13 +601,14 @@ function withKey(row) {
   return key ? { ...row, key } : { ...row, key: null, key_missing: true };
 }
 
-/** The Keychain name of every wallet key this app holds, of every kind. For fingerprint protection (key-migration.mjs). */
+/** The Keychain name of every wallet key this app holds, of every kind, and of the vault passwords it may hold. For fingerprint protection (key-migration.mjs). */
 export function walletKeySecretNames() {
   return db.prepare("SELECT id, key FROM wallets").all().flatMap(r =>
     r.key === KEY_IN_KEYCHAIN ? [walletSecret(r.id)]
     : r.key === KEY_COSMOS ? [cosmosSecret(r.id)]
     : r.key === KEY_BITCOIN ? [bitcoinSecret(r.id)]
-    : r.key === KEY_SOLANA ? [solanaSecret(r.id)] : []);
+    : r.key === KEY_SOLANA ? [solanaSecret(r.id)]
+    : r.key === KEY_VAULT ? [vaultSecret(r.id), vaultTouchSecret(r.id)] : []);
 }
 
 /** A key for a new or existing row: stored in the Keychain when there is one. Returns what to put in the column. */

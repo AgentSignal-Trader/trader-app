@@ -37,7 +37,7 @@ export const VAULTS_CSS = `
 `;
 
 /** `shares` is listShares() from vaults.mjs. */
-export function renderVaultsSection(shares) {
+export function renderVaultsSection(shares, { fingerprint = false } = {}) {
   const rows = shares.map(s => {
     const others = (s.signers ?? []).filter(x => x !== s.localPartyId);
     const what = s.kind === "fast_vault"
@@ -47,12 +47,15 @@ export function renderVaultsSection(shares) {
         <div class="vs-text">
           <div class="vs-name">${esc(s.name)}</div>
           <div class="vs-addr">${esc(s.address)}</div>
-          <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.unattended ? ` <strong style="color:#4ade80">Strategies may sign with this vault unattended:</strong> its password is kept in the Keychain.` : s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
+          <div class="vs-sub">${what}${s.localPartyId ? ` This app holds the share of <strong>${esc(s.localPartyId)}</strong>.` : ""}${s.unattended ? ` <strong style="color:#4ade80">Strategies may sign with this vault unattended:</strong> its password is kept in the Keychain${fingerprint ? ", sealed with Touch ID and opened by your touch when the app starts" : ""}.` : s.touch ? ` <strong style="color:#4ade80">Touch ID in place of the password:</strong> you touch the sensor for each signature you start.` : s.encrypted ? " The share is encrypted; its password is asked for at each signature and is not stored." : ""}
             ${s.file_present === false ? `<br><span class="vs-bad">The share file is missing from this computer. Remove this entry and add the share again.</span>` : ""}</div>
         </div>
         <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)"><input type="checkbox" ${s.show_on_portfolio ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_portfolio',this.checked)" style="accent-color:#A8F1F7" />Dashboard</label>
         <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="Show this vault's Uniswap positions on the Yield page"><input type="checkbox" ${s.show_on_uniswap ? "checked" : ""} onchange="setWalletFlag('${esc(s.id)}','show_on_uniswap',this.checked)" style="accent-color:#A8F1F7" />Uniswap</label>
         ${s.kind === "fast_vault" && s.unattended ? `<label style="display:flex;align-items:center;gap:0.3rem;font-size:0.74rem;color:rgba(255,255,255,0.5)" title="The most strategies may buy through this vault in a day on Uniswap, in dollars. Empty: no limit. Sales are never limited.">Buys a day $<input type="text" inputmode="decimal" autocomplete="off" placeholder="no limit" value="${esc(s.daily_buy_limit_usd ?? "")}" data-wallet="${esc(s.id)}" data-was="${esc(s.daily_buy_limit_usd ?? "")}" onchange="setWalletDailyLimit(this)" style="width:5rem;background:#0b0b0b;border:1px solid rgba(255,255,255,0.15);border-radius:6px;color:#fafafa;padding:0.2rem 0.4rem;font-size:0.74rem" /></label>` : ""}
+        ${s.kind === "fast_vault" && !s.unattended && (fingerprint || s.touch) ? (s.touch
+          ? `<button type="button" class="vs-btn" data-vs-touch-stop="${esc(s.id)}" data-name="${esc(s.name)}">Stop using Touch ID</button>`
+          : `<button type="button" class="vs-btn" data-vs-touch="${esc(s.id)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Use Touch ID for the password…</button>`) : ""}
         ${s.kind === "fast_vault" ? (s.unattended
           ? `<button type="button" class="vs-btn" data-vs-stop="${esc(s.id)}" data-name="${esc(s.name)}">Stop unattended signing</button>`
           : `<button type="button" class="vs-btn" data-vs-allow="${esc(s.id)}" data-name="${esc(s.name)}" ${s.file_present === false ? "disabled" : ""}>Allow unattended signing…</button>`) : ""}
@@ -199,6 +202,34 @@ function vaultsClient(root) {
     const r = await post("/api/vaults/stop-unattended", { id: btn.dataset.vsStop });
     if (!r.ok) return say(r.error || "Could not stop it", "err");
     say("Password deleted. This vault asks you again for every signature.", "ok");
+    setTimeout(() => location.reload(), 700);
+  }));
+
+  // ── Touch ID in place of typing a Fast Vault's password ──
+  root.querySelectorAll("[data-vs-touch]").forEach(btn => btn.addEventListener("click", () => {
+    const box = dialog("<h3>Use Touch ID for " + esc(btn.dataset.name) + "?</h3>"
+      + "<p>The vault password is kept on this Mac, sealed so that it opens only with your fingerprint. Each time you sign with this vault you touch the sensor in place of typing the password. One touch covers the steps of an action for two minutes.</p>"
+      + "<p>Strategies still cannot sign with this vault: it stays Manual. That is the separate choice, \"Allow unattended signing\".</p>"
+      + "<p><strong>What changes:</strong> the password is now on this computer. It cannot be read without your fingerprint, but while you are signing it is in the app's memory.</p>"
+      + "<p>The password is checked first: the app and Vultisig's server sign a message that moves nothing.</p>"
+      + '<label>Vault password<input type="password" id="vsTouchPw" autocomplete="off"></label>'
+      + '<div class="modal-actions">' + closeBtn() + '<button type="button" class="modal-confirm-green" id="vsTouchGo">Use Touch ID</button></div>');
+    const go = async () => {
+      const b = box.querySelector("#vsTouchGo");
+      b.disabled = true; b.textContent = "Checking the password…";
+      const r = await post("/api/vaults/touch", { id: btn.dataset.vsTouch, password: box.querySelector("#vsTouchPw").value });
+      if (!r.ok) { b.disabled = false; b.textContent = "Use Touch ID"; return say(r.error || "Could not set it up", "err"); }
+      say("This vault now asks for your fingerprint", "ok");
+      setTimeout(() => location.reload(), 700);
+    };
+    box.querySelector("#vsTouchGo").addEventListener("click", go);
+    const pw = box.querySelector("#vsTouchPw");
+    pw.focus(); pw.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  }));
+  root.querySelectorAll("[data-vs-touch-stop]").forEach(btn => btn.addEventListener("click", async () => {
+    const r = await post("/api/vaults/touch-stop", { id: btn.dataset.vsTouchStop });
+    if (!r.ok) return say(r.error || "Could not stop it", "err");
+    say("Password deleted. This vault asks for its password again.", "ok");
     setTimeout(() => location.reload(), 700);
   }));
 

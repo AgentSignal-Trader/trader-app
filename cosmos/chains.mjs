@@ -26,7 +26,6 @@ const list = [
   { key: "juno", chainId: "juno-1", registry: "juno",      name: "Juno",       prefix: "juno",     symbol: "JUNO",  denom: "ujuno",  decimals: 6,  rest: "https://juno-rest.publicnode.com",          cgId: "juno-network",       sharedKey: true,  ibcOnOsmosis: "ibc/46B44899322F3CD854D2D46DEEF881958467CDD4B3B10086DA49296BBED94BED" },
   { key: "arkeo", chainId: "arkeo-main-v1", registry: "arkeo",     name: "Arkeo",      prefix: "arkeo",    symbol: "ARKEO", denom: "uarkeo", decimals: 8,  rest: "https://arkeo-mainnet.api.stakevillage.net", cgId: "arkeo",             sharedKey: true,  ibcOnOsmosis: "ibc/AD969E97A63B64B30A6E4D9F598341A403B849F5ACFEAA9F18DBD9255305EC65" },
   { key: "sentinel", chainId: "sentinelhub-2", registry: "sentinel",  name: "Sentinel",   prefix: "sent",     symbol: "P2P",   denom: "udvpn",  decimals: 6,  rest: "https://api-sentinel.busurnode.com",        cgId: "sentinel",           sharedKey: true,  ibcOnOsmosis: "ibc/9712DBB13B9631EDFA9BF61B55F1B2D290B2ADB67E3A4EB3A875F3B6081B3B84" },
-  { key: "jackal", chainId: "jackal-1", registry: "jackal",    name: "Jackal",     prefix: "jkl",      symbol: "JKL",   denom: "ujkl",   decimals: 6,  rest: "https://rest.cosmos.directory/jackal",      cgId: "jackal-protocol",    sharedKey: true,  ibcOnOsmosis: "ibc/8E697BDABE97ACE8773C6DF7402B2D1D5104DD1EEABE12608E3469B7F64C15BA" },
 ];
 
 export const COSMOS_CHAINS = list.map((c, i) => ({ ...c, id: 118000 + i }));

@@ -10,6 +10,7 @@
 import { COSMOS_CHAINS, OSMOSIS } from "./chains.mjs";
 import { fetchCosmosPortfolio } from "./portfolio.mjs";
 import { VAULT_COSMOS_CHAINS } from "./vault-signer.mjs";
+import { canStakeOn } from "./stake.mjs";
 
 const TTL_MS = 3 * 60_000;
 const cache = new Map();
@@ -59,7 +60,7 @@ export async function stakingByChain(entries, { read = fetchCosmosPortfolio, now
       const myMoves = moves.filter(m => m.from === chain.key), mySwaps = chain === OSMOSIS ? swaps : [];
       // Where the app can sign, a wallet with the token free can open the staking dialog even with nothing staked
       const free = (c.holdings ?? []).find(x => x.kind === "native")?.amount ?? 0;
-      const can_manage = !!VAULT_COSMOS_CHAINS[chain.key] && !!e.signs && (!!h || free > 0);
+      const can_manage = canStakeOn(chain, e.signs) && (!!h || free > 0);
       if (!h && !can_manage && !myMoves.length && !mySwaps.length) continue;
       const price = h?.priceUsd ?? null, usd = n => (price > 0 ? n * price : null);
       const staked = h?.amount ?? 0, rewards = part(h ?? {}, " rewards")?.amount ?? 0, unbonding = part(h ?? {}, " unbonding")?.amount ?? 0;

@@ -1,5 +1,6 @@
 /**
- * Staking on Cosmos Hub, Osmosis and Akash: stake, unstake, redelegate, claim, compound.
+ * Staking on the Cosmos chains in GAS_RESERVE: stake, unstake, redelegate, claim, compound. A key wallet signs on
+ * all of them; a Vultisig vault only on Cosmos Hub, Osmosis and Akash (cosmos/vault-signer.mjs).
  *
  * As with every Cosmos action: a preview that signs nothing, then the action, started by the owner from that
  * preview. The action re-reads everything first. Nothing here runs on a timer.
@@ -12,14 +13,21 @@ import { pendingRewards } from "./actions.mjs";
 import { toUnits } from "./ibc.mjs";
 import { estimate, signAndSend } from "./tx.mjs";
 import { stakingFee, feeUnitsOf, feeMessage, feeNote } from "./fee.mjs";
+import { VAULT_COSMOS_CHAINS } from "./vault-signer.mjs";
 
 /** What "Max" leaves unstaked, in the chain's own token, so later fees can still be paid. */
-export const GAS_RESERVE = { cosmos: 0.25, osmosis: 0.5, akash: 0.5 };
+// A chain is offered for staking only when it is listed here. Each figure is some ten transactions' worth at the
+// gas price the chain registry published on 2026-12-07 (five of 300,000 gas: REGEN 0.04, TIA 0.03, ATONE 0.06,
+// JUNO 0.15, ARKEO 0.0004, P2P 0.38). Injective and TX are left out: they use another key than the one a wallet holds.
+export const GAS_RESERVE = { cosmos: 0.25, osmosis: 0.5, akash: 0.5, regen: 0.5, celestia: 0.1, atomone: 0.25, juno: 0.5, arkeo: 0.01, sentinel: 2 };
+/** Can a wallet that signs this way ("key" or "vault") manage stake on this chain? A vault signs on fewer chains. */
+export const canStakeOn = (chain, signs) => !!chain && chain.key in GAS_RESERVE
+  && (signs === "vault" ? !!VAULT_COSMOS_CHAINS[chain.key] : signs === "key" ? !!chain.sharedKey : false);
 export const STAKE_ACTIONS = ["stake", "unstake", "redelegate", "claim", "compound"];
 
 export function stakeChain(key) {
   const chain = COSMOS_CHAINS.find(c => c.key === key);
-  if (!chain || !(key in GAS_RESERVE)) throw new Error("Staking is built for Cosmos Hub, Osmosis and Akash.");
+  if (!chain || !(key in GAS_RESERVE)) throw new Error(`Staking is not built for ${chain?.name ?? "that chain"}.`);
   return chain;
 }
 

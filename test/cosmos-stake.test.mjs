@@ -41,5 +41,7 @@ test("max keeps gas back; more than is there is refused; compound skips a jailed
   assert.equal(c.amount, 0.003);
   assert.match(c.notes[0], /jailed or inactive/);
   assert.equal(buildStake(hub, s, { action: "claim" }).amount, 0.004);
-  assert.throws(() => stakeChain("juno"), /Cosmos Hub, Osmosis and Akash/);
+  assert.throws(() => stakeChain("injective"), /Staking is not built for Injective/);   // another key than the wallet's
+  assert.throws(() => stakeChain("nowhere"), /not built for that chain/);
+  for (const key of ["regen", "celestia", "atomone", "juno", "arkeo", "sentinel"]) assert.equal(stakeChain(key).key, key);
 });
